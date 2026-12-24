@@ -22,7 +22,6 @@ export const MenuCatalog: React.FC<MenuCatalogProps> = ({
   sortBy,
   setSortBy,
   currency,
-  setCurrency,
   onAddToCart,
   convertPrice,
   currencySymbol,

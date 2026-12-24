@@ -3,26 +3,26 @@ import { supabase } from '../../supabaseClient';
 import { Eye, EyeOff } from 'lucide-react';
 
 interface WaiterLoginProps {
-  onLoginSuccess: (username: string, badge: string) => void;
+  onLoginSuccess: (username: string, badge: string, role?: string) => void;
 }
 
 export const WaiterLogin: React.FC<WaiterLoginProps> = ({ onLoginSuccess }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [totpCode, setTotpCode] = useState('');
-  const [mfaStep, setMfaStep] = useState(false);
   const [error, setError] = useState('');
-  const [assignedBadge, setAssignedBadge] = useState('Staff Badge');
+  const [loading, setLoading] = useState(false);
 
   const handleCredentialsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError('');
+
     if (!username.trim() || !password.trim()) {
-      setError('Please enter both username and password.');
+      setError('Please enter both your staff name and Login PIN.');
       return;
     }
 
-    // Check Supabase waiters table dynamically
+    setLoading(true);
     try {
       const { data, error: dbError } = await supabase
         .from('waiters')
@@ -30,25 +30,50 @@ export const WaiterLogin: React.FC<WaiterLoginProps> = ({ onLoginSuccess }) => {
         .ilike('name', username.trim())
         .maybeSingle();
 
-      if (!dbError && data && data.pin === password.trim()) {
-        setError('');
-        setAssignedBadge(data.badge || 'Staff Badge');
-        setMfaStep(true); // Proceed to MFA
-      } else {
-        setError('Invalid staff username or password.');
+      if (dbError || !data) {
+        setLoading(false);
+        setError('Staff account not found. Ask the Manager to add you in Staff Roster.');
+        return;
       }
-    } catch {
-      setError('Connection error checking credentials.');
-    }
-  };
 
-  const handleMfaSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (totpCode.length === 6) {
-      localStorage.setItem(`session_${username.trim().toLowerCase()}`, JSON.stringify({ username, badge: assignedBadge }));
-      onLoginSuccess(username.trim(), assignedBadge);
-    } else {
-      setError('Invalid 6-digit TOTP code.');
+      if (data.is_blocked) {
+        setLoading(false);
+        setError('This staff account is BLOCKED. Contact the Manager for access.');
+        return;
+      }
+
+      if (data.pin !== password.trim()) {
+        setLoading(false);
+        setError('Incorrect Login PIN.');
+        return;
+      }
+
+      const assignedBadge = data.badge || 'Staff Badge';
+      const assignedRole = String(data.role || 'waiter').toLowerCase();
+
+      // Update live presence so the Admin Roster shows this staff member Active Now
+      await supabase
+        .from('waiters')
+        .update({
+          is_online: true,
+          last_seen: new Date().toISOString(),
+        })
+        .eq('id', data.id);
+
+      localStorage.setItem(
+        `session_${data.name.toLowerCase()}`,
+        JSON.stringify({
+          username: data.name,
+          badge: assignedBadge,
+          role: assignedRole,
+        })
+      );
+
+      setLoading(false);
+      onLoginSuccess(data.name, assignedBadge, assignedRole);
+    } catch {
+      setLoading(false);
+      setError('Connection error checking credentials.');
     }
   };
 
@@ -58,71 +83,59 @@ export const WaiterLogin: React.FC<WaiterLoginProps> = ({ onLoginSuccess }) => {
         🔐
       </div>
 
-      {!mfaStep ? (
-        <form onSubmit={handleCredentialsSubmit} className="space-y-4 text-left">
-          <div className="space-y-1">
-            <label className="text-xs text-zinc-400 font-semibold">Staff Username:</label>
-            <input
-              type="text"
-              placeholder="e.g. Samuel"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500"
-            />
-          </div>
+      <div className="space-y-1">
+        <h4 className="text-lg font-bold text-white">Staff Floor Login</h4>
+        <p className="text-xs text-zinc-400">
+          Enter your assigned staff name and PIN to access your role portal.
+        </p>
+      </div>
 
-          <div className="space-y-1 relative">
-            <label className="text-xs text-zinc-400 font-semibold">Unique Password / PIN:</label>
-            <div className="relative flex items-center">
-              <input
-                type={showPassword ? 'text' : 'password'}
-                placeholder="Enter password..."
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl pl-4 pr-10 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 text-zinc-400 hover:text-amber-400"
-              >
-                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-          </div>
-
-          {error && <p className="text-xs text-red-400 font-semibold">{error}</p>}
-
-          <button
-            type="submit"
-            className="w-full bg-amber-500 hover:bg-amber-600 text-black font-bold py-3 rounded-xl text-xs transition"
-          >
-            Authenticate Password & Proceed to TOTP
-          </button>
-        </form>
-      ) : (
-        <form onSubmit={handleMfaSubmit} className="space-y-4">
-          <div className="space-y-1">
-            <h4 className="text-lg font-bold text-white">Google Authenticator TOTP</h4>
-            <p className="text-xs text-zinc-400">Enter the 6-digit code from your phone app.</p>
-          </div>
+      <form onSubmit={handleCredentialsSubmit} className="space-y-4 text-left">
+        <div className="space-y-1">
+          <label className="text-xs text-zinc-400 font-semibold">Staff Name:</label>
           <input
             type="text"
-            maxLength={6}
-            placeholder="123456"
-            value={totpCode}
-            onChange={(e) => setTotpCode(e.target.value)}
-            className="w-full text-center tracking-[0.5em] text-2xl font-mono bg-zinc-950 border border-amber-500/50 rounded-xl px-4 py-3 text-white focus:outline-none"
+            placeholder="e.g. Samuel"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500"
           />
-          {error && <p className="text-xs text-red-400 font-semibold">{error}</p>}
-          <button
-            type="submit"
-            className="w-full bg-amber-500 hover:bg-amber-600 text-black font-bold py-3 rounded-xl text-xs transition"
-          >
-            Verify TOTP Code
-          </button>
-        </form>
-      )}
+        </div>
+
+        <div className="space-y-1 relative">
+          <label className="text-xs text-zinc-400 font-semibold">Login PIN:</label>
+          <div className="relative flex items-center">
+            <input
+              type={showPassword ? 'text' : 'password'}
+              placeholder="Enter your PIN..."
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full bg-zinc-950 border border-zinc-800 rounded-xl pl-4 pr-10 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500 font-mono"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword(!showPassword)}
+              className="absolute right-3 text-zinc-400 hover:text-amber-400"
+            >
+              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+
+        {error && (
+          <p className="text-xs text-red-400 font-semibold bg-red-500/10 border border-red-500/30 p-2.5 rounded-xl text-center">
+            {error}
+          </p>
+        )}
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="w-full bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-black font-bold py-3 rounded-xl text-xs transition"
+        >
+          {loading ? 'Checking Credentials...' : 'Sign In to Staff Portal'}
+        </button>
+      </form>
     </div>
   );
 };

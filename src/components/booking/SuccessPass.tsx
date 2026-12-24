@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle2, ShieldCheck } from 'lucide-react';
+import { CheckCircle2 } from 'lucide-react';
 
 interface Props {
   ticketCode: string;
@@ -52,7 +52,7 @@ export const SuccessPass: React.FC<Props> = ({
         </div>
       </div>
 
-      <button 
+      <button
         onClick={onReset}
         className="text-xs text-zinc-400 hover:text-amber-400 underline"
       >

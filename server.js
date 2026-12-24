@@ -12,13 +12,14 @@ const PORT = process.env.PORT || 5000;
 const CONSUMER_KEY = process.env.SAF_CONSUMER_KEY;
 const CONSUMER_SECRET = process.env.SAF_CONSUMER_SECRET;
 const PASSKEY = process.env.SAF_PASSKEY;
-const SHORTCODE = process.env.SAF_SHORTCODE || '1815773';
+const SHORTCODE = process.env.SAF_SHORTCODE || '1346033';
+const TILL_NUMBER = process.env.SAF_TILL_NUMBER || '1815773';
 const CALLBACK_URL = process.env.SAF_CALLBACK_URL || 'https://mydomain.com/api/callback';
+const MPESA_BASE_URL = 'https://api.safaricom.co.ke';
 
 // Audit log memory store
 const auditLogs = [];
 
-// Global process error handlers to prevent silent exits
 process.on('uncaughtException', (err) => {
   console.error('❌ Uncaught Exception:', err);
 });
@@ -27,11 +28,50 @@ process.on('unhandledRejection', (reason, promise) => {
   console.error('❌ Unhandled Rejection at:', promise, 'reason:', reason);
 });
 
+function formatPhoneNumber(phone = '') {
+  const cleaned = String(phone).replace(/\D/g, '');
+  if (!cleaned) return '';
+
+  // Handle +25407XXXXXXXX / 25401XXXXXXXX
+  if (cleaned.startsWith('2540') && cleaned.length === 13) {
+    return `254${cleaned.slice(4)}`;
+  }
+  // Handle 2547XXXXXXXX / 2541XXXXXXXX
+  if (cleaned.startsWith('254') && cleaned.length === 12) {
+    return cleaned;
+  }
+  // Handle 07XXXXXXXX / 01XXXXXXXX
+  if (cleaned.startsWith('0') && cleaned.length === 10) {
+    return `254${cleaned.slice(1)}`;
+  }
+  // Handle 7XXXXXXXX / 1XXXXXXXX
+  if ((cleaned.startsWith('7') || cleaned.startsWith('1')) && cleaned.length === 9) {
+    return `254${cleaned}`;
+  }
+  return cleaned;
+}
+
+function isValidKenyanMpesaPhone(phone) {
+  return /^254(7\d{8}|1\d{8})$/.test(phone);
+}
+
+function getTimestamp() {
+  const date = new Date();
+  return (
+    date.getFullYear() +
+    ('0' + (date.getMonth() + 1)).slice(-2) +
+    ('0' + date.getDate()).slice(-2) +
+    ('0' + date.getHours()).slice(-2) +
+    ('0' + date.getMinutes()).slice(-2) +
+    ('0' + date.getSeconds()).slice(-2)
+  );
+}
+
 async function getAccessToken(req, res, next) {
   try {
     const auth = Buffer.from(`${CONSUMER_KEY}:${CONSUMER_SECRET}`).toString('base64');
     const response = await axios.get(
-      'https://sandbox.safaricom.co.ke/oauth/v1/generate?grant_type=client_credentials',
+      `${MPESA_BASE_URL}/oauth/v1/generate?grant_type=client_credentials`,
       { headers: { Authorization: `Basic ${auth}` } }
     );
     req.accessToken = response.data.access_token;
@@ -46,17 +86,23 @@ async function getAccessToken(req, res, next) {
 app.post('/api/stk-push', getAccessToken, async (req, res) => {
   try {
     const { phone, amount, table } = req.body;
+    const formattedPhone = formatPhoneNumber(phone);
+
+    if (!isValidKenyanMpesaPhone(formattedPhone)) {
+      return res.status(400).json({
+        error: 'Invalid M-Pesa phone number. Use 07XXXXXXXX, 01XXXXXXXX, or +2547XXXXXXXX.',
+      });
+    }
+
+    const roundedAmount = Math.round(Number(amount));
+    if (!roundedAmount || roundedAmount < 1) {
+      return res.status(400).json({ error: 'Amount must be at least KES 1.' });
+    }
+
     const accessToken = req.accessToken;
+    const timestamp = getTimestamp();
 
-    const date = new Date();
-    const timestamp =
-      date.getFullYear() +
-      ('0' + (date.getMonth() + 1)).slice(-2) +
-      ('0' + date.getDate()).slice(-2) +
-      ('0' + date.getHours()).slice(-2) +
-      ('0' + date.getMinutes()).slice(-2) +
-      ('0' + date.getSeconds()).slice(-2);
-
+    // Password ALWAYS uses the Head Office / Store Shortcode (1346033)
     const password = Buffer.from(SHORTCODE + PASSKEY + timestamp).toString('base64');
 
     const payload = {
@@ -64,34 +110,40 @@ app.post('/api/stk-push', getAccessToken, async (req, res) => {
       Password: password,
       Timestamp: timestamp,
       TransactionType: 'CustomerBuyGoodsOnline',
-      Amount: Math.round(Number(amount)),
-      PartyA: phone,
-      PartyB: SHORTCODE,
-      PhoneNumber: phone,
+      Amount: roundedAmount,
+      PartyA: formattedPhone,
+      PartyB: TILL_NUMBER,
+      PhoneNumber: formattedPhone,
       CallBackURL: CALLBACK_URL,
       AccountReference: table || 'RapidLoungeVoi',
       TransactionDesc: 'Lounge Order',
     };
 
     const response = await axios.post(
-      'https://sandbox.safaricom.co.ke/mpesa/stkpush/v1/processrequest',
+      `${MPESA_BASE_URL}/mpesa/stkpush/v1/processrequest`,
       payload,
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );
 
     auditLogs.push({
       event: 'STK_DISPATCH',
-      phone,
-      amount,
+      phone: formattedPhone,
+      amount: roundedAmount,
+      tillNumber: TILL_NUMBER,
       checkoutRequestId: response.data.CheckoutRequestID,
       timestamp: new Date().toISOString(),
     });
 
-    console.log(`✅ STK Push Dispatched to ${phone} for KES ${amount} (Till ${SHORTCODE})`);
+    console.log(
+      `✅ STK Push Dispatched to ${formattedPhone} for KES ${roundedAmount} (Till ${TILL_NUMBER})`
+    );
     res.json(response.data);
   } catch (error) {
     console.error('STK Push Error:', error.response?.data || error.message);
-    res.status(500).json({ error: 'Failed to initiate STK Push', details: error.response?.data });
+    res.status(500).json({
+      error: 'Failed to initiate STK Push',
+      details: error.response?.data,
+    });
   }
 });
 
@@ -100,15 +152,7 @@ app.post('/api/stk-query', getAccessToken, async (req, res) => {
   try {
     const { checkoutRequestId } = req.body;
     const accessToken = req.accessToken;
-
-    const date = new Date();
-    const timestamp =
-      date.getFullYear() +
-      ('0' + (date.getMonth() + 1)).slice(-2) +
-      ('0' + date.getDate()).slice(-2) +
-      ('0' + date.getHours()).slice(-2) +
-      ('0' + date.getMinutes()).slice(-2) +
-      ('0' + date.getSeconds()).slice(-2);
+    const timestamp = getTimestamp();
 
     const password = Buffer.from(SHORTCODE + PASSKEY + timestamp).toString('base64');
 
@@ -120,7 +164,7 @@ app.post('/api/stk-query', getAccessToken, async (req, res) => {
     };
 
     const response = await axios.post(
-      'https://sandbox.safaricom.co.ke/mpesa/stkpushquery/v1/query',
+      `${MPESA_BASE_URL}/mpesa/stkpushquery/v1/query`,
       payload,
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );
@@ -132,11 +176,31 @@ app.post('/api/stk-query', getAccessToken, async (req, res) => {
   }
 });
 
-// 3. AUDIT RECONCILIATION LOGS ENDPOINT
+// 3. MPESA CALLBACK ENDPOINT
+app.post('/api/callback', (req, res) => {
+  const callbackData = req.body?.Body?.stkCallback;
+
+  if (callbackData) {
+    auditLogs.push({
+      event: 'STK_CALLBACK',
+      resultCode: callbackData.ResultCode,
+      resultDesc: callbackData.ResultDesc,
+      checkoutRequestId: callbackData.CheckoutRequestID,
+      timestamp: new Date().toISOString(),
+    });
+    console.log('📩 M-Pesa Callback:', callbackData.ResultCode, callbackData.ResultDesc);
+  }
+
+  res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
+});
+
+// 4. AUDIT RECONCILIATION LOGS ENDPOINT
 app.get('/api/audit-logs', (req, res) => {
   res.json({ success: true, logs: auditLogs });
 });
 
 app.listen(PORT, () => {
-  console.log(`🚀 Rapid Lounge PRODUCTION server with Audit Engine on http://localhost:${PORT}`);
+  console.log(
+    `🚀 Rapid Lounge PRODUCTION server (Shortcode ${SHORTCODE} → Till ${TILL_NUMBER}) on http://localhost:${PORT}`
+  );
 });

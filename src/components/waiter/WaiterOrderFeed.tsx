@@ -7,9 +7,20 @@ interface WaiterOrderFeedProps {
   onRefresh: () => void;
 }
 
+const isCashOrder = (status: string = '') => status.toUpperCase().includes('CASH');
+
+const parseUnitBooked = (unitBooked: string = '') => {
+  const match = unitBooked.match(/^(.*?)\s*\[(.*)\]$/);
+  if (match) {
+    return { table: match[1].trim(), items: match[2].trim() };
+  }
+  return { table: unitBooked || 'Counter / Walk-in', items: '' };
+};
+
 export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({ orders, session, onRefresh }) => {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [offlineQueue, setOfflineQueue] = useState<any[]>([]);
+  const [viewMode, setViewMode] = useState<'all' | 'mine'>('all');
 
   useEffect(() => {
     const handleOnline = () => {
@@ -46,28 +57,34 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({ orders, sessio
     onRefresh();
   };
 
-  const handleClaimOrder = async (orderId: number, currentClaimed: string) => {
-    if (currentClaimed && currentClaimed !== session.username) {
-      alert(`Order already claimed by ${currentClaimed}`);
+  const handleClaimOrder = async (order: any) => {
+    if (order.claimed_by && order.claimed_by !== session.username) {
+      alert(`Order already assigned to ${order.claimed_by}`);
       return;
     }
 
     if (!isOnline) {
-      alert('You are currently offline. Order claim saved locally and will sync when connection returns.');
+      alert('You are currently offline. Reconnect to claim orders.');
       return;
     }
 
+    const cash = isCashOrder(order.status);
+    const amount = Number(order.total_amount || 0).toLocaleString();
+    const newStatus = cash
+      ? `CASH - Collect KES ${amount} (Claimed)`
+      : 'PAID (M-Pesa) - Claimed by Waiter';
+
     await supabase
       .from('orders')
-      .update({ claimed_by: session.username, status: 'Claimed by Waiter' })
-      .eq('id', orderId);
+      .update({ claimed_by: session.username, status: newStatus })
+      .eq('id', order.id);
 
     onRefresh();
   };
 
   const handleDeliverOrder = async (orderId: number) => {
     if (!isOnline) {
-      alert('Offline mode: Delivery status saved locally.');
+      alert('Offline mode: Reconnect to mark delivery complete.');
       return;
     }
 
@@ -75,12 +92,21 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({ orders, sessio
       .from('orders')
       .update({
         status: 'Delivered & Completed',
+        is_redeemed: true,
         delivered_at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       })
       .eq('id', orderId);
 
     onRefresh();
   };
+
+  const myOrdersCount = orders.filter(
+    (o) => o.claimed_by === session.username && o.status !== 'Delivered & Completed'
+  ).length;
+
+  const visibleOrders = viewMode === 'mine'
+    ? orders.filter((o) => o.claimed_by === session.username)
+    : orders;
 
   return (
     <div className="space-y-4">
@@ -93,43 +119,113 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({ orders, sessio
       </div>
 
       <div className="bg-zinc-900 border border-zinc-800 p-5 rounded-2xl space-y-4">
-        <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider">
-          🛵 LIVE FLOOR DISPATCH QUEUE ({orders.length})
-        </h4>
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+          <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider">
+            🛵 LIVE FLOOR DISPATCH QUEUE ({visibleOrders.length})
+          </h4>
 
-        {orders.length === 0 ? (
-          <p className="text-xs text-zinc-500 text-center py-8 font-mono">No active customer orders on the floor.</p>
+          <div className="flex gap-2">
+            <button
+              onClick={() => setViewMode('all')}
+              className={`px-3 py-1 rounded-lg text-[10px] font-bold transition ${
+                viewMode === 'all'
+                  ? 'bg-amber-500 text-black'
+                  : 'bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-white'
+              }`}
+            >
+              All Orders ({orders.length})
+            </button>
+            <button
+              onClick={() => setViewMode('mine')}
+              className={`px-3 py-1 rounded-lg text-[10px] font-bold transition ${
+                viewMode === 'mine'
+                  ? 'bg-amber-500 text-black'
+                  : 'bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-white'
+              }`}
+            >
+              Assigned to Me ({myOrdersCount})
+            </button>
+          </div>
+        </div>
+
+        {visibleOrders.length === 0 ? (
+          <p className="text-xs text-zinc-500 text-center py-8 font-mono">
+            {viewMode === 'mine'
+              ? 'No orders assigned to you yet.'
+              : 'No active customer orders on the floor.'}
+          </p>
         ) : (
           <div className="space-y-3">
-            {orders.map((order) => {
+            {visibleOrders.map((order) => {
               const isClaimedByMe = order.claimed_by === session.username;
               const isDelivered = order.status === 'Delivered & Completed';
+              const cash = isCashOrder(order.status);
+              const { table, items } = parseUnitBooked(order.unit_booked);
+              const amount = Number(order.total_amount || 0).toLocaleString();
 
               return (
-                <div key={order.id} className="bg-zinc-950 border border-zinc-800 p-4 rounded-xl space-y-3 text-xs">
-                  <div className="flex justify-between items-start">
-                    <div>
-                      <span className="text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/30 px-2 py-0.5 rounded font-mono font-bold">
-                        {order.ticket_code}
-                      </span>
-                      <h5 className="font-bold text-white mt-1">{order.customer_name} ({order.phone})</h5>
-                      <p className="text-[11px] text-zinc-400 mt-0.5">{order.unit_booked}</p>
+                <div
+                  key={order.id}
+                  className={`bg-zinc-950 border p-4 rounded-xl space-y-3 text-xs ${
+                    isDelivered
+                      ? 'border-zinc-800 opacity-65'
+                      : isClaimedByMe
+                      ? 'border-amber-500/60 ring-1 ring-amber-500/20'
+                      : 'border-zinc-800'
+                  }`}
+                >
+                  <div className="flex justify-between items-start gap-2">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/30 px-2 py-0.5 rounded font-mono font-bold">
+                          {order.ticket_code}
+                        </span>
+                        {isClaimedByMe && !isDelivered && (
+                          <span className="text-[10px] bg-blue-500/20 text-blue-400 border border-blue-500/40 px-2 py-0.5 rounded font-mono font-bold">
+                            ASSIGNED TO YOU
+                          </span>
+                        )}
+                      </div>
+                      <h5 className="font-black text-white text-sm">{table}</h5>
+                      <p className="text-[11px] text-zinc-400">
+                        {order.customer_name} ({order.phone})
+                      </p>
+                      {items && <p className="text-[11px] text-zinc-200 font-semibold">{items}</p>}
                     </div>
 
-                    <span className="font-black text-amber-400 font-mono text-sm">
-                      KES {Number(order.total_amount).toLocaleString()}
+                    <span className="font-black text-amber-400 font-mono text-sm whitespace-nowrap">
+                      KES {amount}
                     </span>
                   </div>
 
+                  {/* Impossible-to-miss Payment Instruction Banner */}
+                  {!isDelivered && (
+                    <div
+                      className={`p-2.5 rounded-lg text-[11px] font-bold border ${
+                        cash
+                          ? 'bg-red-500/15 text-red-300 border-red-500/40'
+                          : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                      }`}
+                    >
+                      {cash
+                        ? `💵 COLLECT CASH: Take KES ${amount} from customer on delivery.`
+                        : '✅ ALREADY PAID (M-Pesa): Deliver order only — do NOT collect payment.'}
+                    </div>
+                  )}
+
                   <div className="flex justify-between items-center pt-2 border-t border-zinc-900 text-[11px]">
                     <span className="text-zinc-500 font-mono">
-                      Status: <strong className="text-white">{order.status || 'Pending Dispatch'}</strong>
+                      {order.claimed_by ? (
+                        <>Waiter: <strong className="text-white">{order.claimed_by}</strong></>
+                      ) : (
+                        <>Status: <strong className="text-white">{order.status || 'Pending Dispatch'}</strong></>
+                      )}
                     </span>
 
                     <div className="flex gap-2">
                       {!order.claimed_by && !isDelivered && (
                         <button
-                          onClick={() => handleClaimOrder(order.id, order.claimed_by)}
+                          onClick={() => handleClaimOrder(order)}
                           className="bg-amber-500 hover:bg-amber-600 text-black font-bold px-3 py-1.5 rounded-lg transition"
                         >
                           Claim Order
@@ -141,7 +237,7 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({ orders, sessio
                           onClick={() => handleDeliverOrder(order.id)}
                           className="bg-emerald-500 hover:bg-emerald-600 text-black font-bold px-3 py-1.5 rounded-lg transition"
                         >
-                          Mark Delivered ✓
+                          {cash ? 'Cash Collected & Delivered ✓' : 'Mark Delivered ✓'}
                         </button>
                       )}
 

@@ -6,8 +6,25 @@ export const LiveSettingsTab: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [successMsg, setSuccessMsg] = useState('');
 
+  // Custom links synced with LiveStreamModal
+  const [youtubeUrl, setYoutubeUrl] = useState('');
+  const [instagramUrl, setInstagramUrl] = useState('');
+  const [facebookUrl, setFacebookUrl] = useState('');
+  const [tiktokUrl, setTiktokUrl] = useState('');
+  const [bannerText, setBannerText] = useState('🔴 LIVE NOW — Watch Rapid Lounge Voi!');
+
   useEffect(() => {
     fetchStatus();
+    try {
+      const saved = JSON.parse(localStorage.getItem('rl_live_links') || '{}');
+      setYoutubeUrl(saved.youtube || '');
+      setInstagramUrl(saved.instagram || '');
+      setFacebookUrl(saved.facebook || '');
+      setTiktokUrl(saved.tiktok || '');
+      if (saved.bannerText) setBannerText(saved.bannerText);
+    } catch {
+      // Ignore parse errors
+    }
   }, []);
 
   const fetchStatus = async () => {
@@ -16,7 +33,7 @@ export const LiveSettingsTab: React.FC = () => {
       .from('lounge_settings')
       .select('setting_value')
       .eq('setting_key', 'is_live_active')
-      .single();
+      .maybeSingle();
 
     if (data) {
       setIsLive(data.setting_value === 'true');
@@ -38,6 +55,22 @@ export const LiveSettingsTab: React.FC = () => {
     }
   };
 
+  const handleSaveLinks = (e: React.FormEvent) => {
+    e.preventDefault();
+    localStorage.setItem(
+      'rl_live_links',
+      JSON.stringify({
+        youtube: youtubeUrl.trim(),
+        instagram: instagramUrl.trim(),
+        facebook: facebookUrl.trim(),
+        tiktok: tiktokUrl.trim(),
+        bannerText: bannerText.trim(),
+      })
+    );
+    setSuccessMsg('Live platform links saved! Customers will now open your exact URLs.');
+    setTimeout(() => setSuccessMsg(''), 4000);
+  };
+
   return (
     <div className="space-y-6">
       <div className="bg-zinc-950 border border-zinc-800 p-6 rounded-2xl space-y-6">
@@ -46,7 +79,7 @@ export const LiveSettingsTab: React.FC = () => {
             <span>🔴</span> LIVE STREAM BROADCAST CONTROL
           </h4>
           <p className="text-xs text-zinc-400 mt-0.5">
-            Command whether the website displays the live stream as active or offline for visitors.
+            Turn the live badge on or off and set your exact YouTube, Instagram, Facebook, and TikTok Live links.
           </p>
         </div>
 
@@ -57,7 +90,7 @@ export const LiveSettingsTab: React.FC = () => {
             <div className="space-y-1">
               <span className="text-xs text-zinc-400 font-semibold">Current Website Status:</span>
               <div className="flex items-center gap-2">
-                <span className={`w-3 h-3 rounded-full ${isLive ? 'bg-red-500 animate-ping' : 'bg-zinc-600'}`}></span>
+                <span className={`w-3 h-3 rounded-full ${isLive ? 'bg-red-500 animate-ping' : 'bg-zinc-600'}`} />
                 <h5 className="text-base font-bold text-white">
                   {isLive ? 'LIVE FEED ACTIVE & STREAMING' : 'BROADCAST IS CURRENTLY OFFLINE'}
                 </h5>
@@ -76,6 +109,71 @@ export const LiveSettingsTab: React.FC = () => {
             </button>
           </div>
         )}
+
+        <form onSubmit={handleSaveLinks} className="space-y-4 pt-2 border-t border-zinc-900 text-xs">
+          <div className="space-y-1">
+            <label className="text-zinc-400 font-semibold">Custom Live Banner Message:</label>
+            <input
+              type="text"
+              value={bannerText}
+              onChange={(e) => setBannerText(e.target.value)}
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-amber-500"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-red-400 font-semibold">YouTube Live URL:</label>
+              <input
+                type="url"
+                placeholder="https://youtube.com/live/..."
+                value={youtubeUrl}
+                onChange={(e) => setYoutubeUrl(e.target.value)}
+                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-red-500"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-purple-400 font-semibold">Instagram Live URL:</label>
+              <input
+                type="url"
+                placeholder="https://instagram.com/rapidloungevoi/live"
+                value={instagramUrl}
+                onChange={(e) => setInstagramUrl(e.target.value)}
+                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-purple-500"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-blue-400 font-semibold">Facebook Live URL:</label>
+              <input
+                type="url"
+                placeholder="https://facebook.com/rapidloungevoi/live"
+                value={facebookUrl}
+                onChange={(e) => setFacebookUrl(e.target.value)}
+                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-blue-500"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-pink-400 font-semibold">TikTok Live URL:</label>
+              <input
+                type="url"
+                placeholder="https://tiktok.com/@rapidloungevoi/live"
+                value={tiktokUrl}
+                onChange={(e) => setTiktokUrl(e.target.value)}
+                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-pink-500"
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            className="w-full bg-amber-500 hover:bg-amber-600 text-black font-bold py-3 rounded-xl transition"
+          >
+            Save Live Broadcast Links
+          </button>
+        </form>
 
         {successMsg && (
           <div className="p-3 bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 text-xs font-bold rounded-xl text-center">

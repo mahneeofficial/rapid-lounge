@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Navbar } from './components/Navbar';
 import { Hero } from './components/Hero';
 import { MenuSection } from './components/MenuSection';
@@ -10,20 +10,80 @@ import { LiveStreamModal } from './components/LiveStreamModal';
 import { LegalModal } from './components/LegalModal';
 import { NotFound404 } from './components/admin/NotFound404';
 import { CookieBanner } from './components/ui/CookieBanner';
+import { Footer } from './components/ui/Footer';
+import { WhatsAppHelpButton } from './components/ui/WhatsAppHelpButton';
 
 const SECRET_ADMIN_HASH = '#rl-portal-v829';
 const SECRET_WAITER_HASH = '#rl-floor-ops-v901';
+const THEME_STORAGE_KEY = 'rl_theme_mode';
+
+export type ThemeMode = 'dark' | 'light' | 'system';
 
 export default function App() {
-  const [vibeStatus, setVibeStatus] = useState("🔥 Packed & Lit - Doors Open!");
+  const [vibeStatus, setVibeStatus] = useState('🔥 Packed & Lit - Doors Open!');
   const [activeTab, setActiveTab] = useState<'home' | 'menu' | 'events' | 'vip'>('home');
-  const [cart, setCart] = useState<{ name: string; price: number; qty: number; image_url?: string }[]>(y => []);
+  const [cart, setCart] = useState<
+    { name: string; price: number; qty: number; image_url?: string }[]
+  >([]);
+
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+    } catch {
+      // Ignore storage errors
+    }
+    return 'dark';
+  });
+
+  const [resolvedDark, setResolvedDark] = useState<boolean>(true);
 
   const [showManagerModal, setShowManagerModal] = useState(false);
   const [showWaiterApp, setShowWaiterApp] = useState(false);
   const [showLiveModal, setShowLiveModal] = useState(false);
   const [legalType, setLegalType] = useState<'privacy' | 'terms' | null>(null);
   const [is404, setIs404] = useState(false);
+
+  // Sync themeMode with system preference
+  useEffect(() => {
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, themeMode);
+    } catch {
+      // Ignore storage errors
+    }
+
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const applyTheme = () => {
+      const isDark = themeMode === 'system' ? mediaQuery.matches : themeMode === 'dark';
+      setResolvedDark(isDark);
+      document.documentElement.classList.toggle('dark', isDark);
+      document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+    };
+
+    applyTheme();
+    mediaQuery.addEventListener('change', applyTheme);
+    return () => mediaQuery.removeEventListener('change', applyTheme);
+  }, [themeMode]);
+
+  // Normalize any tab alias so Hero/child buttons never hit a blank screen
+  const handleSetActiveTab = (tab: string) => {
+    const normalized = String(tab || '').toLowerCase().trim();
+    if (normalized === 'menu' || normalized === 'drinks') {
+      setActiveTab('menu');
+    } else if (normalized === 'events' || normalized === 'vibe') {
+      setActiveTab('events');
+    } else if (
+      normalized === 'vip' ||
+      normalized === 'booking' ||
+      normalized === 'reservations' ||
+      normalized === 'reserve' ||
+      normalized === 'rooms'
+    ) {
+      setActiveTab('vip');
+    } else {
+      setActiveTab('home');
+    }
+  };
 
   const addToCart = (name: string, price: number, image_url?: string) => {
     setCart((prev) => {
@@ -60,12 +120,11 @@ export default function App() {
         setShowManagerModal(true);
       } else if (currentHash === SECRET_WAITER_HASH) {
         setIs404(false);
-        setShowManagerManagerModal?: boolean;
         setShowManagerModal(false);
         setShowWaiterApp(true);
       } else if (
-        currentHash === '#admin' || 
-        currentHash === '#manager' || 
+        currentHash === '#admin' ||
+        currentHash === '#manager' ||
         currentHash === '#login' ||
         currentHash === '#waiter' ||
         currentHash === '#staff'
@@ -88,41 +147,47 @@ export default function App() {
   const cartCount = cart.reduce((sum, item) => sum + item.qty, 0);
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 font-sans selection:bg-amber-500 selection:text-zinc-950 flex flex-col justify-between">
-      <div>
-        <Navbar 
-          activeTab={activeTab} 
-          setActiveTab={setActiveTab} 
+    <div
+      className={`min-h-screen font-sans selection:bg-amber-500 selection:text-zinc-950 flex flex-col justify-between transition-colors duration-200 ${
+        resolvedDark ? 'bg-zinc-950 text-zinc-100' : 'bg-zinc-100 text-zinc-900'
+      }`}
+    >
+      <div className="pb-12 md:pb-0">
+        <Navbar
+          activeTab={activeTab}
+          setActiveTab={handleSetActiveTab}
           cartCount={cartCount}
-          vibeStatus={vibeStatus} 
+          vibeStatus={vibeStatus}
           onOpenLiveModal={() => setShowLiveModal(true)}
         />
 
         <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
           {is404 ? (
-            <NotFound404 
-              onBackHome={() => { 
-                window.location.hash = ''; 
-                setIs404(false); 
-                setActiveTab('home'); 
-              }} 
+            <NotFound404
+              onBackHome={() => {
+                window.location.hash = '';
+                setIs404(false);
+                setActiveTab('home');
+              }}
             />
           ) : (
             <>
-              {activeTab === 'home' && <Hero setActiveTab={setActiveTab} />}
+              {activeTab === 'home' && <Hero setActiveTab={handleSetActiveTab} />}
               {activeTab === 'menu' && (
-                <MenuSection 
-                  cart={cart} 
-                  addToCart={addToCart} 
-                  removeFromCart={removeFromCart} 
+                <MenuSection
+                  cart={cart}
+                  addToCart={addToCart}
+                  removeFromCart={removeFromCart}
                 />
               )}
-              {activeTab === 'events' && <EventsSection setActiveTab={setActiveTab} />}
+              {activeTab === 'events' && (
+                <EventsSection setActiveTab={handleSetActiveTab} />
+              )}
               {activeTab === 'vip' && (
-                <VipBooking 
-                  cart={cart} 
-                  addToCart={addToCart} 
-                  removeFromCart={removeFromCart} 
+                <VipBooking
+                  cart={cart}
+                  addToCart={addToCart}
+                  removeFromCart={removeFromCart}
                 />
               )}
             </>
@@ -130,42 +195,56 @@ export default function App() {
         </main>
       </div>
 
-      <footer className="border-t border-zinc-900 bg-zinc-950/80 mt-20 py-8 px-6 text-center text-xs text-zinc-500 space-y-3">
-        <p>© 2026 Rapid Lounge Voi. All Rights Reserved. Built for Taita Taveta County Nightlife & Tourism.</p>
-        <div className="flex justify-center items-center gap-6 text-zinc-400 font-semibold">
-          <button onClick={() => setLegalType('privacy')} className="hover:text-amber-400 transition">
-            Privacy Policy
-          </button>
-          <span>•</span>
-          <button onClick={() => setLegalType('terms')} className="hover:text-amber-400 transition">
-            Terms & Conditions
-          </button>
-        </div>
-      </footer>
+      {/* Responsive Footer (Desktop fixed bottom / Mobile swipe-up drawer + Hide confirmation) */}
+      <Footer
+        onNavigate={handleSetActiveTab}
+        onOpenLegal={(type) => setLegalType(type)}
+        onOpenLive={() => setShowLiveModal(true)}
+      />
+
+      {/* Quick Theme Switcher (Cycles Dark / Light / System) */}
+      <button
+        type="button"
+        onClick={() =>
+          setThemeMode((prev) =>
+            prev === 'dark' ? 'light' : prev === 'light' ? 'system' : 'dark'
+          )
+        }
+        title={`Theme: ${themeMode} (click to switch)`}
+        className="fixed bottom-12 md:bottom-5 left-4 z-40 px-3 py-1.5 rounded-full text-[11px] font-bold border border-zinc-700 bg-zinc-900/90 text-zinc-200 backdrop-blur-md shadow-lg hover:border-amber-500 transition"
+      >
+        {themeMode === 'dark' ? '🌙 Dark' : themeMode === 'light' ? '☀️ Light' : '💻 System'}
+      </button>
+
+      {/* Floating WhatsApp Quick-Order / Call Waiter Button (Test Number: 0788652156) */}
+      <WhatsAppHelpButton venuePhone="254788652156" />
 
       {/* Compliance Cookie Banner */}
       <CookieBanner />
 
       {/* Modals & Portals */}
-      <ManagerModal 
-        showManagerModal={showManagerModal} 
-        setShowManagerModal={setShowManagerModal} 
-        setVibeStatus={setVibeStatus} 
+      <ManagerModal
+        showManagerModal={showManagerModal}
+        setShowManagerModal={setShowManagerModal}
+        setVibeStatus={setVibeStatus}
       />
 
-      <WaiterApp 
-        isOpen={showWaiterApp} 
-        onClose={() => { window.location.hash = ''; setShowWaiterApp(false); }} 
+      <WaiterApp
+        isOpen={showWaiterApp}
+        onClose={() => {
+          window.location.hash = '';
+          setShowWaiterApp(false);
+        }}
       />
 
-      <LiveStreamModal 
-        isOpen={showLiveModal} 
-        onClose={() => setShowLiveModal(false)} 
+      <LiveStreamModal
+        isOpen={showLiveModal}
+        onClose={() => setShowLiveModal(false)}
       />
 
-      <LegalModal 
-        type={legalType} 
-        onClose={() => setLegalType(null)} 
+      <LegalModal
+        type={legalType}
+        onClose={() => setLegalType(null)}
       />
     </div>
   );

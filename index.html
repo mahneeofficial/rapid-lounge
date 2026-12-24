@@ -2,9 +2,50 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/png" href="/src/assets/logo.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#09090b" />
+    <meta
+      name="description"
+      content="Rapid Lounge Voi — Book VIP booths, executive rooms, order drinks & nyama choma online with live M-Pesa Till 1815773 verification in Voi, Taita Taveta, Kenya."
+    />
+    <meta name="robots" content="index, follow" />
+
+    <!-- Open Graph / Social Sharing -->
+    <meta property="og:title" content="Rapid Lounge Voi | Ultimate Nightlife & Entertainment Hub" />
+    <meta
+      property="og:description"
+      content="Real-time VIP reservations, digital bar & nyama choma ordering, live DJ events, and M-Pesa Till verification in Voi, Kenya."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="en_KE" />
+
+    <!-- PWA / Install to Home Screen -->
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" type="image/png" href="/src/assets/logo.png" />
+    <link rel="apple-touch-icon" href="/src/assets/logo.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Rapid Lounge" />
+
     <title>Rapid Lounge Voi | Ultimate Nightlife & Entertainment Hub</title>
+
+    <!-- Structured Data so Google & AI Search know Rapid Lounge Voi is a real venue -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "NightClub",
+        "name": "Rapid Lounge Voi",
+        "description": "Nightlife lounge, VIP booths, executive overnight rooms, live DJs, cocktails, and nyama choma in Voi, Kenya.",
+        "address": {
+          "@type": "PostalAddress",
+          "addressLocality": "Voi",
+          "addressRegion": "Taita Taveta",
+          "addressCountry": "KE"
+        },
+        "currenciesAccepted": "KES",
+        "paymentAccepted": "M-Pesa, Cash, Card"
+      }
+    </script>
   </head>
   <body class="bg-zinc-950 text-zinc-100">
     <div id="root"></div>
