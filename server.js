@@ -14,8 +14,9 @@ const CONSUMER_SECRET = process.env.SAF_CONSUMER_SECRET;
 const PASSKEY = process.env.SAF_PASSKEY;
 const SHORTCODE = process.env.SAF_SHORTCODE || '1346033';
 const TILL_NUMBER = process.env.SAF_TILL_NUMBER || '1815773';
-const CALLBACK_URL = process.env.SAF_CALLBACK_URL || 'https://mydomain.com/api/callback';
-const MPESA_BASE_URL = 'https://api.safaricom.co.ke';
+const CALLBACK_URL =
+  process.env.SAF_CALLBACK_URL || '[https://rapid-lounge.onrender.com/api/callback](https://rapid-lounge.onrender.com/api/callback)';
+const MPESA_BASE_URL = '[https://api.safaricom.co.ke](https://api.safaricom.co.ke)';
 
 // Audit log memory store
 const auditLogs = [];
@@ -81,6 +82,20 @@ async function getAccessToken(req, res, next) {
     res.status(500).json({ error: 'Failed to authenticate with Safaricom' });
   }
 }
+
+// 0. HEALTH CHECK ENDPOINTS (Render keep-alive & status check)
+app.get('/', (req, res) => {
+  res.json({
+    status: 'ok',
+    service: 'Rapid Lounge Voi M-Pesa Backend',
+    shortcode: SHORTCODE,
+    tillNumber: TILL_NUMBER,
+  });
+});
+
+app.get('/healthz', (req, res) => {
+  res.status(200).send('OK');
+});
 
 // 1. STK PUSH ENDPOINT
 app.post('/api/stk-push', getAccessToken, async (req, res) => {
@@ -201,6 +216,6 @@ app.get('/api/audit-logs', (req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `🚀 Rapid Lounge PRODUCTION server (Shortcode ${SHORTCODE} → Till ${TILL_NUMBER}) on http://localhost:${PORT}`
+    `🚀 Rapid Lounge PRODUCTION server (Shortcode ${SHORTCODE} → Till ${TILL_NUMBER}) on port ${PORT}`
   );
 });
