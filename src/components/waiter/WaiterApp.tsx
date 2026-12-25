@@ -8,6 +8,7 @@ import { KitchenBarDisplayTab } from '../admin/KitchenBarDisplayTab';
 import { KitchenInventoryTab } from '../admin/KitchenInventoryTab';
 import { CashierCounterTab } from '../admin/CashierCounterTab';
 import { RoomInspectionsSection } from '../admin/backoffice/RoomInspectionsSection';
+import { ErrorPage } from '../ui/ErrorPage';
 import {
   getSavedSoundEnabled,
   getSavedSoundPreset,
@@ -71,6 +72,7 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
     }
   });
 
+  const [showLoginForm, setShowLoginForm] = useState(false);
   const [orders, setOrders] = useState<any[]>([]);
   const [inspections, setInspections] = useState<any[]>([]);
   const [flashMsg, setFlashMsg] = useState<string | null>(null);
@@ -131,7 +133,7 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
           if (notifPermission === 'granted' && typeof Notification !== 'undefined') {
             new Notification(`New Order: ${newest.ticket_code}`, {
               body: `${newest.customer_name} • ${newest.unit_booked} — KES ${Number(newest.total_amount || 0).toLocaleString()}`,
-              icon: '/src/assets/logo.png',
+              icon: '/logo.png',
             });
           }
         }
@@ -186,6 +188,7 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
     const sessionData: WaiterSession = { username, badge, role: normalizeRole(role, badge) };
     localStorage.setItem('rl_active_waiter_session', JSON.stringify(sessionData));
     setSession(sessionData);
+    setShowLoginForm(false);
   };
 
   const handleLogout = async () => {
@@ -197,6 +200,7 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
     }
     localStorage.removeItem('rl_active_waiter_session');
     setSession(null);
+    setShowLoginForm(false);
     onClose();
   };
 
@@ -229,7 +233,15 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
       )}
 
       {!session ? (
-        <WaiterLogin onLoginSuccess={handleLoginSuccess} />
+        showLoginForm ? (
+          <WaiterLogin onLoginSuccess={handleLoginSuccess} />
+        ) : (
+          <ErrorPage
+            code="401"
+            onPrimary={() => setShowLoginForm(true)}
+            onSecondary={onClose}
+          />
+        )
       ) : (
         <div className="max-w-5xl mx-auto w-full my-5 space-y-6 flex-1">
           {session.role === 'waiter' && (
