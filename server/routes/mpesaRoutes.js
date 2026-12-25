@@ -22,6 +22,11 @@ import { getAccessToken, resolveVerifiedAmount } from '../middleware.js';
 const router = express.Router();
 const smallJson = express.json({ limit: '100kb' });
 
+const ALLOWED_CALLBACK_IPS = (process.env.MPESA_ALLOWED_IPS || '')
+  .split(',')
+  .map((ip) => ip.trim())
+  .filter(Boolean);
+
 async function persistTransaction(cid, record) {
   setCallbackResult(cid, record);
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return;
@@ -182,6 +187,12 @@ router.post('/api/stk-query', queryLimiter, smallJson, getAccessToken, async (re
 });
 
 router.post('/api/callback', smallJson, async (req, res) => {
+  // Optional IP allowlist (active only when MPESA_ALLOWED_IPS is set in Render)
+  if (ALLOWED_CALLBACK_IPS.length > 0 && !ALLOWED_CALLBACK_IPS.includes(req.ip)) {
+    pushAuditLog({ event: 'STK_CALLBACK_IP_BLOCKED', ip: req.ip, timestamp: new Date().toISOString() });
+    return res.status(403).json({ ResultCode: 1, ResultDesc: 'Forbidden' });
+  }
+
   // Verify shared secret token when configured in Render
   if (MPESA_CALLBACK_SECRET) {
     const provided = String(req.query?.token || '');
