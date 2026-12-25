@@ -63,7 +63,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           tableNumber: tableRef || 'VIP Booking',
           customerName: 'VIP Guest',
           phone: useDifferentPayer && payerPhone.trim() ? payerPhone.trim() : resPhone,
-          totalAmount: effectiveTotal,
+          unitBooking,
+          promoCode: extras.promoCode,
           tipAmount: extras.tipAmount,
         }),
       });
@@ -75,7 +76,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         });
         return;
       }
-      const summary = `Manual Till 1815773 [${receiptCode}] — KES ${effectiveTotal.toLocaleString()} (Ref: ${data.ticketCode}) awaiting staff verification.`;
+      const verifiedTotal = Number(data.total || effectiveTotal);
+      const summary = `Manual Till 1815773 [${receiptCode}] — KES ${verifiedTotal.toLocaleString()} (Ref: ${data.ticketCode}) awaiting staff verification.`;
       if (onSplitComplete) {
         onSplitComplete(summary);
       } else {

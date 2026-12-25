@@ -19,7 +19,7 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
   formatPrice,
 }) => {
   const c = useMenuCheckout(cart);
-  const [useGroupSplit, setUseGroupSplit] = useState(false);
+  const [mode, setMode] = useState<'single' | 'group' | 'tab'>('single');
   const [extras, setExtras] = useState({
     tipAmount: 0,
     promoCode: null as string | null,
@@ -28,6 +28,8 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
     finalPayable: c.cartTotal,
   });
   const [manualTillError, setManualTillError] = useState<string | null>(null);
+  const [tabMsg, setTabMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [tabLoading, setTabLoading] = useState(false);
 
   useEffect(() => {
     setExtras((prev) => {
@@ -40,9 +42,10 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
   }, [c.cartTotal]);
 
   const effectiveTotal = extras.finalPayable > 0 ? extras.finalPayable : c.cartTotal;
+  const verifiedCartPayload = cart.map((i) => ({ id: i.id, qty: i.qty }));
 
   const handleGroupAllPaid = (group: GroupPayState) => {
-    setUseGroupSplit(false);
+    setMode('single');
     c.setOrderSubmitted({
       ticketCode: `RL-${group.groupId}`,
       method: 'mpesa',
@@ -62,7 +65,8 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
           tableNumber: c.tableNumber.trim() || 'Main Floor',
           customerName: c.customerName.trim() || 'Guest',
           phone: c.phone.trim(),
-          totalAmount: effectiveTotal,
+          cartItems: verifiedCartPayload,
+          promoCode: extras.promoCode,
           tipAmount: extras.tipAmount,
         }),
       });
@@ -74,11 +78,58 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
       c.setOrderSubmitted({
         ticketCode: data.ticketCode,
         method: 'mpesa',
-        total: effectiveTotal,
+        total: Number(data.total || effectiveTotal),
         table: c.tableNumber.trim() || 'Main Floor',
       });
     } catch {
       setManualTillError('Payment server offline. Please try again.');
+    }
+  };
+
+  const handleAddToOpenTab = async () => {
+    setTabMsg(null);
+    const tableCode = c.tableNumber.trim().toUpperCase();
+    if (!tableCode) {
+      setTabMsg({ type: 'err', text: 'Enter your table code first (e.g. DJ-04).' });
+      return;
+    }
+    if (!c.customerName.trim()) {
+      setTabMsg({ type: 'err', text: 'Enter your full name to open or update a tab.' });
+      return;
+    }
+    if (c.phone.replace(/\D/g, '').length < 9) {
+      setTabMsg({ type: 'err', text: 'Enter a valid Safaricom number (07XX / 01XX) for your tab.' });
+      return;
+    }
+
+    setTabLoading(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/tabs/add`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tableCode,
+          customerName: c.customerName.trim(),
+          phone: c.phone.trim(),
+          items: verifiedCartPayload,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setTabLoading(false);
+      if (!res.ok || !data.ok) {
+        setTabMsg({ type: 'err', text: data?.error || 'Could not add items to table tab.' });
+        return;
+      }
+      const nextSub = Number(data.tab?.subtotal || c.cartTotal);
+      setTabMsg({
+        type: 'ok',
+        text: `Added to ${tableCode} tab! Running total: KES ${nextSub.toLocaleString()}.${
+          data.requiresWaiterCheck ? ' Waiter confirmation required for tabs over KES 5,000.' : ''
+        }`,
+      });
+    } catch {
+      setTabLoading(false);
+      setTabMsg({ type: 'err', text: 'Payment server offline. Please try again.' });
     }
   };
 
@@ -98,8 +149,9 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
           <OrderSuccessCard
             orderSubmitted={c.orderSubmitted}
             onPlaceAnother={() => {
-              setUseGroupSplit(false);
+              setMode('single');
               setManualTillError(null);
+              setTabMsg(null);
               c.setOrderSubmitted(null);
             }}
           />
@@ -169,45 +221,56 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
                 <label className="text-[10px] text-zinc-400 font-mono uppercase font-bold block">
                   Payment Method
                 </label>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-4 gap-1">
                   <button
                     type="button"
                     onClick={() => {
-                      setUseGroupSplit(false);
+                      setMode('single');
                       c.setPaymentMethod('mpesa');
                     }}
-                    className={`py-2.5 rounded-xl text-[10px] font-bold border transition ${
-                      !useGroupSplit && c.paymentMethod === 'mpesa'
+                    className={`py-2 rounded-xl text-[10px] font-bold border transition ${
+                      mode === 'single' && c.paymentMethod === 'mpesa'
                         ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/50'
                         : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white'
                     }`}
                   >
-                    M-Pesa STK
+                    M-Pesa
                   </button>
                   <button
                     type="button"
-                    onClick={() => setUseGroupSplit(true)}
-                    className={`py-2.5 rounded-xl text-[10px] font-bold border transition ${
-                      useGroupSplit
+                    onClick={() => setMode('group')}
+                    className={`py-2 rounded-xl text-[10px] font-bold border transition ${
+                      mode === 'group'
                         ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/50'
                         : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white'
                     }`}
                   >
-                    Group Split
+                    Group
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setUseGroupSplit(false);
-                      c.setPaymentMethod('cash');
-                    }}
-                    className={`py-2.5 rounded-xl text-[10px] font-bold border transition ${
-                      !useGroupSplit && c.paymentMethod === 'cash'
+                    onClick={() => setMode('tab')}
+                    className={`py-2 rounded-xl text-[10px] font-bold border transition ${
+                      mode === 'tab'
                         ? 'bg-amber-500/20 text-amber-400 border-amber-500/50'
                         : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white'
                     }`}
                   >
-                    Pay Cash
+                    Tab
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('single');
+                      c.setPaymentMethod('cash');
+                    }}
+                    className={`py-2 rounded-xl text-[10px] font-bold border transition ${
+                      mode === 'single' && c.paymentMethod === 'cash'
+                        ? 'bg-amber-500/20 text-amber-400 border-amber-500/50'
+                        : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    Cash
                   </button>
                 </div>
               </div>
@@ -227,13 +290,42 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
                 className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500"
               />
 
-              {useGroupSplit ? (
+              {mode === 'group' ? (
                 <GroupSplitPay
                   totalAmount={effectiveTotal}
-                  cartItems={cart.map((i) => ({ id: i.id, qty: i.qty }))}
+                  cartItems={verifiedCartPayload}
                   tableRef={c.tableNumber.trim() || 'RapidLoungeVoi'}
                   onAllPaid={handleGroupAllPaid}
                 />
+              ) : mode === 'tab' ? (
+                <div className="space-y-3">
+                  <input
+                    type="tel"
+                    placeholder="Phone Number (required for tab)"
+                    value={c.phone}
+                    onChange={(e) => c.setPhone(e.target.value)}
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500 font-mono"
+                  />
+                  {tabMsg && (
+                    <div
+                      className={`text-[11px] font-bold p-2.5 rounded-xl border ${
+                        tabMsg.type === 'ok'
+                          ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-400'
+                          : 'bg-red-500/10 border-red-500/40 text-red-400'
+                      }`}
+                    >
+                      {tabMsg.text}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    disabled={tabLoading}
+                    onClick={handleAddToOpenTab}
+                    className="w-full bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-black font-extrabold py-3.5 rounded-xl text-xs transition"
+                  >
+                    {tabLoading ? 'Adding to Tab...' : `Add KES ${c.cartTotal.toLocaleString()} to Table Tab`}
+                  </button>
+                </div>
               ) : (
                 <>
                   <input
