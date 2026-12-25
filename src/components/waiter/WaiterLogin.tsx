@@ -1,52 +1,9 @@
 import React, { useState } from 'react';
-import { supabase } from '../../supabaseClient';
 import { Eye, EyeOff } from 'lucide-react';
 
 interface WaiterLoginProps {
   onLoginSuccess: (username: string, badge: string, role?: string) => void;
 }
-
-const ACTIVE_SESSION_WINDOW_MS = 2 * 60 * 1000; // 2 minutes
-const MAX_FAILED_ATTEMPTS = 5;
-const LOCKOUT_DURATION_MS = 5 * 60 * 1000; // 5 minutes
-
-interface LockoutState {
-  attempts: number;
-  lockedUntil: number;
-}
-
-const getLockoutKey = (staffName: string) =>
-  `rl_pin_lock_${staffName.trim().toLowerCase()}`;
-
-const readLockout = (staffName: string): LockoutState => {
-  try {
-    const raw = localStorage.getItem(getLockoutKey(staffName));
-    if (!raw) return { attempts: 0, lockedUntil: 0 };
-    const parsed = JSON.parse(raw) as Partial<LockoutState>;
-    return {
-      attempts: Number(parsed.attempts) || 0,
-      lockedUntil: Number(parsed.lockedUntil) || 0,
-    };
-  } catch {
-    return { attempts: 0, lockedUntil: 0 };
-  }
-};
-
-const writeLockout = (staffName: string, state: LockoutState) => {
-  try {
-    localStorage.setItem(getLockoutKey(staffName), JSON.stringify(state));
-  } catch {
-    // Ignore storage errors
-  }
-};
-
-const clearLockout = (staffName: string) => {
-  try {
-    localStorage.removeItem(getLockoutKey(staffName));
-  } catch {
-    // Ignore storage errors
-  }
-};
 
 export const WaiterLogin: React.FC<WaiterLoginProps> = ({ onLoginSuccess }) => {
   const [username, setUsername] = useState('');
@@ -54,6 +11,8 @@ export const WaiterLogin: React.FC<WaiterLoginProps> = ({ onLoginSuccess }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
 
   const handleCredentialsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,99 +26,41 @@ export const WaiterLogin: React.FC<WaiterLoginProps> = ({ onLoginSuccess }) => {
       return;
     }
 
-    // Check brute-force lockout before querying Supabase
-    const lock = readLockout(cleanName);
-    if (lock.lockedUntil > Date.now()) {
-      const secsLeft = Math.ceil((lock.lockedUntil - Date.now()) / 1000);
-      const minsLeft = Math.floor(secsLeft / 60);
-      const remSecs = secsLeft % 60;
-      setError(
-        `Too many wrong PIN attempts. Try again in ${minsLeft}m ${remSecs}s or ask the Manager.`
-      );
-      return;
-    }
-
     setLoading(true);
     try {
-      const { data, error: dbError } = await supabase
-        .from('waiters')
-        .select('*')
-        .ilike('name', cleanName)
-        .maybeSingle();
+      const response = await fetch(`${API_BASE_URL}/api/staff/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: cleanName, pin: cleanPin }),
+      });
 
-      if (dbError || !data) {
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
         setLoading(false);
-        setError('Staff account not found. Ask the Manager to add you in Staff Roster.');
+        setError(data?.error || 'Invalid staff name or Login PIN.');
         return;
       }
 
-      if (data.is_blocked) {
-        setLoading(false);
-        setError('This staff account is BLOCKED. Contact the Manager for access.');
-        return;
-      }
-
-      if (data.pin !== cleanPin) {
-        const nextAttempts = lock.attempts + 1;
-        if (nextAttempts >= MAX_FAILED_ATTEMPTS) {
-          writeLockout(cleanName, {
-            attempts: nextAttempts,
-            lockedUntil: Date.now() + LOCKOUT_DURATION_MS,
-          });
-          setLoading(false);
-          setError('Account temporarily locked for 5 minutes after 5 wrong PIN attempts.');
-        } else {
-          writeLockout(cleanName, { attempts: nextAttempts, lockedUntil: 0 });
-          const remaining = MAX_FAILED_ATTEMPTS - nextAttempts;
-          setLoading(false);
-          setError(
-            `Incorrect Login PIN. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`
-          );
-        }
-        return;
-      }
-
-      // Single-active-session check: block if active within last 2 minutes
-      if (data.is_online && data.last_seen) {
-        const lastSeenMs = new Date(data.last_seen).getTime();
-        const isStillFresh =
-          Number.isFinite(lastSeenMs) && Date.now() - lastSeenMs < ACTIVE_SESSION_WINDOW_MS;
-        if (isStillFresh) {
-          setLoading(false);
-          setError(
-            'This account is already active on another device. Log out there first, or ask the Manager to click Force Logout.'
-          );
-          return;
-        }
-      }
-
-      clearLockout(cleanName);
-
-      const assignedBadge = data.badge || 'Staff Badge';
+      const assignedName = String(data.name || cleanName);
+      const assignedBadge = String(data.badge || 'Staff Badge');
       const assignedRole = String(data.role || 'waiter').toLowerCase();
 
-      await supabase
-        .from('waiters')
-        .update({
-          is_online: true,
-          last_seen: new Date().toISOString(),
-        })
-        .eq('id', data.id);
-
       localStorage.setItem(
-        `session_${data.name.toLowerCase()}`,
+        `session_${assignedName.toLowerCase()}`,
         JSON.stringify({
-          username: data.name,
+          username: assignedName,
           badge: assignedBadge,
           role: assignedRole,
+          sessionToken: data.sessionToken || '',
         })
       );
 
       setLoading(false);
-      onLoginSuccess(data.name, assignedBadge, assignedRole);
+      onLoginSuccess(assignedName, assignedBadge, assignedRole);
     } catch {
       setLoading(false);
-      setError('Connection error checking credentials.');
+      setError('Connection error reaching authentication server. Try again.');
     }
   };
 
@@ -181,6 +82,7 @@ export const WaiterLogin: React.FC<WaiterLoginProps> = ({ onLoginSuccess }) => {
           <label className="text-xs text-zinc-400 font-semibold">Staff Name:</label>
           <input
             type="text"
+            autoComplete="username"
             placeholder="e.g. Samuel"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
@@ -193,6 +95,7 @@ export const WaiterLogin: React.FC<WaiterLoginProps> = ({ onLoginSuccess }) => {
           <div className="relative flex items-center">
             <input
               type={showPassword ? 'text' : 'password'}
+              autoComplete="current-password"
               placeholder="Enter your PIN..."
               value={password}
               onChange={(e) => setPassword(e.target.value)}
