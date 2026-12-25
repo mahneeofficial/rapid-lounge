@@ -5,9 +5,18 @@ import { verifyTotp } from '../totp.js';
 import { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, ADMIN_WRITABLE_TABLES, sbHeaders } from '../config.js';
 import { auditLogs, pushAuditLog, loginLimiter, checkLockout, recordFail, clearLockout } from '../store.js';
 import { requireAdminKey, requireAdminSession } from '../middleware.js';
+import { cleanStr, cleanEmail, cleanPhone, isSafeUrlOrDataImage } from '../validate.js';
 
 const router = express.Router();
 const smallJson = express.json({ limit: '100kb' });
+const profileJson = express.json({ limit: '3mb' });
+
+const SENSITIVE_AUDIT_TABLES = new Set(['waiters', 'menu_items', 'orders', 'reservations']);
+const COOKIE_OPTS = 'HttpOnly; Secure; SameSite=None; Path=/';
+
+router.get('/api/admin/me', requireAdminSession, (req, res) => {
+  res.json({ authenticated: true, admin: { id: req.admin.id, username: req.admin.username, role: 'admin' } });
+});
 
 router.post('/api/admin/hash-pin', requireAdminKey, smallJson, (req, res) => {
   const value = String(req.body?.value || '').trim();
@@ -21,9 +30,9 @@ router.post('/api/admin/login', loginLimiter, smallJson, async (req, res) => {
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
     return res.status(503).json({ error: 'Server-side auth is not configured yet.' });
   }
-  const identifier = String(req.body?.identifier || '').trim().slice(0, 120);
-  const password = String(req.body?.password || '').trim().slice(0, 120);
-  const totpCode = String(req.body?.totpCode || '').trim().slice(0, 10);
+  const identifier = cleanStr(req.body?.identifier, 120);
+  const password = cleanStr(req.body?.password, 120);
+  const totpCode = cleanStr(req.body?.totpCode, 10);
   if (!identifier || !password) {
     return res.status(400).json({ error: 'Please enter both username/email and password.' });
   }
@@ -35,7 +44,7 @@ router.post('/api/admin/login', loginLimiter, smallJson, async (req, res) => {
   try {
     const filter = `or=(username.eq.${encodeURIComponent(identifier)},email.eq.${encodeURIComponent(identifier)})`;
     const { data: rows } = await axios.get(
-      `${SUPABASE_URL}/rest/v1/admin_users?${filter}&select=id,username,email,password_hash,totp_enabled,totp_secret&limit=1`,
+      `${SUPABASE_URL}/rest/v1/admin_users?${filter}&select=id,username,email,password_hash,totp_enabled,totp_secret,token_version&limit=1`,
       { headers: sbHeaders(), timeout: 10000 }
     );
     const admin = Array.isArray(rows) ? rows[0] : null;
@@ -44,37 +53,22 @@ router.post('/api/admin/login', loginLimiter, smallJson, async (req, res) => {
       return res.status(401).json({ error: recordFail(lockKey, state.lock) });
     }
 
-    // Server-side 2FA (TOTP) enforcement — secret never leaves the server
     if (admin.totp_enabled && admin.totp_secret) {
       if (!totpCode) {
-        return res.status(401).json({
-          requireTotp: true,
-          error: 'Enter the 6-digit code from your authenticator app.',
-        });
+        return res.status(401).json({ requireTotp: true, error: 'Enter the 6-digit code from your authenticator app.' });
       }
       if (!verifyTotp(totpCode, admin.totp_secret)) {
         pushAuditLog({ event: 'ADMIN_2FA_FAIL', name: admin.username, role: 'admin', ip: req.ip, timestamp: new Date().toISOString() });
-        return res.status(401).json({
-          requireTotp: true,
-          error: recordFail(lockKey, state.lock),
-        });
+        return res.status(401).json({ requireTotp: true, error: recordFail(lockKey, state.lock) });
       }
     }
 
     clearLockout(lockKey);
-    const sessionToken = signSessionToken({ id: admin.id, username: admin.username, role: 'admin' });
-    res.setHeader(
-      'Set-Cookie',
-      `rl_admin_session=${encodeURIComponent(sessionToken)}; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=7200`
-    );
+    const tv = Number(admin.token_version || 1);
+    const sessionToken = signSessionToken({ id: admin.id, username: admin.username, role: 'admin', tv });
+    res.setHeader('Set-Cookie', `rl_admin_session=${encodeURIComponent(sessionToken)}; ${COOKIE_OPTS}; Max-Age=7200`);
     pushAuditLog({ event: 'ADMIN_LOGIN_OK', name: admin.username, role: 'admin', twoFactor: Boolean(admin.totp_enabled), timestamp: new Date().toISOString() });
-    res.json({
-      id: admin.id,
-      username: admin.username,
-      email: admin.email,
-      totp_enabled: Boolean(admin.totp_enabled),
-      sessionToken,
-    });
+    res.json({ id: admin.id, username: admin.username, email: admin.email, totp_enabled: Boolean(admin.totp_enabled) });
   } catch (error) {
     console.error('Admin Login Error:', error.response?.data || error.message);
     res.status(500).json({ error: 'Connection error verifying admin credentials.' });
@@ -82,11 +76,73 @@ router.post('/api/admin/login', loginLimiter, smallJson, async (req, res) => {
 });
 
 router.post('/api/admin/logout', (req, res) => {
-  res.setHeader(
-    'Set-Cookie',
-    'rl_admin_session=; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=0'
-  );
+  res.setHeader('Set-Cookie', `rl_admin_session=; ${COOKIE_OPTS}; Max-Age=0`);
   res.json({ ok: true });
+});
+
+router.patch('/api/admin/profile', requireAdminSession, profileJson, async (req, res) => {
+  if (!req.admin?.id) return res.status(400).json({ error: 'API key sessions cannot edit profile.' });
+  const body = req.body || {};
+  const updates = {};
+
+  if (body.email !== undefined) {
+    const email = cleanEmail(body.email);
+    if (!email) return res.status(400).json({ error: 'Invalid email address.' });
+    updates.email = email;
+  }
+  if (body.phone !== undefined) {
+    const phone = cleanPhone(body.phone);
+    if (!phone) return res.status(400).json({ error: 'Invalid phone number.' });
+    updates.phone = phone;
+  }
+  if (body.avatar_url !== undefined) {
+    if (!isSafeUrlOrDataImage(body.avatar_url)) return res.status(400).json({ error: 'Avatar must be HTTPS or an image under 2MB.' });
+    updates.avatar_url = body.avatar_url;
+  }
+  if (typeof body.totp_enabled === 'boolean') updates.totp_enabled = body.totp_enabled;
+  if (typeof body.totp_secret === 'string') {
+    updates.totp_secret = body.totp_secret.replace(/[^A-Z2-7]/gi, '').toUpperCase().slice(0, 64);
+  }
+
+  let rotatedPassword = false;
+  if (typeof body.newPassword === 'string' && body.newPassword.trim()) {
+    const pw = body.newPassword.trim();
+    if (pw.length < 8 || pw.length > 100) {
+      return res.status(400).json({ error: 'New password must be 8–100 characters.' });
+    }
+    updates.password_hash = hashSecret(pw);
+    rotatedPassword = true;
+  }
+
+  if (Object.keys(updates).length === 0) return res.status(400).json({ error: 'No valid profile updates provided.' });
+
+  try {
+    if (rotatedPassword) {
+      const { data: currRows } = await axios.get(
+        `${SUPABASE_URL}/rest/v1/admin_users?id=eq.${encodeURIComponent(String(req.admin.id))}&select=token_version&limit=1`,
+        { headers: sbHeaders(), timeout: 8000 }
+      );
+      const nextTv = Number(currRows?.[0]?.token_version || 1) + 1;
+      updates.token_version = nextTv;
+      const freshToken = signSessionToken({ id: req.admin.id, username: req.admin.username, role: 'admin', tv: nextTv });
+      res.setHeader('Set-Cookie', `rl_admin_session=${encodeURIComponent(freshToken)}; ${COOKIE_OPTS}; Max-Age=7200`);
+    }
+
+    await axios.patch(`${SUPABASE_URL}/rest/v1/admin_users?id=eq.${encodeURIComponent(String(req.admin.id))}`, updates, {
+      headers: sbHeaders(),
+      timeout: 10000,
+    });
+    pushAuditLog({
+      event: rotatedPassword ? 'ADMIN_PASSWORD_ROTATED' : 'ADMIN_PROFILE_UPDATED',
+      name: req.admin.username,
+      role: 'admin',
+      fields: Object.keys(updates).filter((k) => k !== 'password_hash' && k !== 'totp_secret'),
+      timestamp: new Date().toISOString(),
+    });
+    res.json({ ok: true, rotatedPassword });
+  } catch (error) {
+    res.status(500).json({ error: error.response?.data?.message || 'Failed to update admin profile.' });
+  }
 });
 
 router.post('/api/admin/table/:table', requireAdminSession, smallJson, async (req, res) => {
@@ -114,16 +170,42 @@ router.patch('/api/admin/table/:table', requireAdminSession, smallJson, async (r
   if (!ADMIN_WRITABLE_TABLES.has(table)) return res.status(403).json({ error: 'Table not allowed.' });
   if (id === undefined || id === null) return res.status(400).json({ error: 'Record id is required.' });
   try {
+    let before = null;
+    if (SENSITIVE_AUDIT_TABLES.has(table)) {
+      const { data: beforeRows } = await axios.get(
+        `${SUPABASE_URL}/rest/v1/${table}?id=eq.${encodeURIComponent(String(id))}&limit=1`,
+        { headers: sbHeaders(), timeout: 6000 }
+      ).catch(() => ({ data: [] }));
+      if (Array.isArray(beforeRows) && beforeRows[0]) {
+        const { pin: _p, ...safeBefore } = beforeRows[0];
+        before = safeBefore;
+      }
+    }
+
     const updates = { ...(req.body?.updates || {}) };
     if (table === 'waiters' && updates.pin && !String(updates.pin).startsWith('scrypt:')) {
       updates.pin = hashSecret(updates.pin);
+      updates.token_version = Number(before?.token_version || 1) + 1;
     }
+    if (table === 'waiters' && updates.is_blocked === true) {
+      updates.token_version = Number(before?.token_version || 1) + 1;
+    }
+
     const { data } = await axios.patch(
       `${SUPABASE_URL}/rest/v1/${table}?id=eq.${encodeURIComponent(String(id))}`,
       updates,
       { headers: { ...sbHeaders(), Prefer: 'return=representation' }, timeout: 10000 }
     );
-    pushAuditLog({ event: `ADMIN_UPDATE_${table.toUpperCase()}`, name: req.admin.username, role: 'admin', id, timestamp: new Date().toISOString() });
+    const { pin: _newPin, ...safeUpdates } = updates;
+    pushAuditLog({
+      event: `ADMIN_UPDATE_${table.toUpperCase()}`,
+      name: req.admin.username,
+      role: 'admin',
+      id,
+      before,
+      after: safeUpdates,
+      timestamp: new Date().toISOString(),
+    });
     res.json({ data });
   } catch (error) {
     res.status(500).json({ error: error.response?.data?.message || 'Update failed.' });

@@ -10,6 +10,26 @@ import {
   sbHeaders,
 } from './config.js';
 
+export function parseCookies(cookieHeader = '') {
+  const cookies = {};
+  if (!cookieHeader) return cookies;
+  for (const part of String(cookieHeader).split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) cookies[key] = decodeURIComponent(val);
+  }
+  return cookies;
+}
+
+function extractAdminToken(req) {
+  const cookies = parseCookies(req.headers.cookie);
+  if (cookies.rl_admin_session) return cookies.rl_admin_session;
+  const auth = String(req.headers.authorization || '');
+  return auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+}
+
 export function requireAdminKey(req, res, next) {
   if (!ADMIN_API_KEY) return res.status(503).json({ error: 'ADMIN_API_KEY is not configured.' });
   if (!verifySecret(String(req.headers['x-admin-key'] || ''), ADMIN_API_KEY)) {
@@ -18,25 +38,54 @@ export function requireAdminKey(req, res, next) {
   next();
 }
 
-export function requireAdminSession(req, res, next) {
+export async function requireAdminSession(req, res, next) {
   const apiKey = String(req.headers['x-admin-key'] || '');
   if (ADMIN_API_KEY && apiKey && verifySecret(apiKey, ADMIN_API_KEY)) {
     req.admin = { username: 'api-key', role: 'admin' };
     return next();
   }
-  const auth = String(req.headers.authorization || '');
-  const payload = verifySessionToken(auth.startsWith('Bearer ') ? auth.slice(7).trim() : '');
+  const payload = verifySessionToken(extractAdminToken(req));
   if (!payload || payload.role !== 'admin') {
     return res.status(401).json({ error: 'Admin session expired or unauthorized.' });
+  }
+  // Verify token_version in Supabase so password changes instantly revoke old sessions
+  if (SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY && payload.id !== undefined) {
+    try {
+      const { data } = await axios.get(
+        `${SUPABASE_URL}/rest/v1/admin_users?id=eq.${encodeURIComponent(String(payload.id))}&select=token_version&limit=1`,
+        { headers: sbHeaders(), timeout: 6000 }
+      );
+      const row = Array.isArray(data) ? data[0] : null;
+      if (!row || Number(row.token_version || 1) !== Number(payload.tv || 1)) {
+        return res.status(401).json({ error: 'Session revoked. Please sign in again.' });
+      }
+    } catch {
+      return res.status(503).json({ error: 'Could not verify session.' });
+    }
   }
   req.admin = payload;
   next();
 }
 
-export function requireStaffAuth(req, res, next) {
+export async function requireStaffAuth(req, res, next) {
   const auth = String(req.headers.authorization || '');
   const payload = verifySessionToken(auth.startsWith('Bearer ') ? auth.slice(7).trim() : '');
   if (!payload) return res.status(401).json({ error: 'Session expired or invalid.' });
+
+  if (SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY && payload.id !== undefined) {
+    try {
+      const { data } = await axios.get(
+        `${SUPABASE_URL}/rest/v1/waiters?id=eq.${encodeURIComponent(String(payload.id))}&select=is_blocked,token_version&limit=1`,
+        { headers: sbHeaders(), timeout: 6000 }
+      );
+      const row = Array.isArray(data) ? data[0] : null;
+      if (!row || row.is_blocked || Number(row.token_version || 1) !== Number(payload.tv || 1)) {
+        return res.status(401).json({ error: 'Session revoked or staff account blocked.' });
+      }
+    } catch {
+      return res.status(503).json({ error: 'Could not verify staff session.' });
+    }
+  }
   req.staff = payload;
   next();
 }

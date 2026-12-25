@@ -1,5 +1,4 @@
 import { useState, useEffect } from 'react';
-import { supabase } from '../../../supabaseClient';
 import {
   generateBase32Secret,
   generateRecoveryCodes,
@@ -9,6 +8,8 @@ import {
   ADMIN_SETTINGS_STORAGE_KEY,
 } from '../../../utils/totp';
 import { ADMIN_AVATAR_STORAGE_KEY } from './types';
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
 
 const broadcastAvatar = (url: string) => {
   try {
@@ -23,8 +24,19 @@ const broadcastAvatar = (url: string) => {
   window.dispatchEvent(new CustomEvent('rl-admin-avatar-change', { detail: url }));
 };
 
+const patchAdminProfile = async (payload: Record<string, unknown>) => {
+  const res = await fetch(`${API_BASE_URL}/api/admin/profile`, {
+    method: 'PATCH',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error || 'Could not save admin settings.');
+  return data;
+};
+
 export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) => {
-  // Profile State
   const [displayName, setDisplayName] = useState(userProfile?.username || 'admin');
   const [email, setEmail] = useState(userProfile?.email || 'manager@rapidlounge.co.ke');
   const [phone, setPhone] = useState(userProfile?.phone || '0712345678');
@@ -37,9 +49,8 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
   });
   const [newPassword, setNewPassword] = useState('');
 
-  // 2FA State
-  const [totpEnabled, setTotpEnabled] = useState(false);
-  const [totpSecret, setTotpSecret] = useState('');
+  // 2FA State (secret is synced strictly to server, never localStorage)
+  const [totpEnabled, setTotpEnabled] = useState(Boolean(userProfile?.totp_enabled));
   const [pendingSecret, setPendingSecret] = useState('');
   const [verifyInput, setVerifyInput] = useState('');
   const [setupStep, setSetupStep] = useState<'idle' | 'scanning' | 'verified'>('idle');
@@ -66,16 +77,11 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
+    // Scrub any legacy plaintext 2FA secrets left in browser storage
     try {
-      const saved2fa = localStorage.getItem(TOTP_STORAGE_KEY);
-      if (saved2fa) {
-        const parsed = JSON.parse(saved2fa);
-        setTotpEnabled(Boolean(parsed.enabled));
-        setTotpSecret(parsed.secret || '');
-        setRecoveryCodes(parsed.recoveryCodes || []);
-      }
+      localStorage.removeItem(TOTP_STORAGE_KEY);
     } catch {
-      // Ignore parse errors
+      // Ignore storage errors
     }
 
     try {
@@ -117,7 +123,7 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
       const result = reader.result as string;
       setAvatarUrl(result);
       broadcastAvatar(result);
-      flashMsg('success', 'Photo selected! Click Save to sync to Supabase.');
+      flashMsg('success', 'Photo selected! Click Save to sync securely.');
     };
     reader.readAsDataURL(file);
   };
@@ -125,12 +131,13 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
   const handleDeleteAvatar = async () => {
     setAvatarUrl('');
     broadcastAvatar('');
-    await supabase
-      .from('admin_users')
-      .update({ avatar_url: '' })
-      .eq('username', userProfile?.username || 'admin');
-    flashMsg('success', 'Profile photo deleted.');
-    onProfileUpdate();
+    try {
+      await patchAdminProfile({ avatar_url: '' });
+      flashMsg('success', 'Profile photo deleted.');
+      onProfileUpdate();
+    } catch (err: any) {
+      flashMsg('error', err?.message || 'Could not delete profile photo.');
+    }
   };
 
   const handleSaveAllSettings = async (e: React.FormEvent) => {
@@ -153,20 +160,21 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
     };
     localStorage.setItem(ADMIN_SETTINGS_STORAGE_KEY, JSON.stringify(prefs));
 
-    const updateData: any = { email, phone, avatar_url: avatarUrl, totp_enabled: totpEnabled };
-    if (newPassword.trim()) updateData.password_hash = newPassword.trim();
+    const payload: Record<string, unknown> = { email, phone, avatar_url: avatarUrl, totp_enabled: totpEnabled };
+    if (newPassword.trim()) payload.newPassword = newPassword.trim();
 
-    const { error } = await supabase
-      .from('admin_users')
-      .update(updateData)
-      .eq('username', userProfile?.username || 'admin');
-
-    if (!error) {
+    try {
+      const result = await patchAdminProfile(payload);
       setNewPassword('');
-      flashMsg('success', 'All profile, security & operational settings saved!');
+      flashMsg(
+        'success',
+        result?.rotatedPassword
+          ? 'Settings saved & password hashed securely (other sessions revoked)!'
+          : 'All profile, security & operational settings saved!'
+      );
       onProfileUpdate();
-    } else {
-      flashMsg('success', 'Operational settings saved locally (Supabase admin row skipped/not found).');
+    } catch (err: any) {
+      flashMsg('error', err?.message || 'Operational prefs saved locally, but server profile update failed.');
     }
   };
 
@@ -178,10 +186,9 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
   };
 
   const handleCopySecret = async () => {
-    const keyToCopy = pendingSecret || totpSecret;
-    if (!keyToCopy) return;
+    if (!pendingSecret) return;
     try {
-      await navigator.clipboard.writeText(keyToCopy);
+      await navigator.clipboard.writeText(pendingSecret);
       setCopiedKey(true);
       setTimeout(() => setCopiedKey(false), 2000);
     } catch {
@@ -200,39 +207,36 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
       return;
     }
 
-    const newRecoveryCodes = generateRecoveryCodes(8);
-    localStorage.setItem(
-      TOTP_STORAGE_KEY,
-      JSON.stringify({ enabled: true, secret: pendingSecret, recoveryCodes: newRecoveryCodes })
-    );
-    setTotpEnabled(true);
-    setTotpSecret(pendingSecret);
-    setRecoveryCodes(newRecoveryCodes);
-    setPendingSecret('');
-    setVerifyInput('');
-    setSetupStep('verified');
-    setTotpFeedback({
-      type: 'success',
-      text: '2FA Authenticator is now ACTIVE! Save your 8 backup recovery codes somewhere safe.',
-    });
-    await supabase
-      .from('admin_users')
-      .update({ totp_enabled: true })
-      .eq('username', userProfile?.username || 'admin');
+    try {
+      await patchAdminProfile({ totp_enabled: true, totp_secret: pendingSecret });
+      const newRecoveryCodes = generateRecoveryCodes(8);
+      setTotpEnabled(true);
+      setRecoveryCodes(newRecoveryCodes);
+      setPendingSecret('');
+      setVerifyInput('');
+      setSetupStep('verified');
+      setTotpFeedback({
+        type: 'success',
+        text: '2FA Authenticator is now ACTIVE on the server! Save your 8 backup recovery codes somewhere safe.',
+      });
+      onProfileUpdate();
+    } catch (err: any) {
+      setTotpFeedback({ type: 'error', text: err?.message || 'Could not enable 2FA on the server.' });
+    }
   };
 
   const handleDisable2fa = async () => {
-    localStorage.removeItem(TOTP_STORAGE_KEY);
-    setTotpEnabled(false);
-    setTotpSecret('');
-    setPendingSecret('');
-    setRecoveryCodes([]);
-    setSetupStep('idle');
-    setTotpFeedback({ type: 'success', text: 'Two-Factor Authentication disabled.' });
-    await supabase
-      .from('admin_users')
-      .update({ totp_enabled: false })
-      .eq('username', userProfile?.username || 'admin');
+    try {
+      await patchAdminProfile({ totp_enabled: false, totp_secret: '' });
+      setTotpEnabled(false);
+      setPendingSecret('');
+      setRecoveryCodes([]);
+      setSetupStep('idle');
+      setTotpFeedback({ type: 'success', text: 'Two-Factor Authentication disabled.' });
+      onProfileUpdate();
+    } catch (err: any) {
+      setTotpFeedback({ type: 'error', text: err?.message || 'Could not disable 2FA on the server.' });
+    }
   };
 
   const handleCopyRecoveryCodes = async () => {

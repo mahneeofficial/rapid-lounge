@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { ErrorPage } from '../ui/ErrorPage';
 
 interface AdminGuardProps {
@@ -8,13 +8,8 @@ interface AdminGuardProps {
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
 
 export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
-  const [token, setToken] = useState<string>(() => {
-    try {
-      return sessionStorage.getItem('rl_admin_token') || '';
-    } catch {
-      return '';
-    }
-  });
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [authenticated, setAuthenticated] = useState(false);
   const [identifier, setIdentifier] = useState('admin');
   const [password, setPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
@@ -22,6 +17,23 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
   const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorPageCode, setErrorPageCode] = useState<'403' | '429' | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${API_BASE_URL}/api/admin/me`, { credentials: 'include' })
+      .then((res) => {
+        if (active) setAuthenticated(res.ok);
+      })
+      .catch(() => {
+        if (active) setAuthenticated(false);
+      })
+      .finally(() => {
+        if (active) setCheckingSession(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,7 +79,7 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
         return;
       }
 
-      if (!response.ok || !data?.sessionToken) {
+      if (!response.ok) {
         setPassword('');
         setTotpCode('');
         setErrorMsg(data?.error || 'Invalid admin credentials. Access Denied.');
@@ -75,8 +87,8 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
         return;
       }
 
-      sessionStorage.setItem('rl_admin_token', data.sessionToken);
-      setToken(data.sessionToken);
+      sessionStorage.removeItem('rl_admin_token');
+      setAuthenticated(true);
       setPassword('');
       setTotpCode('');
       setNeedsTotp(false);
@@ -92,7 +104,7 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
       credentials: 'include',
     }).catch(() => {});
     sessionStorage.removeItem('rl_admin_token');
-    setToken('');
+    setAuthenticated(false);
     setPassword('');
     setTotpCode('');
     setNeedsTotp(false);
@@ -105,7 +117,15 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
     window.location.href = '/';
   };
 
-  if (errorPageCode && !token) {
+  if (checkingSession) {
+    return (
+      <div className="min-h-[70vh] flex items-center justify-center p-4 text-xs text-zinc-400 font-mono">
+        Verifying admin session...
+      </div>
+    );
+  }
+
+  if (errorPageCode && !authenticated) {
     return (
       <div className="min-h-[85vh] flex items-center justify-center p-4">
         <ErrorPage
@@ -117,7 +137,7 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
     );
   }
 
-  if (!token) {
+  if (!authenticated) {
     return (
       <div className="min-h-[70vh] flex items-center justify-center p-4">
         <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-8 max-w-sm w-full space-y-6 shadow-2xl text-center">
