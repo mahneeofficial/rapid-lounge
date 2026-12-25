@@ -1,15 +1,17 @@
 import React, { useState } from 'react';
-import { SplitBillPanel } from './SplitBillPanel';
+import { GroupSplitPay, type GroupPayState } from '../payments/GroupSplitPay';
 
 interface PaymentModalProps {
   resPhone: string;
   totalPayable: number;
   paymentStep: 'prompt' | 'processing' | 'error';
   errorMessage?: string;
+  unitBooking?: { unitId: number | string; seats?: number; nights?: number };
+  tableRef?: string;
   onCancel: () => void;
   onConfirm: (payerPhone?: string) => void;
   onRetry?: () => void;
-  onSplitComplete?: (summary: string) => void;
+  onSplitComplete?: (summary: string, group?: GroupPayState) => void;
 }
 
 export const PaymentModal: React.FC<PaymentModalProps> = ({
@@ -17,6 +19,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   totalPayable,
   paymentStep,
   errorMessage,
+  unitBooking,
+  tableRef,
   onCancel,
   onConfirm,
   onRetry,
@@ -33,6 +37,23 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     }
     const activePhone = useDifferentPayer ? payerPhone.trim() : resPhone;
     onConfirm(activePhone);
+  };
+
+  const handleGroupAllPaid = (group: GroupPayState) => {
+    const breakdown = group.contributors
+      .map(
+        (c) =>
+          `${c.name} (${c.maskedPhone}): KES ${c.amount.toLocaleString()}${
+            c.receiptNumber ? ` [${c.receiptNumber}]` : ''
+          }`
+      )
+      .join(' | ');
+    const summary = `Group Split ${group.groupId} Paid — KES ${group.totalAmount.toLocaleString()} (${breakdown})`;
+    if (onSplitComplete) {
+      onSplitComplete(summary, group);
+    } else {
+      onCancel();
+    }
   };
 
   return (
@@ -134,17 +155,12 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 </div>
               </>
             ) : (
-              <div className="space-y-3">
-                <SplitBillPanel
-                  defaultPhone={resPhone}
-                  totalPayable={totalPayable}
-                  onAllPaid={(summary) => {
-                    if (onSplitComplete) {
-                      onSplitComplete(summary);
-                    } else {
-                      onCancel();
-                    }
-                  }}
+              <div className="space-y-3 text-left">
+                <GroupSplitPay
+                  totalAmount={totalPayable}
+                  unitBooking={unitBooking}
+                  tableRef={tableRef}
+                  onAllPaid={handleGroupAllPaid}
                 />
                 <button
                   onClick={onCancel}

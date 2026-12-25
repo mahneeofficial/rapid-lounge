@@ -1,10 +1,17 @@
 import express from 'express';
 import axios from 'axios';
-import { GEMINI_API_KEY, GEMINI_MODEL } from '../config.js';
-import { aiLimiter } from '../store.js';
+import {
+  GEMINI_API_KEY,
+  GEMINI_MODEL,
+  SUPABASE_URL,
+  SUPABASE_SERVICE_ROLE_KEY,
+  sbHeaders,
+} from '../config.js';
+import { aiLimiter, pushAuditLog } from '../store.js';
 
 const router = express.Router();
 const aiJson = express.json({ limit: '5mb' });
+const feedbackJson = express.json({ limit: '16kb' });
 
 const RAPID_LOUNGE_MAPS_URL = 'https://maps.app.goo.gl/dz4Vodu6qLTf9ga26';
 
@@ -50,6 +57,42 @@ router.post('/api/ai-chat', aiLimiter, aiJson, async (req, res) => {
   } catch (error) {
     console.error('AI Chat Error:', error.response?.data || error.message);
     res.status(500).json({ error: 'AI Concierge is temporarily unavailable.' });
+  }
+});
+
+router.post('/api/ai-feedback', aiLimiter, feedbackJson, async (req, res) => {
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    return res.status(503).json({ error: 'Feedback service is unavailable.' });
+  }
+
+  const rating = Math.floor(Number(req.body?.rating));
+  const comment = String(req.body?.comment || '').trim().slice(0, 300);
+  const source = String(req.body?.source || 'rapid_ai_drawer').trim().slice(0, 50);
+
+  if (!Number.isFinite(rating) || rating < 1 || rating > 5) {
+    return res.status(400).json({ error: 'Rating must be between 1 and 5.' });
+  }
+
+  try {
+    await axios.post(
+      `${SUPABASE_URL}/rest/v1/ai_feedback`,
+      {
+        rating,
+        comment: comment || null,
+        source,
+      },
+      { headers: sbHeaders(), timeout: 8000 }
+    );
+    pushAuditLog({
+      event: 'AI_FEEDBACK_SAVED',
+      rating,
+      source,
+      timestamp: new Date().toISOString(),
+    });
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('AI Feedback Error:', error.response?.data || error.message);
+    res.status(500).json({ error: 'Could not save feedback right now.' });
   }
 });
 

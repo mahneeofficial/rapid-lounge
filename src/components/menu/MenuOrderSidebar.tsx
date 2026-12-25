@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import type { CartItem } from './types';
 import { useMenuCheckout } from './useMenuCheckout';
 import { OrderSuccessCard } from './OrderSuccessCard';
+import { GroupSplitPay, type GroupPayState } from '../payments/GroupSplitPay';
 
 interface MenuOrderSidebarProps {
   cart: CartItem[];
@@ -15,6 +16,17 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
   formatPrice,
 }) => {
   const c = useMenuCheckout(cart);
+  const [useGroupSplit, setUseGroupSplit] = useState(false);
+
+  const handleGroupAllPaid = (group: GroupPayState) => {
+    setUseGroupSplit(false);
+    c.setOrderSubmitted({
+      ticketCode: `RL-${group.groupId}`,
+      method: 'mpesa',
+      total: group.totalAmount,
+      table: c.tableNumber.trim() || 'Main Floor',
+    });
+  };
 
   return (
     <div className="space-y-6">
@@ -31,7 +43,10 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
         {c.orderSubmitted ? (
           <OrderSuccessCard
             orderSubmitted={c.orderSubmitted}
-            onPlaceAnother={() => c.setOrderSubmitted(null)}
+            onPlaceAnother={() => {
+              setUseGroupSplit(false);
+              c.setOrderSubmitted(null);
+            }}
           />
         ) : cart.length === 0 ? (
           <div className="p-8 bg-zinc-950/60 border border-zinc-800/80 rounded-2xl text-center text-xs text-zinc-500 space-y-1">
@@ -77,12 +92,15 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
                 <label className="text-[10px] text-zinc-400 font-mono uppercase font-bold block">
                   Payment Method
                 </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-3 gap-1.5">
                   <button
                     type="button"
-                    onClick={() => c.setPaymentMethod('mpesa')}
-                    className={`py-2.5 rounded-xl text-[11px] font-bold border transition ${
-                      c.paymentMethod === 'mpesa'
+                    onClick={() => {
+                      setUseGroupSplit(false);
+                      c.setPaymentMethod('mpesa');
+                    }}
+                    className={`py-2.5 rounded-xl text-[10px] font-bold border transition ${
+                      !useGroupSplit && c.paymentMethod === 'mpesa'
                         ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/50'
                         : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white'
                     }`}
@@ -91,9 +109,23 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => c.setPaymentMethod('cash')}
-                    className={`py-2.5 rounded-xl text-[11px] font-bold border transition ${
-                      c.paymentMethod === 'cash'
+                    onClick={() => setUseGroupSplit(true)}
+                    className={`py-2.5 rounded-xl text-[10px] font-bold border transition ${
+                      useGroupSplit
+                        ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/50'
+                        : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    Group Split
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUseGroupSplit(false);
+                      c.setPaymentMethod('cash');
+                    }}
+                    className={`py-2.5 rounded-xl text-[10px] font-bold border transition ${
+                      !useGroupSplit && c.paymentMethod === 'cash'
                         ? 'bg-amber-500/20 text-amber-400 border-amber-500/50'
                         : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white'
                     }`}
@@ -117,47 +149,59 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
                 onChange={(e) => c.setCustomerName(e.target.value)}
                 className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500"
               />
-              <input
-                type="tel"
-                placeholder={
-                  c.paymentMethod === 'cash'
-                    ? 'Phone Number (for reference)'
-                    : 'M-Pesa Phone (07XX / 01XX)'
-                }
-                value={c.phone}
-                onChange={(e) => c.setPhone(e.target.value)}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500 font-mono"
-              />
 
-              {c.stkStatusMsg && (
-                <div className="bg-amber-500/10 border border-amber-500/40 text-amber-300 text-[11px] font-bold p-2.5 rounded-xl">
-                  {c.stkStatusMsg}
-                </div>
+              {useGroupSplit ? (
+                <GroupSplitPay
+                  totalAmount={c.cartTotal}
+                  cartItems={cart.map((i) => ({ id: i.id, qty: i.qty }))}
+                  tableRef={c.tableNumber.trim() || 'RapidLoungeVoi'}
+                  onAllPaid={handleGroupAllPaid}
+                />
+              ) : (
+                <>
+                  <input
+                    type="tel"
+                    placeholder={
+                      c.paymentMethod === 'cash'
+                        ? 'Phone Number (for reference)'
+                        : 'M-Pesa Phone (07XX / 01XX)'
+                    }
+                    value={c.phone}
+                    onChange={(e) => c.setPhone(e.target.value)}
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500 font-mono"
+                  />
+
+                  {c.stkStatusMsg && (
+                    <div className="bg-amber-500/10 border border-amber-500/40 text-amber-300 text-[11px] font-bold p-2.5 rounded-xl">
+                      {c.stkStatusMsg}
+                    </div>
+                  )}
+
+                  {c.submitError && (
+                    <div className="bg-red-500/10 border border-red-500/40 text-red-400 text-[11px] font-bold p-2.5 rounded-xl">
+                      {c.submitError}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={c.submitting}
+                    className={`w-full font-extrabold py-3.5 rounded-xl text-xs transition shadow-lg disabled:opacity-50 ${
+                      c.paymentMethod === 'cash'
+                        ? 'bg-zinc-100 hover:bg-white text-black shadow-white/10'
+                        : 'bg-amber-500 hover:bg-amber-600 text-black shadow-amber-500/10'
+                    }`}
+                  >
+                    {c.submitting
+                      ? c.paymentMethod === 'cash'
+                        ? 'Sending to Bar...'
+                        : 'Waiting for M-Pesa PIN...'
+                      : c.paymentMethod === 'cash'
+                      ? `Order Now — Pay KES ${c.cartTotal.toLocaleString()} Cash`
+                      : `Pay KES ${c.cartTotal.toLocaleString()} via M-Pesa`}
+                  </button>
+                </>
               )}
-
-              {c.submitError && (
-                <div className="bg-red-500/10 border border-red-500/40 text-red-400 text-[11px] font-bold p-2.5 rounded-xl">
-                  {c.submitError}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={c.submitting}
-                className={`w-full font-extrabold py-3.5 rounded-xl text-xs transition shadow-lg disabled:opacity-50 ${
-                  c.paymentMethod === 'cash'
-                    ? 'bg-zinc-100 hover:bg-white text-black shadow-white/10'
-                    : 'bg-amber-500 hover:bg-amber-600 text-black shadow-amber-500/10'
-                }`}
-              >
-                {c.submitting
-                  ? c.paymentMethod === 'cash'
-                    ? 'Sending to Bar...'
-                    : 'Waiting for M-Pesa PIN...'
-                  : c.paymentMethod === 'cash'
-                  ? `Order Now — Pay KES ${c.cartTotal.toLocaleString()} Cash`
-                  : `Pay KES ${c.cartTotal.toLocaleString()} via M-Pesa`}
-              </button>
             </div>
           </form>
         )}

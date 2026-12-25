@@ -5,8 +5,8 @@ interface AiToolsDrawerProps {
   onNotify: (type: 'info' | 'error', text: string) => void;
 }
 
-const EXACT_MAPS_URL =
-  'https://www.google.com/maps/search/?api=1&query=-3.399538,38.5155308';
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+const EXACT_MAPS_URL = 'https://maps.app.goo.gl/dz4Vodu6qLTf9ga26';
 
 export const AiToolsDrawer: React.FC<AiToolsDrawerProps> = ({
   venuePhone,
@@ -15,6 +15,9 @@ export const AiToolsDrawer: React.FC<AiToolsDrawerProps> = ({
   const [splitTotal, setSplitTotal] = useState('');
   const [splitPeople, setSplitPeople] = useState('2');
   const [rating, setRating] = useState<number | null>(null);
+  const [feedbackNote, setFeedbackNote] = useState('');
+  const [submittingRating, setSubmittingRating] = useState(false);
+  const [ratingSubmitted, setRatingSubmitted] = useState(false);
   const [copiedTill, setCopiedTill] = useState(false);
 
   const perPerson =
@@ -34,6 +37,30 @@ export const AiToolsDrawer: React.FC<AiToolsDrawerProps> = ({
       setTimeout(() => setCopiedTill(false), 1800);
     } catch {
       onNotify('error', 'Could not copy automatically. Till: 1815773');
+    }
+  };
+
+  const submitRating = async () => {
+    if (!rating || submittingRating || ratingSubmitted) return;
+    setSubmittingRating(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/ai-feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rating,
+          comment: feedbackNote.trim().slice(0, 300),
+          source: 'rapid_ai_drawer',
+        }),
+      });
+      if (!res.ok) throw new Error('Could not submit rating');
+      setRatingSubmitted(true);
+      setFeedbackNote('');
+      onNotify('info', `Asante! Your ${rating}/5 rating was saved.`);
+    } catch {
+      onNotify('error', 'Could not save rating right now. Please try again later.');
+    } finally {
+      setSubmittingRating(false);
     }
   };
 
@@ -98,15 +125,20 @@ export const AiToolsDrawer: React.FC<AiToolsDrawerProps> = ({
         </a>
       </div>
 
-      <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3 space-y-1.5">
+      <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3 space-y-2">
         <p className="font-bold text-amber-400 text-[11px]">⭐ Rate Rapid Lounge</p>
-        <div className="flex gap-1.5">
+        <div className="flex items-center gap-1.5">
           {[1, 2, 3, 4, 5].map((n) => (
             <button
               key={n}
               type="button"
-              onClick={() => setRating(n)}
-              className={`text-base ${
+              disabled={ratingSubmitted}
+              onClick={() => {
+                setRating(n);
+                setRatingSubmitted(false);
+              }}
+              aria-label={`Rate ${n} out of 5`}
+              className={`text-base transition ${
                 rating && n <= rating ? 'text-amber-400' : 'text-zinc-600'
               }`}
             >
@@ -115,10 +147,31 @@ export const AiToolsDrawer: React.FC<AiToolsDrawerProps> = ({
           ))}
           {rating && (
             <span className="text-[10px] text-emerald-400 self-center ml-1">
-              Asante! ({rating}/5)
+              {ratingSubmitted ? `Asante! (${rating}/5 saved)` : `${rating}/5`}
             </span>
           )}
         </div>
+
+        {rating && !ratingSubmitted && (
+          <div className="space-y-1.5 pt-1">
+            <input
+              type="text"
+              maxLength={300}
+              placeholder="Optional note (e.g. Fast service!)"
+              value={feedbackNote}
+              onChange={(e) => setFeedbackNote(e.target.value)}
+              className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1.5 text-[11px] text-white"
+            />
+            <button
+              type="button"
+              disabled={submittingRating}
+              onClick={submitRating}
+              className="w-full py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-black font-bold text-[10px] transition"
+            >
+              {submittingRating ? 'Submitting...' : 'Submit Rating'}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
