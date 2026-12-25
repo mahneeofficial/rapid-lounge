@@ -5,7 +5,7 @@ import { MenuOrderSidebar } from './menu/MenuOrderSidebar';
 
 interface MenuSectionProps {
   cart: CartItem[];
-  addToCart: (name: string, price: number, image_url?: string) => void;
+  addToCart: (name: string, price: number, image_url?: string, id?: number) => void;
   removeFromCart: (name: string) => void;
 }
 
@@ -215,7 +215,7 @@ export const MenuSection: React.FC<MenuSectionProps> = ({ cart, addToCart, remov
                             </button>
                           )}
                           <button
-                            onClick={() => addToCart(item.name, finalPrice, item.image_url)}
+                            onClick={() => addToCart(item.name, finalPrice, item.image_url, item.id)}
                             className="bg-amber-500 hover:bg-amber-600 text-black font-extrabold px-4 py-2 rounded-xl text-xs transition"
                           >
                             {cartMatch ? `${cartMatch.qty} in Cart` : '+ Add'}

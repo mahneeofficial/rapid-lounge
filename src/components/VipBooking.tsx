@@ -9,10 +9,11 @@ import { RoomStayModal } from './booking/RoomStayModal';
 import { useBookingData } from './booking/useBookingData';
 import { useMpesaBooking } from './booking/useMpesaBooking';
 import { BOOKING_ZONES } from './booking/types';
+import type { CartItem } from './menu/types';
 
 interface VipBookingProps {
-  cart: { name: string; price: number; qty: number; image_url?: string }[];
-  addToCart: (name: string, price: number, image_url?: string) => void;
+  cart: CartItem[];
+  addToCart: (name: string, price: number, image_url?: string, id?: number) => void;
   removeFromCart: (name: string) => void;
 }
 

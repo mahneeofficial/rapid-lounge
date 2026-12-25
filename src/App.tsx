@@ -13,6 +13,7 @@ import { CookieBanner } from './components/ui/CookieBanner';
 import { Footer } from './components/ui/Footer';
 import { WhatsAppHelpButton } from './components/ui/WhatsAppHelpButton';
 import { RapidAiWidget } from './components/ai/RapidAiWidget';
+import type { CartItem } from './components/menu/types';
 
 const SECRET_ADMIN_HASH = '#rl-portal-v829';
 const SECRET_WAITER_HASH = '#rl-floor-ops-v901';
@@ -23,9 +24,7 @@ export type ThemeMode = 'dark' | 'light' | 'system';
 export default function App() {
   const [vibeStatus, setVibeStatus] = useState('🔥 Packed & Lit - Doors Open!');
   const [activeTab, setActiveTab] = useState<'home' | 'menu' | 'events' | 'vip'>('home');
-  const [cart, setCart] = useState<
-    { name: string; price: number; qty: number; image_url?: string }[]
-  >([]);
+  const [cart, setCart] = useState<CartItem[]>([]);
 
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
     try {
@@ -86,15 +85,15 @@ export default function App() {
     }
   };
 
-  const addToCart = (name: string, price: number, image_url?: string) => {
+  const addToCart = (name: string, price: number, image_url?: string, id?: number) => {
     setCart((prev) => {
       const existing = prev.find((item) => item.name === name);
       if (existing) {
         return prev.map((item) =>
-          item.name === name ? { ...item, qty: item.qty + 1 } : item
+          item.name === name ? { ...item, qty: item.qty + 1, id: id ?? item.id } : item
         );
       }
-      return [...prev, { name, price, qty: 1, image_url }];
+      return [...prev, { id: id ?? 0, name, price, qty: 1, image_url }];
     });
   };
 
