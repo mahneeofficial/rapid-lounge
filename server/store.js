@@ -74,6 +74,22 @@ setInterval(() => {
   }
 }, 60_000).unref();
 
+function persistLockout(lockKey, attempts, lockedUntil) {
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return;
+  axios
+    .post(
+      `${SUPABASE_URL}/rest/v1/auth_lockouts`,
+      {
+        lock_key: lockKey,
+        attempts,
+        locked_until: lockedUntil,
+        updated_at: new Date().toISOString(),
+      },
+      { headers: { ...sbHeaders(), Prefer: 'resolution=merge-duplicates' }, timeout: 5000 }
+    )
+    .catch(() => {});
+}
+
 export function checkLockout(lockKey) {
   const lock = loginLockouts.get(lockKey) || { attempts: 0, lockedUntil: 0 };
   if (lock.lockedUntil > Date.now()) {
@@ -90,6 +106,7 @@ export function recordFail(lockKey, lock) {
   const next = lock.attempts + 1;
   const lockedUntil = next >= MAX_FAILED_ATTEMPTS ? Date.now() + LOCKOUT_MS : 0;
   loginLockouts.set(lockKey, { attempts: next, lockedUntil });
+  persistLockout(lockKey, next, lockedUntil);
   return lockedUntil
     ? 'Too many failed attempts. Locked for 5 minutes.'
     : `Invalid credentials. ${MAX_FAILED_ATTEMPTS - next} attempt(s) left.`;
@@ -97,4 +114,11 @@ export function recordFail(lockKey, lock) {
 
 export function clearLockout(lockKey) {
   loginLockouts.delete(lockKey);
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return;
+  axios
+    .delete(`${SUPABASE_URL}/rest/v1/auth_lockouts?lock_key=eq.${encodeURIComponent(lockKey)}`, {
+      headers: sbHeaders(),
+      timeout: 5000,
+    })
+    .catch(() => {});
 }

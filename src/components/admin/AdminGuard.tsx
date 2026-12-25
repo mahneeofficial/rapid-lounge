@@ -17,6 +17,8 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
   });
   const [identifier, setIdentifier] = useState('admin');
   const [password, setPassword] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [needsTotp, setNeedsTotp] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorPageCode, setErrorPageCode] = useState<'403' | '429' | null>(null);
@@ -31,14 +33,21 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
       return;
     }
 
+    if (needsTotp && totpCode.replace(/\D/g, '').length !== 6) {
+      setErrorMsg('Enter the 6-digit code from your authenticator app.');
+      return;
+    }
+
     setLoading(true);
     try {
       const response = await fetch(`${API_BASE_URL}/api/admin/login`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           identifier: identifier.trim(),
           password: password.trim(),
+          ...(needsTotp || totpCode ? { totpCode: totpCode.replace(/\D/g, '') } : {}),
         }),
       });
 
@@ -51,8 +60,16 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
         return;
       }
 
+      if (data?.requireTotp) {
+        setNeedsTotp(true);
+        setTotpCode('');
+        setErrorMsg(data?.error || 'Enter the 6-digit code from your authenticator app.');
+        return;
+      }
+
       if (!response.ok || !data?.sessionToken) {
         setPassword('');
+        setTotpCode('');
         setErrorMsg(data?.error || 'Invalid admin credentials. Access Denied.');
         setErrorPageCode('403');
         return;
@@ -61,16 +78,24 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
       sessionStorage.setItem('rl_admin_token', data.sessionToken);
       setToken(data.sessionToken);
       setPassword('');
+      setTotpCode('');
+      setNeedsTotp(false);
     } catch {
       setLoading(false);
       setErrorMsg('Could not reach authentication server. Try again.');
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await fetch(`${API_BASE_URL}/api/admin/logout`, {
+      method: 'POST',
+      credentials: 'include',
+    }).catch(() => {});
     sessionStorage.removeItem('rl_admin_token');
     setToken('');
     setPassword('');
+    setTotpCode('');
+    setNeedsTotp(false);
     setErrorMsg('');
     setErrorPageCode(null);
   };
@@ -103,7 +128,9 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
           <div className="space-y-1">
             <h3 className="text-xl font-bold text-white">Admin Command Center</h3>
             <p className="text-xs text-zinc-400">
-              Sign in with your verified manager credentials to unlock controls.
+              {needsTotp
+                ? 'Enter your 6-digit authenticator code to finish signing in.'
+                : 'Sign in with your verified manager credentials to unlock controls.'}
             </p>
           </div>
 
@@ -131,6 +158,24 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
               />
             </div>
 
+            {needsTotp && (
+              <div className="space-y-1">
+                <label className="text-[11px] text-amber-400 font-semibold">
+                  2FA Authenticator Code
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  autoComplete="one-time-code"
+                  placeholder="000000"
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
+                  className="w-full bg-zinc-900 border border-amber-500/50 rounded-xl px-4 py-2.5 text-center text-base font-mono tracking-[0.4em] text-white focus:outline-none focus:border-amber-500"
+                />
+              </div>
+            )}
+
             {errorMsg && <p className="text-xs text-red-400 font-semibold text-center">{errorMsg}</p>}
 
             <button
@@ -138,7 +183,7 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
               disabled={loading}
               className="w-full bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-black font-bold py-3 rounded-xl text-xs transition shadow-lg shadow-amber-500/10"
             >
-              {loading ? 'Verifying...' : 'Unlock Dashboard'}
+              {loading ? 'Verifying...' : needsTotp ? 'Verify 2FA & Unlock' : 'Unlock Dashboard'}
             </button>
           </form>
         </div>
