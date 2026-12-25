@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'crypto';
 import express from 'express';
 import axios from 'axios';
 import cors from 'cors';
@@ -6,31 +7,36 @@ import cors from 'cors';
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '5mb' }));
 
-// Security Headers (Bank / E-Commerce Baseline)
+// 1. Request ID + Hardened Security Headers
 app.use((req, res, next) => {
+  req.requestId = crypto.randomUUID();
+  res.setHeader('X-Request-ID', req.requestId);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('X-XSS-Protection', '0');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
   res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
   next();
 });
 
-// Strict CORS Allowlist
+// 2. Strict CORS Allowlist
 const ALLOWED_ORIGINS = (
   process.env.ALLOWED_ORIGINS ||
-  'http://localhost:5173,http://127.0.0.1:5173,https://rapid-lounge.onrender.com'
+  'http://localhost:5173,http://127.0.0.1:5173,https://rapid-lounge.vercel.app,https://rapid-lounge.onrender.com'
 )
   .split(',')
-  .map((o) => o.trim())
+  .map((o) => o.trim().replace(/\/+$/, ''))
   .filter(Boolean);
 
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
+      if (!origin || ALLOWED_ORIGINS.includes(origin.replace(/\/+$/, ''))) {
+        return callback(null, true);
+      }
       return callback(new Error('Blocked by CORS policy'));
     },
     methods: ['GET', 'POST'],
@@ -38,8 +44,14 @@ app.use(
   })
 );
 
+// Route-scoped body size caps (small default, 5mb only for AI image uploads)
+const smallJson = express.json({ limit: '100kb' });
+const aiJson = express.json({ limit: '5mb' });
+
 const PORT = process.env.PORT || 5000;
 const ADMIN_API_KEY = process.env.ADMIN_API_KEY || '';
+const SUPABASE_URL = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').replace(/\/+$/, '');
+const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 const CONSUMER_KEY = process.env.SAF_CONSUMER_KEY;
 const CONSUMER_SECRET = process.env.SAF_CONSUMER_SECRET;
 const PASSKEY = process.env.SAF_PASSKEY;
@@ -53,9 +65,14 @@ const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 
 const MAX_AUDIT_LOGS = 500;
 const MAX_CALLBACK_RECORDS = 1000;
+const MAX_FAILED_PIN_ATTEMPTS = 5;
+const PIN_LOCKOUT_MS = 5 * 60 * 1000;
+const ACTIVE_SESSION_WINDOW_MS = 2 * 60 * 1000;
+
 const auditLogs = [];
 const callbackResults = new Map();
 const rateLimitStore = new Map();
+const loginLockouts = new Map();
 
 function pushAuditLog(entry) {
   auditLogs.push(entry);
@@ -70,7 +87,18 @@ function setCallbackResult(id, value) {
   callbackResults.set(id, value);
 }
 
-// Lightweight per-IP rate limiter (zero external dependencies)
+function maskPhone(phone = '') {
+  const s = String(phone);
+  return s.length >= 8 ? `${s.slice(0, 4)}****${s.slice(-3)}` : '***';
+}
+
+function timingSafeEqualStr(a, b) {
+  const bufA = Buffer.from(String(a || ''));
+  const bufB = Buffer.from(String(b || ''));
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 function createRateLimiter(maxRequests, windowMs, label) {
   return (req, res, next) => {
     const key = `${label}:${req.ip || 'unknown'}`;
@@ -82,8 +110,8 @@ function createRateLimiter(maxRequests, windowMs, label) {
     }
     record.count += 1;
     rateLimitStore.set(key, record);
-
     if (record.count > maxRequests) {
+      res.setHeader('Retry-After', String(Math.ceil((record.resetAt - now) / 1000)));
       return res.status(429).json({ error: 'Too many requests. Please wait a moment and retry.' });
     }
     next();
@@ -92,21 +120,21 @@ function createRateLimiter(maxRequests, windowMs, label) {
 
 setInterval(() => {
   const now = Date.now();
-  for (const [k, v] of rateLimitStore.entries()) {
-    if (now > v.resetAt) rateLimitStore.delete(k);
+  for (const [k, v] of rateLimitStore.entries()) if (now > v.resetAt) rateLimitStore.delete(k);
+  for (const [k, v] of loginLockouts.entries()) {
+    if (v.lockedUntil && now > v.lockedUntil + PIN_LOCKOUT_MS) loginLockouts.delete(k);
   }
 }, 60_000).unref();
 
 const stkLimiter = createRateLimiter(5, 60_000, 'stk');
 const queryLimiter = createRateLimiter(30, 60_000, 'query');
 const aiLimiter = createRateLimiter(12, 60_000, 'ai');
+const loginLimiter = createRateLimiter(10, 15 * 60_000, 'login');
 
 function requireAdminKey(req, res, next) {
-  if (!ADMIN_API_KEY) {
-    return res.status(503).json({ error: 'ADMIN_API_KEY is not configured on the server.' });
-  }
+  if (!ADMIN_API_KEY) return res.status(503).json({ error: 'ADMIN_API_KEY is not configured.' });
   const provided = String(req.headers['x-admin-key'] || '');
-  if (provided !== ADMIN_API_KEY) {
+  if (!timingSafeEqualStr(provided, ADMIN_API_KEY)) {
     return res.status(401).json({ error: 'Unauthorized.' });
   }
   next();
@@ -156,7 +184,81 @@ app.get('/', (req, res) => {
 
 app.get('/healthz', (req, res) => res.status(200).send('OK'));
 
-app.post('/api/stk-push', stkLimiter, getAccessToken, async (req, res) => {
+// Server-side Staff Login (uses SUPABASE_SERVICE_ROLE_KEY so waiters table can be locked down)
+app.post('/api/staff/login', loginLimiter, smallJson, async (req, res) => {
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    return res.status(503).json({ error: 'Server-side auth is not configured yet.' });
+  }
+  const cleanName = String(req.body?.username || '').trim().slice(0, 60);
+  const cleanPin = String(req.body?.pin || '').trim().slice(0, 60);
+  if (!cleanName || !cleanPin) {
+    return res.status(400).json({ error: 'Please enter both your staff name and Login PIN.' });
+  }
+
+  const lockKey = cleanName.toLowerCase();
+  const lock = loginLockouts.get(lockKey) || { attempts: 0, lockedUntil: 0 };
+  if (lock.lockedUntil > Date.now()) {
+    const secs = Math.ceil((lock.lockedUntil - Date.now()) / 1000);
+    return res.status(429).json({
+      error: `Account temporarily locked. Try again in ${Math.floor(secs / 60)}m ${secs % 60}s.`,
+    });
+  }
+
+  try {
+    const sbHeaders = {
+      apikey: SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      'Content-Type': 'application/json',
+    };
+    const { data: rows } = await axios.get(
+      `${SUPABASE_URL}/rest/v1/waiters?name=ilike.${encodeURIComponent(cleanName)}&select=id,name,badge,role,pin,is_blocked,is_online,last_seen&limit=1`,
+      { headers: sbHeaders, timeout: 10000 }
+    );
+    const staff = Array.isArray(rows) ? rows[0] : null;
+    if (!staff) return res.status(401).json({ error: 'Invalid staff name or PIN.' });
+    if (staff.is_blocked) {
+      return res.status(403).json({ error: 'This staff account is BLOCKED. Contact the Manager.' });
+    }
+    if (!timingSafeEqualStr(staff.pin, cleanPin)) {
+      const nextAttempts = lock.attempts + 1;
+      const lockedUntil = nextAttempts >= MAX_FAILED_PIN_ATTEMPTS ? Date.now() + PIN_LOCKOUT_MS : 0;
+      loginLockouts.set(lockKey, { attempts: nextAttempts, lockedUntil });
+      pushAuditLog({ event: 'STAFF_LOGIN_FAIL', name: cleanName, ip: req.ip, timestamp: new Date().toISOString() });
+      return res.status(401).json({
+        error: lockedUntil
+          ? 'Too many wrong PIN attempts. Locked for 5 minutes.'
+          : `Incorrect Login PIN. ${MAX_FAILED_PIN_ATTEMPTS - nextAttempts} attempt(s) left.`,
+      });
+    }
+    if (staff.is_online && staff.last_seen) {
+      const age = Date.now() - new Date(staff.last_seen).getTime();
+      if (Number.isFinite(age) && age < ACTIVE_SESSION_WINDOW_MS) {
+        return res.status(409).json({
+          error: 'This account is already active on another device. Log out there first or ask Manager to Force Logout.',
+        });
+      }
+    }
+
+    loginLockouts.delete(lockKey);
+    await axios.patch(
+      `${SUPABASE_URL}/rest/v1/waiters?id=eq.${encodeURIComponent(staff.id)}`,
+      { is_online: true, last_seen: new Date().toISOString() },
+      { headers: sbHeaders, timeout: 10000 }
+    );
+    pushAuditLog({ event: 'STAFF_LOGIN_OK', name: staff.name, role: staff.role || 'waiter', timestamp: new Date().toISOString() });
+    res.json({
+      id: staff.id,
+      name: staff.name,
+      badge: staff.badge || 'Staff Badge',
+      role: String(staff.role || 'waiter').toLowerCase(),
+    });
+  } catch (error) {
+    console.error('Staff Login Error:', error.response?.data || error.message);
+    res.status(500).json({ error: 'Connection error verifying credentials.' });
+  }
+});
+
+app.post('/api/stk-push', stkLimiter, smallJson, getAccessToken, async (req, res) => {
   try {
     const { phone, amount, table } = req.body || {};
     const formattedPhone = formatPhoneNumber(phone);
@@ -203,7 +305,7 @@ app.post('/api/stk-push', stkLimiter, getAccessToken, async (req, res) => {
 
     pushAuditLog({
       event: 'STK_DISPATCH',
-      phone: formattedPhone,
+      phone: maskPhone(formattedPhone),
       amount: roundedAmount,
       tillNumber: TILL_NUMBER,
       checkoutRequestId,
@@ -225,13 +327,12 @@ app.post('/api/stk-push', stkLimiter, getAccessToken, async (req, res) => {
   }
 });
 
-app.post('/api/stk-query', queryLimiter, getAccessToken, async (req, res) => {
+app.post('/api/stk-query', queryLimiter, smallJson, getAccessToken, async (req, res) => {
   try {
     const checkoutRequestId = String(req.body?.checkoutRequestId || '').trim();
     if (!checkoutRequestId || checkoutRequestId.length > 80) {
       return res.status(400).json({ error: 'Valid checkoutRequestId is required.' });
     }
-
     const cached = callbackResults.get(checkoutRequestId);
     if (cached && cached.status !== 'pending') {
       return res.json({
@@ -241,7 +342,6 @@ app.post('/api/stk-query', queryLimiter, getAccessToken, async (req, res) => {
         source: 'callback',
       });
     }
-
     const timestamp = getTimestamp();
     const password = Buffer.from(SHORTCODE + PASSKEY + timestamp).toString('base64');
     const response = await axios.post(
@@ -249,7 +349,6 @@ app.post('/api/stk-query', queryLimiter, getAccessToken, async (req, res) => {
       { BusinessShortCode: SHORTCODE, Password: password, Timestamp: timestamp, CheckoutRequestID: checkoutRequestId },
       { headers: { Authorization: `Bearer ${req.accessToken}` }, timeout: 15000 }
     );
-
     const code = String(response.data.ResultCode);
     setCallbackResult(checkoutRequestId, {
       status: code === '0' ? 'paid' : 'failed',
@@ -269,14 +368,13 @@ app.post('/api/stk-query', queryLimiter, getAccessToken, async (req, res) => {
   }
 });
 
-app.post('/api/callback', (req, res) => {
+app.post('/api/callback', smallJson, (req, res) => {
   const cb = req.body?.Body?.stkCallback;
   if (cb?.CheckoutRequestID && callbackResults.has(cb.CheckoutRequestID)) {
     const resultCode = Number(cb.ResultCode);
     const items = Array.isArray(cb.CallbackMetadata?.Item) ? cb.CallbackMetadata.Item : [];
     const receiptNumber =
       resultCode === 0 ? items.find((i) => i.Name === 'MpesaReceiptNumber')?.Value || null : null;
-
     setCallbackResult(cb.CheckoutRequestID, {
       status: resultCode === 0 ? 'paid' : 'failed',
       resultCode: String(resultCode),
@@ -305,10 +403,8 @@ app.get('/api/audit-logs', requireAdminKey, (req, res) => {
   res.json({ success: true, logs: auditLogs });
 });
 
-app.post('/api/ai-chat', aiLimiter, async (req, res) => {
-  if (!GEMINI_API_KEY) {
-    return res.status(503).json({ error: 'AI Concierge is not configured yet.' });
-  }
+app.post('/api/ai-chat', aiLimiter, aiJson, async (req, res) => {
+  if (!GEMINI_API_KEY) return res.status(503).json({ error: 'AI Concierge is not configured yet.' });
   try {
     const { message = '', imageBase64 = '', imageMimeType = 'image/jpeg', history = [], language = 'EN' } =
       req.body || {};
@@ -316,7 +412,6 @@ app.post('/api/ai-chat', aiLimiter, async (req, res) => {
     if (!cleanMsg && !imageBase64) {
       return res.status(400).json({ error: 'Please send a message or attach an image.' });
     }
-
     const langInstruction =
       language === 'SW' ? 'Kiswahili' : language === 'EN' ? 'English' : String(language).slice(0, 20);
     const systemInstruction = {
@@ -330,7 +425,6 @@ app.post('/api/ai-chat', aiLimiter, async (req, res) => {
         },
       ],
     };
-
     const contents = (Array.isArray(history) ? history.slice(-10) : []).map((h) => ({
       role: h.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: String(h.text || '').slice(0, 1000) }],
@@ -357,12 +451,14 @@ app.post('/api/ai-chat', aiLimiter, async (req, res) => {
 });
 
 app.use((err, req, res, _next) => {
-  if (err?.message === 'Blocked by CORS policy') {
-    return res.status(403).json({ error: 'Origin not allowed.' });
-  }
+  if (err?.message === 'Blocked by CORS policy') return res.status(403).json({ error: 'Origin not allowed.' });
+  if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Request payload too large.' });
   res.status(500).json({ error: 'Internal server error.' });
 });
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`🚀 Rapid Lounge SECURED server (Shortcode ${SHORTCODE} → Till ${TILL_NUMBER}) on port ${PORT}`);
 });
+server.headersTimeout = 65_000;
+server.requestTimeout = 60_000;
+server.keepAliveTimeout = 30_000;

@@ -13,6 +13,40 @@ interface StoredTotpConfig {
   recoveryCodes: string[];
 }
 
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCKOUT_MS = 5 * 60 * 1000;
+const LOCK_KEY = 'rl_admin_login_lock';
+
+const readLock = () => {
+  try {
+    const raw = localStorage.getItem(LOCK_KEY);
+    if (!raw) return { attempts: 0, lockedUntil: 0 };
+    const parsed = JSON.parse(raw);
+    return {
+      attempts: Number(parsed.attempts) || 0,
+      lockedUntil: Number(parsed.lockedUntil) || 0,
+    };
+  } catch {
+    return { attempts: 0, lockedUntil: 0 };
+  }
+};
+
+const writeLock = (attempts: number, lockedUntil: number) => {
+  try {
+    localStorage.setItem(LOCK_KEY, JSON.stringify({ attempts, lockedUntil }));
+  } catch {
+    // Ignore storage errors
+  }
+};
+
+const clearLock = () => {
+  try {
+    localStorage.removeItem(LOCK_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+};
+
 const getStoredTotpConfig = (): StoredTotpConfig | null => {
   try {
     const raw = localStorage.getItem(TOTP_STORAGE_KEY);
@@ -34,6 +68,7 @@ export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) =>
   const [verifying, setVerifying] = useState(false);
 
   const proceedAfterPassword = (profile: any) => {
+    clearLock();
     const localTotp = getStoredTotpConfig();
     const requires2fa =
       Boolean(localTotp?.enabled && localTotp?.secret) ||
@@ -48,8 +83,29 @@ export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) =>
     }
   };
 
+  const recordFailedAttempt = () => {
+    const lock = readLock();
+    const next = lock.attempts + 1;
+    if (next >= MAX_FAILED_ATTEMPTS) {
+      writeLock(next, Date.now() + LOCKOUT_MS);
+      setError('Too many failed attempts. Admin login locked for 5 minutes.');
+    } else {
+      writeLock(next, 0);
+      setError(`Invalid admin credentials. ${MAX_FAILED_ATTEMPTS - next} attempt(s) remaining.`);
+    }
+  };
+
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError('');
+
+    const lock = readLock();
+    if (lock.lockedUntil > Date.now()) {
+      const secs = Math.ceil((lock.lockedUntil - Date.now()) / 1000);
+      setError(`Login temporarily locked. Try again in ${Math.floor(secs / 60)}m ${secs % 60}s.`);
+      return;
+    }
+
     const queryTerm = identifier.trim();
     const passTerm = password.trim();
 
@@ -70,22 +126,7 @@ export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) =>
         return;
       }
 
-      // Fallback only with full production password (dev PIN '1234' removed)
-      if (
-        (queryTerm === 'admin' || queryTerm === 'manager@rapidlounge.co.ke') &&
-        passTerm === 'RapidVoiAdmin@2026!'
-      ) {
-        const localTotp = getStoredTotpConfig();
-        const fallbackUser = {
-          username: 'admin',
-          email: 'manager@rapidlounge.co.ke',
-          totp_enabled: Boolean(localTotp?.enabled),
-        };
-        proceedAfterPassword(fallbackUser);
-        return;
-      }
-
-      setError('Invalid admin credentials.');
+      recordFailedAttempt();
     } catch {
       setError('Database connection error.');
     }
@@ -147,6 +188,7 @@ export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) =>
             <label className="text-xs text-zinc-400 font-semibold">Username or Email:</label>
             <input
               type="text"
+              autoComplete="username"
               placeholder="e.g. admin or manager@rapidlounge.co.ke"
               value={identifier}
               onChange={(e) => setIdentifier(e.target.value)}
@@ -159,6 +201,7 @@ export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) =>
             <div className="relative flex items-center">
               <input
                 type={showPassword ? 'text' : 'password'}
+                autoComplete="current-password"
                 placeholder="Enter password..."
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -180,7 +223,7 @@ export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) =>
             type="submit"
             className="w-full bg-amber-500 hover:bg-amber-600 text-black font-bold py-3.5 rounded-xl text-xs transition"
           >
-            Authenticate & Unlock Portal
+            Authenticate &amp; Unlock Portal
           </button>
         </form>
       ) : (

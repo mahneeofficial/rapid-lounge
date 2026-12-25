@@ -60,7 +60,7 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
       <aside
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
-        className={`fixed lg:static inset-y-0 left-0 z-50 bg-zinc-950 border-r border-zinc-800/80 flex flex-col transition-all duration-300 ease-out ${
+        className={`fixed lg:static inset-y-0 left-0 z-50 h-full max-h-screen overflow-hidden bg-zinc-950 border-r border-zinc-800/80 flex flex-col transition-all duration-300 ease-out ${
           sidebarOpen
             ? 'translate-x-0 w-64 max-w-[82vw]'
             : '-translate-x-full lg:translate-x-0'
@@ -94,6 +94,7 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
           </div>
 
           <button
+            type="button"
             onClick={() => {
               if (window.innerWidth < 1024) {
                 setSidebarOpen(false);
@@ -108,7 +109,7 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto p-2.5 sm:p-3 space-y-3 sm:space-y-5">
+        <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2.5 sm:p-3 space-y-3 sm:space-y-5">
           {NAV_GROUPS.map((group) => (
             <div key={group.group} className="space-y-0.5 sm:space-y-1">
               {!desktopCollapsed && (
@@ -122,6 +123,7 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
                 return (
                   <button
                     key={item.id}
+                    type="button"
                     onClick={() => onSelectTab(item.id)}
                     title={desktopCollapsed ? item.label : undefined}
                     className={`w-full flex items-center justify-between gap-2 px-2.5 sm:px-3 py-2 sm:py-2.5 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-bold transition ${
@@ -154,9 +156,10 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
           ))}
         </nav>
 
-        <div className="p-2.5 sm:p-3 border-t border-zinc-800/80 space-y-1.5 sm:space-y-2 shrink-0">
+        <div className="p-2.5 sm:p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-zinc-800/80 space-y-1.5 sm:space-y-2 shrink-0 bg-zinc-950">
           {!desktopCollapsed && (
             <button
+              type="button"
               onClick={onCopyStaffLink}
               className="w-full flex items-center justify-center gap-2 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg sm:rounded-xl text-[10px] sm:text-[11px] font-bold bg-zinc-900 hover:bg-zinc-800 text-amber-400 border border-amber-500/30 transition"
             >
@@ -165,6 +168,7 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
           )}
 
           <button
+            type="button"
             onClick={onExit}
             className={`w-full flex items-center gap-2 px-2.5 sm:px-3 py-2 sm:py-2.5 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-bold bg-zinc-900 hover:bg-red-500/20 text-zinc-400 hover:text-red-400 border border-zinc-800 transition ${
               desktopCollapsed ? 'justify-center' : ''
