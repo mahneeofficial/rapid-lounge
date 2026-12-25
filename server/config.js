@@ -8,7 +8,12 @@ export const CONSUMER_SECRET = process.env.SAF_CONSUMER_SECRET;
 export const PASSKEY = process.env.SAF_PASSKEY;
 export const SHORTCODE = process.env.SAF_SHORTCODE || '1346033';
 export const TILL_NUMBER = process.env.SAF_TILL_NUMBER || '1815773';
-export const CALLBACK_URL = process.env.SAF_CALLBACK_URL || 'https://rapid-lounge.onrender.com/api/callback';
+export const MPESA_CALLBACK_SECRET = process.env.MPESA_CALLBACK_SECRET || '';
+const BASE_CALLBACK_URL = process.env.SAF_CALLBACK_URL || 'https://rapid-lounge.onrender.com/api/callback';
+export const CALLBACK_URL =
+  MPESA_CALLBACK_SECRET && !BASE_CALLBACK_URL.includes('token=')
+    ? `${BASE_CALLBACK_URL}${BASE_CALLBACK_URL.includes('?') ? '&' : '?'}token=${encodeURIComponent(MPESA_CALLBACK_SECRET)}`
+    : BASE_CALLBACK_URL;
 export const MPESA_BASE_URL = 'https://api.safaricom.co.ke';
 
 export const GEMINI_API_KEY = process.env.GEMINI_API_KEY;

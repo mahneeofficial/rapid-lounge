@@ -1,12 +1,16 @@
 import express from 'express';
 import axios from 'axios';
-import { checkIdempotency, saveIdempotency } from '../../security.js';
+import { checkIdempotency, saveIdempotency, verifySecret } from '../../security.js';
 import {
   SHORTCODE,
   PASSKEY,
   TILL_NUMBER,
   CALLBACK_URL,
+  MPESA_CALLBACK_SECRET,
   MPESA_BASE_URL,
+  SUPABASE_URL,
+  SUPABASE_SERVICE_ROLE_KEY,
+  sbHeaders,
   formatPhoneNumber,
   isValidKenyanMpesaPhone,
   getTimestamp,
@@ -17,6 +21,57 @@ import { getAccessToken, resolveVerifiedAmount } from '../middleware.js';
 
 const router = express.Router();
 const smallJson = express.json({ limit: '100kb' });
+
+async function persistTransaction(cid, record) {
+  setCallbackResult(cid, record);
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return;
+  await axios
+    .post(
+      `${SUPABASE_URL}/rest/v1/mpesa_transactions`,
+      {
+        checkout_request_id: cid,
+        status: record.status || 'pending',
+        expected_amount: Math.round(Number(record.expectedAmount || 0)),
+        paid_amount: Math.round(Number(record.paidAmount || 0)),
+        result_code: record.resultCode ?? null,
+        result_desc: record.resultDesc ?? null,
+        receipt_number: record.receiptNumber ?? null,
+        order_saved: Boolean(record.orderSaved),
+        ticket_code: record.ticketCode ?? null,
+        updated_at: new Date().toISOString(),
+      },
+      { headers: { ...sbHeaders(), Prefer: 'resolution=merge-duplicates' }, timeout: 5000 }
+    )
+    .catch(() => {});
+}
+
+async function loadTransaction(cid) {
+  if (callbackResults.has(cid)) return callbackResults.get(cid);
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return null;
+  try {
+    const { data } = await axios.get(
+      `${SUPABASE_URL}/rest/v1/mpesa_transactions?checkout_request_id=eq.${encodeURIComponent(cid)}&limit=1`,
+      { headers: sbHeaders(), timeout: 5000 }
+    );
+    const row = Array.isArray(data) ? data[0] : null;
+    if (!row) return null;
+    const mapped = {
+      status: row.status,
+      expectedAmount: Number(row.expected_amount || 0),
+      paidAmount: Number(row.paid_amount || 0),
+      resultCode: row.result_code,
+      resultDesc: row.result_desc,
+      receiptNumber: row.receipt_number,
+      orderSaved: Boolean(row.order_saved),
+      ticketCode: row.ticket_code,
+      updatedAt: row.updated_at,
+    };
+    setCallbackResult(cid, mapped);
+    return mapped;
+  } catch {
+    return null;
+  }
+}
 
 router.post('/api/stk-push', stkLimiter, smallJson, getAccessToken, async (req, res) => {
   try {
@@ -56,9 +111,10 @@ router.post('/api/stk-push', stkLimiter, smallJson, getAccessToken, async (req, 
     );
     const cid = response.data.CheckoutRequestID;
     if (cid) {
-      setCallbackResult(cid, {
+      await persistTransaction(cid, {
         status: 'pending',
         expectedAmount: verifiedAmount,
+        paidAmount: 0,
         resultCode: null,
         resultDesc: 'Awaiting M-Pesa PIN',
         receiptNumber: null,
@@ -91,7 +147,7 @@ router.post('/api/stk-query', queryLimiter, smallJson, getAccessToken, async (re
     if (!checkoutRequestId || checkoutRequestId.length > 80) {
       return res.status(400).json({ error: 'Valid checkoutRequestId is required.' });
     }
-    const cached = callbackResults.get(checkoutRequestId);
+    const cached = await loadTransaction(checkoutRequestId);
     if (cached && cached.status !== 'pending') {
       return res.json({
         ResultCode: String(cached.resultCode),
@@ -108,7 +164,7 @@ router.post('/api/stk-query', queryLimiter, smallJson, getAccessToken, async (re
       { headers: { Authorization: `Bearer ${req.accessToken}` }, timeout: 15000 }
     );
     const code = String(response.data.ResultCode);
-    setCallbackResult(checkoutRequestId, {
+    await persistTransaction(checkoutRequestId, {
       ...cached,
       status: code === '0' ? 'paid' : 'failed',
       resultCode: code,
@@ -125,47 +181,59 @@ router.post('/api/stk-query', queryLimiter, smallJson, getAccessToken, async (re
   }
 });
 
-router.post('/api/callback', smallJson, (req, res) => {
+router.post('/api/callback', smallJson, async (req, res) => {
+  // Verify shared secret token when configured in Render
+  if (MPESA_CALLBACK_SECRET) {
+    const provided = String(req.query?.token || '');
+    if (!verifySecret(provided, MPESA_CALLBACK_SECRET)) {
+      pushAuditLog({ event: 'STK_CALLBACK_UNAUTHORIZED', ip: req.ip, timestamp: new Date().toISOString() });
+      return res.status(403).json({ ResultCode: 1, ResultDesc: 'Forbidden' });
+    }
+  }
+
   const cb = req.body?.Body?.stkCallback;
   const cid = cb?.CheckoutRequestID;
-  if (cid && callbackResults.has(cid)) {
-    const existing = callbackResults.get(cid);
-    if (existing.status === 'paid') return res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
+  if (cid) {
+    const existing = await loadTransaction(cid);
+    if (existing) {
+      if (existing.status === 'paid') return res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
 
-    const resultCode = Number(cb.ResultCode);
-    const items = Array.isArray(cb.CallbackMetadata?.Item) ? cb.CallbackMetadata.Item : [];
-    const receiptNumber = resultCode === 0 ? items.find((i) => i.Name === 'MpesaReceiptNumber')?.Value || null : null;
-    const paidAmount = resultCode === 0 ? Number(items.find((i) => i.Name === 'Amount')?.Value || 0) : 0;
+      const resultCode = Number(cb.ResultCode);
+      const items = Array.isArray(cb.CallbackMetadata?.Item) ? cb.CallbackMetadata.Item : [];
+      const receiptNumber = resultCode === 0 ? items.find((i) => i.Name === 'MpesaReceiptNumber')?.Value || null : null;
+      const paidAmount = resultCode === 0 ? Number(items.find((i) => i.Name === 'Amount')?.Value || 0) : 0;
 
-    if (resultCode === 0 && Number.isFinite(existing.expectedAmount) && paidAmount < existing.expectedAmount) {
-      setCallbackResult(cid, {
+      if (resultCode === 0 && Number.isFinite(existing.expectedAmount) && paidAmount < existing.expectedAmount) {
+        await persistTransaction(cid, {
+          ...existing,
+          status: 'failed',
+          resultCode: 'AMOUNT_MISMATCH',
+          resultDesc: `Paid amount (KES ${paidAmount}) is less than expected (KES ${existing.expectedAmount}).`,
+          receiptNumber,
+          paidAmount,
+          updatedAt: new Date().toISOString(),
+        });
+        pushAuditLog({ event: 'STK_AMOUNT_MISMATCH', expectedAmount: existing.expectedAmount, paidAmount, receiptNumber, checkoutRequestId: cid, timestamp: new Date().toISOString() });
+        return res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
+      }
+
+      await persistTransaction(cid, {
         ...existing,
-        status: 'failed',
-        resultCode: 'AMOUNT_MISMATCH',
-        resultDesc: `Paid amount (KES ${paidAmount}) is less than expected (KES ${existing.expectedAmount}).`,
+        status: resultCode === 0 ? 'paid' : 'failed',
+        resultCode: String(resultCode),
+        resultDesc: String(cb.ResultDesc || ''),
         receiptNumber,
+        paidAmount,
         updatedAt: new Date().toISOString(),
       });
-      pushAuditLog({ event: 'STK_AMOUNT_MISMATCH', expectedAmount: existing.expectedAmount, paidAmount, receiptNumber, checkoutRequestId: cid, timestamp: new Date().toISOString() });
-      return res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
+      pushAuditLog({ event: 'STK_CALLBACK', resultCode, paidAmount, receiptNumber, checkoutRequestId: cid, timestamp: new Date().toISOString() });
     }
-
-    setCallbackResult(cid, {
-      ...existing,
-      status: resultCode === 0 ? 'paid' : 'failed',
-      resultCode: String(resultCode),
-      resultDesc: String(cb.ResultDesc || ''),
-      receiptNumber,
-      paidAmount,
-      updatedAt: new Date().toISOString(),
-    });
-    pushAuditLog({ event: 'STK_CALLBACK', resultCode, paidAmount, receiptNumber, checkoutRequestId: cid, timestamp: new Date().toISOString() });
   }
   res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
 });
 
-router.get('/api/payment-status/:checkoutRequestId', queryLimiter, (req, res) => {
-  const record = callbackResults.get(req.params.checkoutRequestId);
+router.get('/api/payment-status/:checkoutRequestId', queryLimiter, async (req, res) => {
+  const record = await loadTransaction(req.params.checkoutRequestId);
   if (!record) return res.status(404).json({ status: 'unknown', message: 'Transaction not found.' });
   res.json(record);
 });

@@ -1,6 +1,7 @@
 import express from 'express';
 import axios from 'axios';
 import { hashSecret, verifySecret, signSessionToken } from '../../security.js';
+import { verifyTotp } from '../totp.js';
 import { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, ADMIN_WRITABLE_TABLES, sbHeaders } from '../config.js';
 import { auditLogs, pushAuditLog, loginLimiter, checkLockout, recordFail, clearLockout } from '../store.js';
 import { requireAdminKey, requireAdminSession } from '../middleware.js';
@@ -22,6 +23,7 @@ router.post('/api/admin/login', loginLimiter, smallJson, async (req, res) => {
   }
   const identifier = String(req.body?.identifier || '').trim().slice(0, 120);
   const password = String(req.body?.password || '').trim().slice(0, 120);
+  const totpCode = String(req.body?.totpCode || '').trim().slice(0, 10);
   if (!identifier || !password) {
     return res.status(400).json({ error: 'Please enter both username/email and password.' });
   }
@@ -41,21 +43,50 @@ router.post('/api/admin/login', loginLimiter, smallJson, async (req, res) => {
       pushAuditLog({ event: 'ADMIN_LOGIN_FAIL', name: identifier, role: 'admin', ip: req.ip, timestamp: new Date().toISOString() });
       return res.status(401).json({ error: recordFail(lockKey, state.lock) });
     }
+
+    // Server-side 2FA (TOTP) enforcement — secret never leaves the server
+    if (admin.totp_enabled && admin.totp_secret) {
+      if (!totpCode) {
+        return res.status(401).json({
+          requireTotp: true,
+          error: 'Enter the 6-digit code from your authenticator app.',
+        });
+      }
+      if (!verifyTotp(totpCode, admin.totp_secret)) {
+        pushAuditLog({ event: 'ADMIN_2FA_FAIL', name: admin.username, role: 'admin', ip: req.ip, timestamp: new Date().toISOString() });
+        return res.status(401).json({
+          requireTotp: true,
+          error: recordFail(lockKey, state.lock),
+        });
+      }
+    }
+
     clearLockout(lockKey);
     const sessionToken = signSessionToken({ id: admin.id, username: admin.username, role: 'admin' });
-    pushAuditLog({ event: 'ADMIN_LOGIN_OK', name: admin.username, role: 'admin', timestamp: new Date().toISOString() });
+    res.setHeader(
+      'Set-Cookie',
+      `rl_admin_session=${encodeURIComponent(sessionToken)}; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=7200`
+    );
+    pushAuditLog({ event: 'ADMIN_LOGIN_OK', name: admin.username, role: 'admin', twoFactor: Boolean(admin.totp_enabled), timestamp: new Date().toISOString() });
     res.json({
       id: admin.id,
       username: admin.username,
       email: admin.email,
       totp_enabled: Boolean(admin.totp_enabled),
-      totp_secret: admin.totp_secret || '',
       sessionToken,
     });
   } catch (error) {
     console.error('Admin Login Error:', error.response?.data || error.message);
     res.status(500).json({ error: 'Connection error verifying admin credentials.' });
   }
+});
+
+router.post('/api/admin/logout', (req, res) => {
+  res.setHeader(
+    'Set-Cookie',
+    'rl_admin_session=; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=0'
+  );
+  res.json({ ok: true });
 });
 
 router.post('/api/admin/table/:table', requireAdminSession, smallJson, async (req, res) => {

@@ -6,6 +6,8 @@ import { aiLimiter } from '../store.js';
 const router = express.Router();
 const aiJson = express.json({ limit: '5mb' });
 
+const RAPID_LOUNGE_MAPS_URL = 'https://maps.app.goo.gl/dz4Vodu6qLTf9ga26';
+
 router.post('/api/ai-chat', aiLimiter, aiJson, async (req, res) => {
   if (!GEMINI_API_KEY) return res.status(503).json({ error: 'AI Concierge is not configured yet.' });
   try {
@@ -18,7 +20,7 @@ router.post('/api/ai-chat', aiLimiter, aiJson, async (req, res) => {
     const systemInstruction = {
       parts: [
         {
-          text: `You are Rapid AI, the friendly concierge for Rapid Lounge Voi ("Sherehe Lazima!"), Kaloleni Main Road, Voi, Kenya. M-Pesa Till Number: 1815773. Reply concisely in ${langInstruction}, adapting if the guest uses another language.`,
+          text: `You are Rapid AI, the friendly concierge for Rapid Lounge Voi ("Sherehe Lazima!"), Kaloleni Main Road, Voi, Kenya (Plus Code: JH2Q+53 Voi). M-Pesa Till Number: 1815773. Google Maps pin link (always share this exact link when a guest asks for location, directions, or how to find Rapid Lounge): ${RAPID_LOUNGE_MAPS_URL}. Reply concisely in ${langInstruction}, adapting if the guest uses another language.`,
         },
       ],
     };
