@@ -28,7 +28,9 @@ export const MenuCatalog: React.FC<MenuCatalogProps> = ({
 }) => {
   const categories = ['All', ...Array.from(new Set(menuItems.map((i) => i.category)))];
 
-  const filtered = menuItems.filter((i) => selectedCategory === 'All' || i.category === selectedCategory);
+  const filtered = menuItems.filter(
+    (i) => selectedCategory === 'All' || i.category === selectedCategory
+  );
   const sorted = [...filtered].sort((a, b) => {
     if (sortBy === 'lowToHigh') return a.price - b.price;
     if (sortBy === 'highToLow') return b.price - a.price;
@@ -46,7 +48,9 @@ export const MenuCatalog: React.FC<MenuCatalogProps> = ({
               key={cat}
               onClick={() => setSelectedCategory(cat)}
               className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
-                selectedCategory === cat ? 'bg-amber-500 text-black' : 'bg-zinc-950 text-zinc-400 border border-zinc-800'
+                selectedCategory === cat
+                  ? 'bg-amber-500 text-black'
+                  : 'bg-zinc-950 text-zinc-400 border border-zinc-800'
               }`}
             >
               {cat}
@@ -69,28 +73,51 @@ export const MenuCatalog: React.FC<MenuCatalogProps> = ({
       </div>
 
       {loading ? (
-        <div className="p-12 text-center text-zinc-500 font-mono text-xs animate-pulse">Loading menu...</div>
+        <div className="p-12 text-center text-zinc-500 font-mono text-xs animate-pulse">
+          Loading menu...
+        </div>
       ) : sorted.length === 0 ? (
         <div className="p-12 text-center text-zinc-500 text-xs">No items found.</div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {sorted.map((item) => (
-            <div key={item.id} className="bg-zinc-900 border border-zinc-800 p-5 rounded-2xl flex flex-col justify-between space-y-4">
-              <div>
-                <span className="text-[9px] uppercase tracking-widest text-zinc-500 font-mono">{item.category}</span>
-                <h4 className="text-sm font-bold text-white mt-0.5">{item.name}</h4>
-                <p className="text-xs text-zinc-400 mt-1">{item.description}</p>
-              </div>
-              <div className="flex justify-between items-center pt-3 border-t border-zinc-800">
-                <span className="text-sm font-black text-amber-400 font-mono">
-                  {currencySymbol[currency]} {convertPrice(item.price).toLocaleString()}
+            <div
+              key={item.id}
+              className="bg-zinc-900 border border-zinc-800 rounded-3xl overflow-hidden flex flex-col justify-between shadow-lg hover:border-amber-500/40 transition"
+            >
+              <div className="w-full h-56 sm:h-64 bg-zinc-950 relative overflow-hidden flex items-center justify-center border-b border-zinc-800/80">
+                {item.image_url ? (
+                  <img
+                    src={item.image_url}
+                    alt={item.name}
+                    className="w-full h-full object-cover hover:scale-105 transition duration-300"
+                  />
+                ) : (
+                  <span className="text-5xl">🍹</span>
+                )}
+                <span className="absolute top-3 left-3 text-[10px] uppercase tracking-widest bg-black/75 border border-white/10 text-zinc-200 px-2.5 py-1 rounded-full font-mono">
+                  {item.category}
                 </span>
-                <button
-                  onClick={() => onAddToCart(item.name, item.price)}
-                  className="bg-amber-500/10 hover:bg-amber-500 border border-amber-500/30 text-amber-400 hover:text-black px-3 py-1.5 rounded-xl text-xs font-bold transition"
-                >
-                  + Add
-                </button>
+              </div>
+
+              <div className="p-5 sm:p-6 flex flex-col justify-between flex-1 space-y-4">
+                <div>
+                  <h4 className="text-lg font-bold text-white">{item.name}</h4>
+                  <p className="text-xs sm:text-sm text-zinc-400 mt-1.5 leading-relaxed">
+                    {item.description}
+                  </p>
+                </div>
+                <div className="flex justify-between items-center pt-4 border-t border-zinc-800">
+                  <span className="text-lg font-black text-amber-400 font-mono">
+                    {currencySymbol[currency]} {convertPrice(item.price).toLocaleString()}
+                  </span>
+                  <button
+                    onClick={() => onAddToCart(item.name, item.price)}
+                    className="bg-amber-500 hover:bg-amber-600 text-black px-5 py-2.5 rounded-xl text-xs font-extrabold transition shadow-md"
+                  >
+                    + Add to Order
+                  </button>
+                </div>
               </div>
             </div>
           ))}

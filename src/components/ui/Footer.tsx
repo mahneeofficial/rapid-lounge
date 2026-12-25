@@ -1,4 +1,8 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
+import {
+  LIVE_LINKS_STORAGE_KEY,
+  type StoredLiveConfig,
+} from '../admin/LiveSettingsTab';
 
 interface FooterProps {
   onNavigate: (tab: 'home' | 'menu' | 'events' | 'vip') => void;
@@ -7,6 +11,13 @@ interface FooterProps {
 }
 
 const HIDE_FOOTER_KEY = 'rl_footer_hidden';
+
+// Paste your exact official Rapid Lounge Voi profile URLs here
+const DEFAULT_SOCIAL_LINKS = {
+  instagram: 'https://www.instagram.com/rapidloungevoi/',
+  facebook: 'https://www.facebook.com/rapidloungevoi',
+  tiktok: 'https://www.tiktok.com/@rapidloungevoi',
+};
 
 export const Footer: React.FC<FooterProps> = ({
   onNavigate,
@@ -22,7 +33,33 @@ export const Footer: React.FC<FooterProps> = ({
   });
   const [showConfirm, setShowConfirm] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [socialLinks, setSocialLinks] = useState(DEFAULT_SOCIAL_LINKS);
   const touchStartY = useRef<number | null>(null);
+
+  useEffect(() => {
+    const syncLinks = (cfg?: StoredLiveConfig) => {
+      try {
+        const saved: StoredLiveConfig =
+          cfg || JSON.parse(localStorage.getItem(LIVE_LINKS_STORAGE_KEY) || '{}');
+        setSocialLinks({
+          instagram: saved.instagram?.trim() || DEFAULT_SOCIAL_LINKS.instagram,
+          facebook: saved.facebook?.trim() || DEFAULT_SOCIAL_LINKS.facebook,
+          tiktok: saved.tiktok?.trim() || DEFAULT_SOCIAL_LINKS.tiktok,
+        });
+      } catch {
+        setSocialLinks(DEFAULT_SOCIAL_LINKS);
+      }
+    };
+
+    syncLinks();
+
+    const onLiveChange = (e: Event) => {
+      const custom = e as CustomEvent<StoredLiveConfig>;
+      syncLinks(custom.detail);
+    };
+    window.addEventListener('rl-live-status-change', onLiveChange);
+    return () => window.removeEventListener('rl-live-status-change', onLiveChange);
+  }, []);
 
   const handleConfirmHide = () => {
     try {
@@ -80,22 +117,50 @@ export const Footer: React.FC<FooterProps> = ({
         </h5>
         <ul className="space-y-2 text-zinc-400">
           <li>
-            <button onClick={() => { onNavigate('home'); setMobileOpen(false); }} className="hover:text-amber-400 transition">
+            <button
+              type="button"
+              onClick={() => {
+                onNavigate('home');
+                setMobileOpen(false);
+              }}
+              className="hover:text-amber-400 transition"
+            >
               Home
             </button>
           </li>
           <li>
-            <button onClick={() => { onNavigate('menu'); setMobileOpen(false); }} className="hover:text-amber-400 transition">
+            <button
+              type="button"
+              onClick={() => {
+                onNavigate('menu');
+                setMobileOpen(false);
+              }}
+              className="hover:text-amber-400 transition"
+            >
               Digital Menu &amp; Drinks
             </button>
           </li>
           <li>
-            <button onClick={() => { onNavigate('events'); setMobileOpen(false); }} className="hover:text-amber-400 transition">
+            <button
+              type="button"
+              onClick={() => {
+                onNavigate('events');
+                setMobileOpen(false);
+              }}
+              className="hover:text-amber-400 transition"
+            >
               Weekly Vibe &amp; Events
             </button>
           </li>
           <li>
-            <button onClick={() => { onNavigate('vip'); setMobileOpen(false); }} className="hover:text-amber-400 transition">
+            <button
+              type="button"
+              onClick={() => {
+                onNavigate('vip');
+                setMobileOpen(false);
+              }}
+              className="hover:text-amber-400 transition"
+            >
               VIP Tables &amp; Rooms
             </button>
           </li>
@@ -109,13 +174,20 @@ export const Footer: React.FC<FooterProps> = ({
         </h5>
         <ul className="space-y-2 text-zinc-400">
           <li>
-            <button onClick={() => { onOpenLive(); setMobileOpen(false); }} className="hover:text-red-400 transition">
+            <button
+              type="button"
+              onClick={() => {
+                onOpenLive();
+                setMobileOpen(false);
+              }}
+              className="hover:text-red-400 transition"
+            >
               🔴 Watch Live Stream
             </button>
           </li>
           <li>
             <a
-              href="https://www.instagram.com/rapidloungevoi/"
+              href={socialLinks.instagram}
               target="_blank"
               rel="noopener noreferrer"
               className="hover:text-amber-400 transition"
@@ -125,22 +197,22 @@ export const Footer: React.FC<FooterProps> = ({
           </li>
           <li>
             <a
-              href="https://www.facebook.com/"
+              href={socialLinks.facebook}
               target="_blank"
               rel="noopener noreferrer"
               className="hover:text-amber-400 transition"
             >
-              Facebook
+              Facebook (Rapid Lounge Voi)
             </a>
           </li>
           <li>
             <a
-              href="https://www.tiktok.com/"
+              href={socialLinks.tiktok}
               target="_blank"
               rel="noopener noreferrer"
               className="hover:text-amber-400 transition"
             >
-              TikTok
+              TikTok (@rapidloungevoi)
             </a>
           </li>
         </ul>
@@ -153,17 +225,26 @@ export const Footer: React.FC<FooterProps> = ({
         </h5>
         <ul className="space-y-2 text-zinc-400">
           <li>
-            <button onClick={() => onOpenLegal('privacy')} className="hover:text-amber-400 transition">
+            <button
+              type="button"
+              onClick={() => onOpenLegal('privacy')}
+              className="hover:text-amber-400 transition"
+            >
               Privacy Policy
             </button>
           </li>
           <li>
-            <button onClick={() => onOpenLegal('terms')} className="hover:text-amber-400 transition">
+            <button
+              type="button"
+              onClick={() => onOpenLegal('terms')}
+              className="hover:text-amber-400 transition"
+            >
               Terms &amp; Conditions
             </button>
           </li>
           <li className="pt-2">
             <button
+              type="button"
               onClick={() => setShowConfirm(true)}
               className="px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white text-[11px] font-semibold transition"
             >
@@ -194,7 +275,6 @@ export const Footer: React.FC<FooterProps> = ({
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
       >
-        {/* Pull Handle Bar */}
         <button
           type="button"
           onClick={() => setMobileOpen((prev) => !prev)}
@@ -225,12 +305,14 @@ export const Footer: React.FC<FooterProps> = ({
             </p>
             <div className="flex gap-3 pt-1">
               <button
+                type="button"
                 onClick={() => setShowConfirm(false)}
                 className="flex-1 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-bold transition"
               >
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={handleConfirmHide}
                 className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-black text-xs font-bold transition"
               >

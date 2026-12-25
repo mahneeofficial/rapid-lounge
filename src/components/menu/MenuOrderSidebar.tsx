@@ -1,0 +1,167 @@
+import React from 'react';
+import type { CartItem } from './types';
+import { useMenuCheckout } from './useMenuCheckout';
+import { OrderSuccessCard } from './OrderSuccessCard';
+
+interface MenuOrderSidebarProps {
+  cart: CartItem[];
+  removeFromCart: (name: string) => void;
+  formatPrice: (kesAmount: number) => string;
+}
+
+export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
+  cart,
+  removeFromCart,
+  formatPrice,
+}) => {
+  const c = useMenuCheckout(cart);
+
+  return (
+    <div className="space-y-6">
+      <div className="bg-zinc-900/90 border border-zinc-800/80 p-5 sm:p-6 rounded-3xl space-y-5 shadow-2xl backdrop-blur-md sticky top-24">
+        <div className="flex justify-between items-center border-b border-zinc-800 pb-3">
+          <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider font-mono">
+            Digital Waiter Order
+          </h4>
+          <span className="text-xs font-mono font-bold text-zinc-400">
+            {cart.reduce((s, item) => s + item.qty, 0)} items
+          </span>
+        </div>
+
+        {c.orderSubmitted ? (
+          <OrderSuccessCard
+            orderSubmitted={c.orderSubmitted}
+            onPlaceAnother={() => c.setOrderSubmitted(null)}
+          />
+        ) : cart.length === 0 ? (
+          <div className="p-8 bg-zinc-950/60 border border-zinc-800/80 rounded-2xl text-center text-xs text-zinc-500 space-y-1">
+            <p className="font-semibold text-zinc-400">Your order list is empty.</p>
+            <p className="text-[10px] text-zinc-600">Select drinks or food items from the menu.</p>
+          </div>
+        ) : (
+          <form onSubmit={c.handleCheckout} className="space-y-4">
+            <div className="divide-y divide-zinc-800/80 max-h-56 overflow-y-auto space-y-2 pr-1">
+              {cart.map((item, idx) => (
+                <div key={idx} className="pt-2 flex justify-between items-center text-xs">
+                  <div>
+                    <p className="font-bold text-white">{item.name}</p>
+                    <p className="text-[10px] text-zinc-400 font-mono">
+                      {item.qty} x KES {item.price.toLocaleString()}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-amber-400 font-bold">
+                      KES {(item.price * item.qty).toLocaleString()}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => removeFromCart(item.name)}
+                      className="text-zinc-500 hover:text-red-400 text-xs px-1"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="pt-3 border-t border-zinc-800 space-y-3">
+              <div className="flex justify-between items-center text-xs font-bold">
+                <span className="text-zinc-400">Total Payable:</span>
+                <span className="text-amber-400 font-mono text-base">
+                  {formatPrice(c.cartTotal)}
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[10px] text-zinc-400 font-mono uppercase font-bold block">
+                  Payment Method
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => c.setPaymentMethod('mpesa')}
+                    className={`py-2.5 rounded-xl text-[11px] font-bold border transition ${
+                      c.paymentMethod === 'mpesa'
+                        ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/50'
+                        : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    M-Pesa STK
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => c.setPaymentMethod('cash')}
+                    className={`py-2.5 rounded-xl text-[11px] font-bold border transition ${
+                      c.paymentMethod === 'cash'
+                        ? 'bg-amber-500/20 text-amber-400 border-amber-500/50'
+                        : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    Pay Cash
+                  </button>
+                </div>
+              </div>
+
+              <input
+                type="text"
+                placeholder="Table Number (e.g. DJ-04, Main-02)"
+                value={c.tableNumber}
+                onChange={(e) => c.setTableNumber(e.target.value)}
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500 font-bold"
+              />
+              <input
+                type="text"
+                placeholder="Full Name"
+                value={c.customerName}
+                onChange={(e) => c.setCustomerName(e.target.value)}
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500"
+              />
+              <input
+                type="tel"
+                placeholder={
+                  c.paymentMethod === 'cash'
+                    ? 'Phone Number (for reference)'
+                    : 'M-Pesa Phone (07XX / 01XX)'
+                }
+                value={c.phone}
+                onChange={(e) => c.setPhone(e.target.value)}
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500 font-mono"
+              />
+
+              {c.stkStatusMsg && (
+                <div className="bg-amber-500/10 border border-amber-500/40 text-amber-300 text-[11px] font-bold p-2.5 rounded-xl">
+                  {c.stkStatusMsg}
+                </div>
+              )}
+
+              {c.submitError && (
+                <div className="bg-red-500/10 border border-red-500/40 text-red-400 text-[11px] font-bold p-2.5 rounded-xl">
+                  {c.submitError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={c.submitting}
+                className={`w-full font-extrabold py-3.5 rounded-xl text-xs transition shadow-lg disabled:opacity-50 ${
+                  c.paymentMethod === 'cash'
+                    ? 'bg-zinc-100 hover:bg-white text-black shadow-white/10'
+                    : 'bg-amber-500 hover:bg-amber-600 text-black shadow-amber-500/10'
+                }`}
+              >
+                {c.submitting
+                  ? c.paymentMethod === 'cash'
+                    ? 'Sending to Bar...'
+                    : 'Waiting for M-Pesa PIN...'
+                  : c.paymentMethod === 'cash'
+                  ? `Order Now — Pay KES ${c.cartTotal.toLocaleString()} Cash`
+                  : `Pay KES ${c.cartTotal.toLocaleString()} via M-Pesa`}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+};

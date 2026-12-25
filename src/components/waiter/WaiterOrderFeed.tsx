@@ -32,10 +32,13 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({ orders, sessio
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
-    // Load any existing offline queue on mount
-    const savedQueue = localStorage.getItem('rl_offline_orders');
-    if (savedQueue) {
-      setOfflineQueue(JSON.parse(savedQueue));
+    try {
+      const savedQueue = localStorage.getItem('rl_offline_orders');
+      if (savedQueue) {
+        setOfflineQueue(JSON.parse(savedQueue));
+      }
+    } catch {
+      // Ignore parse errors
     }
 
     return () => {
@@ -45,7 +48,12 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({ orders, sessio
   }, []);
 
   const syncOfflineQueue = async () => {
-    const queue = JSON.parse(localStorage.getItem('rl_offline_orders') || '[]');
+    let queue: any[] = [];
+    try {
+      queue = JSON.parse(localStorage.getItem('rl_offline_orders') || '[]');
+    } catch {
+      return;
+    }
     if (queue.length === 0) return;
 
     for (const order of queue) {
@@ -104,19 +112,25 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({ orders, sessio
     (o) => o.claimed_by === session.username && o.status !== 'Delivered & Completed'
   ).length;
 
-  const visibleOrders = viewMode === 'mine'
-    ? orders.filter((o) => o.claimed_by === session.username)
-    : orders;
+  const visibleOrders =
+    viewMode === 'mine'
+      ? orders.filter((o) => o.claimed_by === session.username)
+      : orders;
 
   return (
     <div className="space-y-4">
-      {/* Network Connectivity Banner */}
-      <div className={`p-2.5 rounded-xl text-xs font-bold flex justify-between items-center ${
-        isOnline ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30' : 'bg-red-500/10 text-red-400 border border-red-500/30 animate-pulse'
-      }`}>
-        <span>{isOnline ? '🟢 Connected to Live Database' : '🔴 Offline Mode (Orders buffering locally)'}</span>
-        {offlineQueue.length > 0 && <span className="font-mono">{offlineQueue.length} pending sync</span>}
-      </div>
+      {(!isOnline || offlineQueue.length > 0) && (
+        <div className="p-2.5 rounded-xl text-xs font-bold flex justify-between items-center bg-red-500/10 text-red-400 border border-red-500/30 animate-pulse">
+          <span>
+            {!isOnline
+              ? '🔴 Offline Mode (Orders buffering locally)'
+              : '⏳ Syncing offline orders...'}
+          </span>
+          {offlineQueue.length > 0 && (
+            <span className="font-mono">{offlineQueue.length} pending sync</span>
+          )}
+        </div>
+      )}
 
       <div className="bg-zinc-900 border border-zinc-800 p-5 rounded-2xl space-y-4">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
@@ -198,7 +212,6 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({ orders, sessio
                     </span>
                   </div>
 
-                  {/* Impossible-to-miss Payment Instruction Banner */}
                   {!isDelivered && (
                     <div
                       className={`p-2.5 rounded-lg text-[11px] font-bold border ${
@@ -216,9 +229,14 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({ orders, sessio
                   <div className="flex justify-between items-center pt-2 border-t border-zinc-900 text-[11px]">
                     <span className="text-zinc-500 font-mono">
                       {order.claimed_by ? (
-                        <>Waiter: <strong className="text-white">{order.claimed_by}</strong></>
+                        <>
+                          Waiter: <strong className="text-white">{order.claimed_by}</strong>
+                        </>
                       ) : (
-                        <>Status: <strong className="text-white">{order.status || 'Pending Dispatch'}</strong></>
+                        <>
+                          Status:{' '}
+                          <strong className="text-white">{order.status || 'Pending Dispatch'}</strong>
+                        </>
                       )}
                     </span>
 

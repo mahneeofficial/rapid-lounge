@@ -1,0 +1,162 @@
+import React, { useState } from 'react';
+import { supabase } from '../../../supabaseClient';
+
+const ROOM_CHECK_ITEMS = [
+  'Towels & bedsheets intact',
+  'TV & remote working',
+  'AC / Fan & lights working',
+  'Bathroom & hot shower OK',
+  'Room key returned',
+  'No smoke/furniture damage',
+];
+
+interface RoomInspectionsSectionProps {
+  todayStr: string;
+  inspections: any[];
+  onRefresh: () => void;
+  onFlash: (msg: string) => void;
+}
+
+export const RoomInspectionsSection: React.FC<RoomInspectionsSectionProps> = ({
+  todayStr,
+  inspections,
+  onRefresh,
+  onFlash,
+}) => {
+  const [rName, setRName] = useState('');
+  const [rGuest, setRGuest] = useState('');
+  const [rInspector, setRInspector] = useState('Housekeeping');
+  const [rChecked, setRChecked] = useState<string[]>([]);
+  const [rNotes, setRNotes] = useState('');
+
+  const toggleRoomCheck = (label: string) => {
+    setRChecked((prev) =>
+      prev.includes(label) ? prev.filter((i) => i !== label) : [...prev, label]
+    );
+  };
+
+  const handleSaveInspection = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rName.trim() || !rGuest.trim()) return;
+    const allChecked = rChecked.length === ROOM_CHECK_ITEMS.length && !rNotes.trim();
+    const itemsPayload = ROOM_CHECK_ITEMS.map((label) => ({
+      label,
+      ok: rChecked.includes(label),
+    }));
+
+    const { error } = await supabase.from('room_inspections').insert([
+      {
+        room_name: rName.trim(),
+        guest_name: rGuest.trim(),
+        inspector_name: rInspector.trim() || 'Housekeeping',
+        inspection_date: todayStr,
+        items: itemsPayload,
+        damage_notes: rNotes.trim(),
+        status: allChecked ? 'Cleared' : 'Issue Found',
+      },
+    ]);
+    if (!error) {
+      setRName('');
+      setRGuest('');
+      setRChecked([]);
+      setRNotes('');
+      onRefresh();
+      onFlash('Room inspection saved.');
+    }
+  };
+
+  return (
+    <div className="bg-zinc-950 border border-zinc-800 p-6 rounded-2xl space-y-5">
+      <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider">
+        🛏️ Room Check-Out Damage &amp; Linen Inspection
+      </h4>
+
+      <form onSubmit={handleSaveInspection} className="space-y-4 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <input
+            type="text"
+            placeholder="Room Name / # (e.g. Suite 02)"
+            value={rName}
+            onChange={(e) => setRName(e.target.value)}
+            className="bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2.5 text-white"
+          />
+          <input
+            type="text"
+            placeholder="Guest Name"
+            value={rGuest}
+            onChange={(e) => setRGuest(e.target.value)}
+            className="bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2.5 text-white"
+          />
+          <input
+            type="text"
+            placeholder="Inspector Name"
+            value={rInspector}
+            onChange={(e) => setRInspector(e.target.value)}
+            className="bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2.5 text-white"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {ROOM_CHECK_ITEMS.map((label) => (
+            <label
+              key={label}
+              className="flex items-center gap-2.5 p-2.5 bg-zinc-900 border border-zinc-800 rounded-xl cursor-pointer"
+            >
+              <input
+                type="checkbox"
+                checked={rChecked.includes(label)}
+                onChange={() => toggleRoomCheck(label)}
+                className="w-4 h-4 accent-amber-500"
+              />
+              <span className="text-white">{label}</span>
+            </label>
+          ))}
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-3">
+          <input
+            type="text"
+            placeholder="Damage / missing item notes (leave empty if clean)"
+            value={rNotes}
+            onChange={(e) => setRNotes(e.target.value)}
+            className="flex-1 bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2.5 text-white"
+          />
+          <button
+            type="submit"
+            className="bg-amber-500 hover:bg-amber-600 text-black font-bold px-5 py-2.5 rounded-xl"
+          >
+            Save Inspection
+          </button>
+        </div>
+      </form>
+
+      <div className="space-y-2">
+        {inspections.map((ins) => (
+          <div
+            key={ins.id}
+            className="p-3 bg-zinc-900 border border-zinc-800 rounded-xl flex justify-between items-center text-xs"
+          >
+            <div>
+              <p className="font-bold text-white">
+                {ins.room_name} — {ins.guest_name}
+              </p>
+              <p className="text-[10px] text-zinc-400 font-mono">
+                {ins.inspection_date} • Checked by {ins.inspector_name}
+                {ins.damage_notes ? ` • Note: ${ins.damage_notes}` : ''}
+              </p>
+            </div>
+            <span
+              className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${
+                ins.status === 'Cleared'
+                  ? 'bg-emerald-500/20 text-emerald-400'
+                  : 'bg-red-500/20 text-red-400'
+              }`}
+            >
+              {ins.status}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};

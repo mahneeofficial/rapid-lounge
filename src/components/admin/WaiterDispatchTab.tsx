@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../../supabaseClient';
 import { CustomModal } from '../ui/CustomModal';
 
-type StaffRole = 'waiter' | 'bartender' | 'chef' | 'cashier';
+type StaffRole = 'waiter' | 'bartender' | 'chef' | 'cashier' | 'housekeeping';
 
 interface Waiter {
   id: number;
@@ -19,8 +19,9 @@ interface Waiter {
 const ROLE_LABELS: Record<StaffRole, string> = {
   waiter: '🛵 Waiter',
   bartender: '🍹 Bartender',
-  chef: '🍳 Chef / Kitchen',
+  chef: '📋 Kitchen Manager',
   cashier: '💵 Cashier / Counter',
+  housekeeping: '🛏️ Room Checker / Housekeeping',
 };
 
 export const WaiterDispatchTab: React.FC = () => {
@@ -87,8 +88,20 @@ export const WaiterDispatchTab: React.FC = () => {
     setWaiters((prev) => prev.map((w) => (w.id === id ? { ...w, role: newRole } : w)));
   };
 
+  const handleForceLogout = async (id: number) => {
+    await supabase
+      .from('waiters')
+      .update({
+        is_online: false,
+        last_seen: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+      })
+      .eq('id', id);
+    setWaiters((prev) => prev.map((w) => (w.id === id ? { ...w, is_online: false } : w)));
+  };
+
   const handleCopyCredentials = async (waiter: Waiter) => {
-    const text = `Rapid Lounge Voi Staff Login\nURL: ${window.location.origin}/#rl-floor-ops-v901\nName: ${waiter.name}\nRole: ${waiter.role || 'waiter'}\nPIN: ${waiter.pin}`;
+    const label = ROLE_LABELS[(waiter.role || 'waiter') as StaffRole] || waiter.role || 'waiter';
+    const text = `Rapid Lounge Voi Staff Login\nURL: ${window.location.origin}/#rl-floor-ops-v901\nName: ${waiter.name}\nRole: ${label}\nPIN: ${waiter.pin}`;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(waiter.id);
@@ -103,6 +116,7 @@ export const WaiterDispatchTab: React.FC = () => {
       .from('waiters')
       .update({
         is_blocked: !currentBlocked,
+        is_online: currentBlocked ? undefined : false,
         status: !currentBlocked ? 'Blocked' : 'Active',
       })
       .eq('id', id);
@@ -156,8 +170,9 @@ export const WaiterDispatchTab: React.FC = () => {
           >
             <option value="waiter">🛵 Waiter</option>
             <option value="bartender">🍹 Bartender</option>
-            <option value="chef">🍳 Chef / Kitchen</option>
+            <option value="chef">📋 Kitchen Manager</option>
             <option value="cashier">💵 Cashier / Counter</option>
+            <option value="housekeeping">🛏️ Room Checker</option>
           </select>
           <button
             type="submit"
@@ -174,7 +189,7 @@ export const WaiterDispatchTab: React.FC = () => {
             REGISTERED STAFF ({filteredWaiters.length})
           </h5>
           <div className="flex flex-wrap gap-1.5">
-            {(['all', 'waiter', 'bartender', 'chef', 'cashier'] as const).map((r) => (
+            {(['all', 'waiter', 'bartender', 'chef', 'cashier', 'housekeeping'] as const).map((r) => (
               <button
                 key={r}
                 onClick={() => setRoleFilter(r)}
@@ -184,7 +199,7 @@ export const WaiterDispatchTab: React.FC = () => {
                     : 'bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white'
                 }`}
               >
-                {r}
+                {r === 'chef' ? 'Kitchen Mgr' : r === 'housekeeping' ? 'Room Checker' : r}
               </button>
             ))}
           </div>
@@ -205,7 +220,7 @@ export const WaiterDispatchTab: React.FC = () => {
                       {formatLastSeen(waiter.last_seen, waiter.is_online)}
                     </span>
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/30">
-                      {ROLE_LABELS[currentRole]}
+                      {ROLE_LABELS[currentRole] || currentRole}
                     </span>
                   </div>
                   <p className="text-[10px] text-amber-400 font-mono mt-0.5">
@@ -214,7 +229,6 @@ export const WaiterDispatchTab: React.FC = () => {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  {/* Inline Role Switcher */}
                   <select
                     value={currentRole}
                     onChange={(e) => handleRoleChange(waiter.id, e.target.value as StaffRole)}
@@ -223,9 +237,20 @@ export const WaiterDispatchTab: React.FC = () => {
                   >
                     <option value="waiter">Waiter</option>
                     <option value="bartender">Bartender</option>
-                    <option value="chef">Chef</option>
+                    <option value="chef">Kitchen Manager</option>
                     <option value="cashier">Cashier</option>
+                    <option value="housekeeping">Room Checker</option>
                   </select>
+
+                  {waiter.is_online && (
+                    <button
+                      onClick={() => handleForceLogout(waiter.id)}
+                      className="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/40 transition"
+                      title="Force logout this active session"
+                    >
+                      ⏏ Force Logout
+                    </button>
+                  )}
 
                   <button
                     onClick={() => handleCopyCredentials(waiter)}

@@ -1,18 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../../supabaseClient';
-
-const isCashOrder = (status: string = '') => status.toUpperCase().includes('CASH');
-
-const normalizePhoneTail = (raw: string = '') => {
-  const digits = String(raw || '').replace(/\D/g, '');
-  return digits.length >= 9 ? digits.slice(-9) : digits;
-};
-
-interface BlockedPhone {
-  id: number;
-  phone: string;
-  reason: string;
-}
+import { isCashOrder, findFlaggedPhone, type BlockedPhone } from './cashier/cashierUtils';
+import { CashierOrderRow } from './cashier/CashierOrderRow';
 
 export const CashierCounterTab: React.FC = () => {
   const [orders, setOrders] = useState<any[]>([]);
@@ -30,51 +19,30 @@ export const CashierCounterTab: React.FC = () => {
   }, []);
 
   const fetchAll = async () => {
-    const [
-      { data: orderData },
-      { data: handoverData },
-      { data: blockedData },
-    ] = await Promise.all([
-      supabase.from('orders').select('*').order('id', { ascending: false }),
-      supabase.from('cash_handovers').select('order_id'),
-      supabase.from('blocked_phones').select('id, phone, reason'),
-    ]);
+    const [{ data: orderData }, { data: handoverData }, { data: blockedData }] =
+      await Promise.all([
+        supabase.from('orders').select('*').order('id', { ascending: false }),
+        supabase.from('cash_handovers').select('order_id'),
+        supabase.from('blocked_phones').select('id, phone, reason'),
+      ]);
 
     if (orderData) setOrders(orderData);
-    if (handoverData) {
-      setHandedOverIds(handoverData.map((row: any) => Number(row.order_id)));
-    }
-    if (blockedData) {
-      setBlockedPhones(blockedData as BlockedPhone[]);
-    }
+    if (handoverData) setHandedOverIds(handoverData.map((row: any) => Number(row.order_id)));
+    if (blockedData) setBlockedPhones(blockedData as BlockedPhone[]);
     setLoading(false);
-  };
-
-  const getFlaggedMatch = (phone: string = ''): BlockedPhone | undefined => {
-    const tail = normalizePhoneTail(phone);
-    if (!tail) return undefined;
-    return blockedPhones.find((b) => normalizePhoneTail(b.phone) === tail);
   };
 
   const toggleHandover = async (orderId: number) => {
     setErrorMsg('');
-    const alreadyReceived = handedOverIds.includes(orderId);
-
-    if (alreadyReceived) {
+    if (handedOverIds.includes(orderId)) {
       const { error } = await supabase.from('cash_handovers').delete().eq('order_id', orderId);
-      if (error) {
-        setErrorMsg(error.message);
-        return;
-      }
+      if (error) return setErrorMsg(error.message);
       setHandedOverIds((prev) => prev.filter((id) => id !== orderId));
     } else {
       const { error } = await supabase
         .from('cash_handovers')
         .insert([{ order_id: orderId, received_at: new Date().toISOString() }]);
-      if (error) {
-        setErrorMsg(error.message);
-        return;
-      }
+      if (error) return setErrorMsg(error.message);
       setHandedOverIds((prev) => [...prev, orderId]);
     }
   };
@@ -87,19 +55,14 @@ export const CashierCounterTab: React.FC = () => {
         (o.claimed_by || 'Unassigned') === waiterName &&
         !handedOverIds.includes(Number(o.id))
     );
-
     if (pendingForWaiter.length === 0) return;
 
     const payload = pendingForWaiter.map((o) => ({
       order_id: Number(o.id),
       received_at: new Date().toISOString(),
     }));
-
     const { error } = await supabase.from('cash_handovers').insert(payload);
-    if (error) {
-      setErrorMsg(error.message);
-      return;
-    }
+    if (error) return setErrorMsg(error.message);
 
     setHandedOverIds((prev) => [
       ...new Set([...prev, ...pendingForWaiter.map((o) => Number(o.id))]),
@@ -110,21 +73,26 @@ export const CashierCounterTab: React.FC = () => {
     const cashOrdersList = orders.filter((o) => isCashOrder(o.status));
     if (cashOrdersList.length === 0) return;
 
-    const headers = ['Ticket Code', 'Customer', 'Phone', 'Waiter', 'Items/Table', 'Amount (KES)', 'Cash Handed Over', 'Flagged'];
-    const rows = cashOrdersList.map((o) => {
-      const received = handedOverIds.includes(Number(o.id)) ? 'Yes' : 'No';
-      const flagged = getFlaggedMatch(o.phone) ? 'YES' : 'No';
-      return [
-        o.ticket_code,
-        `"${String(o.customer_name || '').replace(/"/g, '""')}"`,
-        o.phone || '',
-        `"${o.claimed_by || 'Unassigned'}"`,
-        `"${String(o.unit_booked || '').replace(/"/g, '""')}"`,
-        o.total_amount || 0,
-        received,
-        flagged,
-      ];
-    });
+    const headers = [
+      'Ticket Code',
+      'Customer',
+      'Phone',
+      'Waiter',
+      'Items/Table',
+      'Amount (KES)',
+      'Cash Handed Over',
+      'Flagged',
+    ];
+    const rows = cashOrdersList.map((o) => [
+      o.ticket_code,
+      `"${String(o.customer_name || '').replace(/"/g, '""')}"`,
+      o.phone || '',
+      `"${o.claimed_by || 'Unassigned'}"`,
+      `"${String(o.unit_booked || '').replace(/"/g, '""')}"`,
+      o.total_amount || 0,
+      handedOverIds.includes(Number(o.id)) ? 'Yes' : 'No',
+      findFlaggedPhone(o.phone, blockedPhones) ? 'YES' : 'No',
+    ]);
 
     const csv =
       'data:text/csv;charset=utf-8,' +
@@ -147,7 +115,7 @@ export const CashierCounterTab: React.FC = () => {
       const amt = Number(o.total_amount || 0);
       if (isCashOrder(o.status)) {
         cashTotal += amt;
-        if (getFlaggedMatch(o.phone)) flaggedCount++;
+        if (findFlaggedPhone(o.phone, blockedPhones)) flaggedCount++;
         if (handedOverIds.includes(Number(o.id))) {
           cashCollectedAtTill += amt;
         } else {
@@ -177,7 +145,7 @@ export const CashierCounterTab: React.FC = () => {
       .filter((o) => isCashOrder(o.status))
       .filter((o) => {
         const received = handedOverIds.includes(Number(o.id));
-        const flagged = Boolean(getFlaggedMatch(o.phone));
+        const flagged = Boolean(findFlaggedPhone(o.phone, blockedPhones));
         if (filterMode === 'pending' && received) return false;
         if (filterMode === 'received' && !received) return false;
         if (filterMode === 'flagged' && !flagged) return false;
@@ -322,71 +290,15 @@ export const CashierCounterTab: React.FC = () => {
           </p>
         ) : (
           <div className="space-y-2">
-            {cashOrders.map((order) => {
-              const received = handedOverIds.includes(Number(order.id));
-              const flagged = getFlaggedMatch(order.phone);
-
-              return (
-                <div
-                  key={order.id}
-                  className={`p-3.5 rounded-xl border flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 text-xs ${
-                    flagged
-                      ? 'bg-red-500/10 border-red-500/60'
-                      : received
-                      ? 'bg-emerald-500/5 border-emerald-500/30'
-                      : 'bg-zinc-900 border-zinc-800'
-                  }`}
-                >
-                  <div className="space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-[10px] font-bold text-amber-400">
-                        {order.ticket_code}
-                      </span>
-                      <span className="text-zinc-400 font-mono text-[10px]">
-                        Waiter:{' '}
-                        <strong className="text-white">{order.claimed_by || 'Unassigned'}</strong>
-                      </span>
-                      {flagged && (
-                        <span
-                          title={flagged.reason}
-                          className="text-[10px] font-mono font-black bg-red-500 text-white px-2 py-0.5 rounded-md animate-pulse"
-                        >
-                          ⚠ FLAGGED NUMBER
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-white font-bold">
-                      {order.customer_name}{' '}
-                      <span className="text-zinc-400 font-mono font-normal text-[11px]">
-                        ({order.phone || 'No phone'})
-                      </span>
-                    </p>
-                    <p className="text-[11px] text-zinc-400">{order.unit_booked}</p>
-                    {flagged && (
-                      <p className="text-[11px] font-bold text-red-400">
-                        Flag reason: {flagged.reason}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className="font-mono font-black text-amber-400 text-sm">
-                      KES {Number(order.total_amount || 0).toLocaleString()}
-                    </span>
-                    <button
-                      onClick={() => toggleHandover(Number(order.id))}
-                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition ${
-                        received
-                          ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
-                          : 'bg-amber-500 hover:bg-amber-600 text-black'
-                      }`}
-                    >
-                      {received ? '✓ Received at Till' : 'Mark Cash Received'}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+            {cashOrders.map((order) => (
+              <CashierOrderRow
+                key={order.id}
+                order={order}
+                received={handedOverIds.includes(Number(order.id))}
+                flagged={findFlaggedPhone(order.phone, blockedPhones)}
+                onToggleHandover={toggleHandover}
+              />
+            ))}
           </div>
         )}
       </div>

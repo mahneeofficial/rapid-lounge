@@ -1,5 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import logoImg from '../assets/logo.png';
+import { supabase } from '../supabaseClient';
+import {
+  LIVE_LINKS_STORAGE_KEY,
+  type StoredLiveConfig,
+} from './admin/LiveSettingsTab';
 
 interface NavbarProps {
   activeTab: string;
@@ -31,6 +36,8 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [logoError, setLogoError] = useState(false);
+  const [isLive, setIsLive] = useState(false);
+  const [liveBannerText, setLiveBannerText] = useState('🔴 LIVE NOW — Watch Rapid Lounge Voi!');
 
   const [language, setLanguage] = useState<AppLanguage>(() => {
     try {
@@ -51,6 +58,41 @@ export const Navbar: React.FC<NavbarProps> = ({
     }
     return 'KES';
   });
+
+  useEffect(() => {
+    const syncLocal = () => {
+      try {
+        const saved: StoredLiveConfig = JSON.parse(
+          localStorage.getItem(LIVE_LINKS_STORAGE_KEY) || '{}'
+        );
+        if (typeof saved.isLive === 'boolean') setIsLive(saved.isLive);
+        if (saved.bannerText) setLiveBannerText(saved.bannerText);
+      } catch {
+        // Ignore parse errors
+      }
+    };
+
+    syncLocal();
+
+    supabase
+      .from('lounge_settings')
+      .select('setting_value')
+      .eq('setting_key', 'is_live_active')
+      .maybeSingle()
+      .then(({ data }) => {
+        if (data) setIsLive(data.setting_value === 'true');
+      });
+
+    const onLiveEvent = (e: Event) => {
+      const custom = e as CustomEvent<StoredLiveConfig>;
+      if (custom.detail) {
+        if (typeof custom.detail.isLive === 'boolean') setIsLive(custom.detail.isLive);
+        if (custom.detail.bannerText) setLiveBannerText(custom.detail.bannerText);
+      }
+    };
+    window.addEventListener('rl-live-status-change', onLiveEvent);
+    return () => window.removeEventListener('rl-live-status-change', onLiveEvent);
+  }, []);
 
   useEffect(() => {
     try {
@@ -81,6 +123,19 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header className="sticky top-0 z-40 bg-zinc-950/90 backdrop-blur-xl border-b border-zinc-800/80 transition-all">
+      {/* Slim Top Announcement Bar — ONLY visible when Admin turns Live ON */}
+      {isLive && (
+        <button
+          type="button"
+          onClick={onOpenLiveModal}
+          className="w-full bg-gradient-to-r from-red-700 via-red-600 to-red-700 hover:opacity-95 text-white text-[11px] font-extrabold py-1.5 px-4 flex items-center justify-center gap-2 transition"
+        >
+          <span className="w-2 h-2 rounded-full bg-white animate-ping" />
+          <span className="truncate">{liveBannerText}</span>
+          <span className="underline whitespace-nowrap">Watch Live ➔</span>
+        </button>
+      )}
+
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-3">
         {/* Brand Logo (Real logo.png) */}
         <div
@@ -135,7 +190,6 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* Controls: Language, Currency, Live Vibe, Cart & Mobile Toggle */}
         <div className="flex items-center gap-2 shrink-0">
-          {/* Desktop Language & Currency Selectors */}
           <div className="hidden xl:flex items-center gap-1.5">
             <select
               value={language}
@@ -164,11 +218,21 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           <button
             onClick={onOpenLiveModal}
-            className="hidden lg:flex items-center gap-2 bg-zinc-900 hover:bg-zinc-800 border border-amber-500/30 px-3.5 py-2 rounded-xl text-[11px] font-bold text-amber-400 transition"
-            title="View live vibe & stream"
+            className={`hidden lg:flex items-center gap-2 px-3.5 py-2 rounded-xl text-[11px] font-bold border transition ${
+              isLive
+                ? 'bg-red-600/20 hover:bg-red-600/30 border-red-500/50 text-red-300'
+                : 'bg-zinc-900 hover:bg-zinc-800 border-zinc-700 text-amber-400'
+            }`}
+            title={isLive ? 'Stream is live! Click to watch' : 'Broadcast is offline'}
           >
-            <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-            <span className="max-w-[140px] truncate">{vibeStatus}</span>
+            <span
+              className={`w-2 h-2 rounded-full ${
+                isLive ? 'bg-red-500 animate-pulse' : 'bg-emerald-500'
+              }`}
+            />
+            <span className="max-w-[140px] truncate">
+              {isLive ? 'LIVE NOW • Watch' : vibeStatus}
+            </span>
           </button>
 
           {cartCount > 0 && (
@@ -202,10 +266,18 @@ export const Navbar: React.FC<NavbarProps> = ({
               onOpenLiveModal();
               setMobileMenuOpen(false);
             }}
-            className="w-full text-left px-4 py-3 rounded-xl text-xs font-bold bg-zinc-900 border border-amber-500/30 text-amber-400 flex items-center gap-2"
+            className={`w-full text-left px-4 py-3 rounded-xl text-xs font-bold border flex items-center gap-2 ${
+              isLive
+                ? 'bg-red-600/20 border-red-500/50 text-red-300'
+                : 'bg-zinc-900 border-zinc-700 text-amber-400'
+            }`}
           >
-            <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-            <span>{vibeStatus}</span>
+            <span
+              className={`w-2 h-2 rounded-full ${
+                isLive ? 'bg-red-500 animate-pulse' : 'bg-emerald-500'
+              }`}
+            />
+            <span>{isLive ? 'LIVE NOW • Watch Stream' : vibeStatus}</span>
           </button>
 
           {navLinks.map((link) => (
@@ -223,7 +295,6 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           ))}
 
-          {/* Mobile Language & Currency Row */}
           <div className="grid grid-cols-2 gap-2 pt-2 border-t border-zinc-800">
             <select
               value={language}

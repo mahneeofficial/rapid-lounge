@@ -12,6 +12,7 @@ import { NotFound404 } from './components/admin/NotFound404';
 import { CookieBanner } from './components/ui/CookieBanner';
 import { Footer } from './components/ui/Footer';
 import { WhatsAppHelpButton } from './components/ui/WhatsAppHelpButton';
+import { RapidAiWidget } from './components/ai/RapidAiWidget';
 
 const SECRET_ADMIN_HASH = '#rl-portal-v829';
 const SECRET_WAITER_HASH = '#rl-floor-ops-v901';
@@ -215,6 +216,9 @@ export default function App() {
       >
         {themeMode === 'dark' ? '🌙 Dark' : themeMode === 'light' ? '☀️ Light' : '💻 System'}
       </button>
+
+      {/* Draggable Rapid AI Concierge */}
+      <RapidAiWidget venuePhone="254788652156" />
 
       {/* Floating WhatsApp Quick-Order / Call Waiter Button (Test Number: 0788652156) */}
       <WhatsAppHelpButton venuePhone="254788652156" />

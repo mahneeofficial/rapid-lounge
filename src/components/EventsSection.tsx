@@ -69,7 +69,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
         </div>
       ) : events.length === 0 ? (
         <div className="p-12 text-center text-zinc-500 text-xs">
-          No active events posted yet. Manager can create events in the Admin Portal.
+          No events posted yet. Check back soon or follow @rapidloungevoi for tonight's lineup!
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">

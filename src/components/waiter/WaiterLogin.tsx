@@ -6,6 +6,48 @@ interface WaiterLoginProps {
   onLoginSuccess: (username: string, badge: string, role?: string) => void;
 }
 
+const ACTIVE_SESSION_WINDOW_MS = 2 * 60 * 1000; // 2 minutes
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCKOUT_DURATION_MS = 5 * 60 * 1000; // 5 minutes
+
+interface LockoutState {
+  attempts: number;
+  lockedUntil: number;
+}
+
+const getLockoutKey = (staffName: string) =>
+  `rl_pin_lock_${staffName.trim().toLowerCase()}`;
+
+const readLockout = (staffName: string): LockoutState => {
+  try {
+    const raw = localStorage.getItem(getLockoutKey(staffName));
+    if (!raw) return { attempts: 0, lockedUntil: 0 };
+    const parsed = JSON.parse(raw) as Partial<LockoutState>;
+    return {
+      attempts: Number(parsed.attempts) || 0,
+      lockedUntil: Number(parsed.lockedUntil) || 0,
+    };
+  } catch {
+    return { attempts: 0, lockedUntil: 0 };
+  }
+};
+
+const writeLockout = (staffName: string, state: LockoutState) => {
+  try {
+    localStorage.setItem(getLockoutKey(staffName), JSON.stringify(state));
+  } catch {
+    // Ignore storage errors
+  }
+};
+
+const clearLockout = (staffName: string) => {
+  try {
+    localStorage.removeItem(getLockoutKey(staffName));
+  } catch {
+    // Ignore storage errors
+  }
+};
+
 export const WaiterLogin: React.FC<WaiterLoginProps> = ({ onLoginSuccess }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -17,8 +59,23 @@ export const WaiterLogin: React.FC<WaiterLoginProps> = ({ onLoginSuccess }) => {
     e.preventDefault();
     setError('');
 
-    if (!username.trim() || !password.trim()) {
+    const cleanName = username.trim();
+    const cleanPin = password.trim();
+
+    if (!cleanName || !cleanPin) {
       setError('Please enter both your staff name and Login PIN.');
+      return;
+    }
+
+    // Check brute-force lockout before querying Supabase
+    const lock = readLockout(cleanName);
+    if (lock.lockedUntil > Date.now()) {
+      const secsLeft = Math.ceil((lock.lockedUntil - Date.now()) / 1000);
+      const minsLeft = Math.floor(secsLeft / 60);
+      const remSecs = secsLeft % 60;
+      setError(
+        `Too many wrong PIN attempts. Try again in ${minsLeft}m ${remSecs}s or ask the Manager.`
+      );
       return;
     }
 
@@ -27,7 +84,7 @@ export const WaiterLogin: React.FC<WaiterLoginProps> = ({ onLoginSuccess }) => {
       const { data, error: dbError } = await supabase
         .from('waiters')
         .select('*')
-        .ilike('name', username.trim())
+        .ilike('name', cleanName)
         .maybeSingle();
 
       if (dbError || !data) {
@@ -42,16 +99,45 @@ export const WaiterLogin: React.FC<WaiterLoginProps> = ({ onLoginSuccess }) => {
         return;
       }
 
-      if (data.pin !== password.trim()) {
-        setLoading(false);
-        setError('Incorrect Login PIN.');
+      if (data.pin !== cleanPin) {
+        const nextAttempts = lock.attempts + 1;
+        if (nextAttempts >= MAX_FAILED_ATTEMPTS) {
+          writeLockout(cleanName, {
+            attempts: nextAttempts,
+            lockedUntil: Date.now() + LOCKOUT_DURATION_MS,
+          });
+          setLoading(false);
+          setError('Account temporarily locked for 5 minutes after 5 wrong PIN attempts.');
+        } else {
+          writeLockout(cleanName, { attempts: nextAttempts, lockedUntil: 0 });
+          const remaining = MAX_FAILED_ATTEMPTS - nextAttempts;
+          setLoading(false);
+          setError(
+            `Incorrect Login PIN. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`
+          );
+        }
         return;
       }
+
+      // Single-active-session check: block if active within last 2 minutes
+      if (data.is_online && data.last_seen) {
+        const lastSeenMs = new Date(data.last_seen).getTime();
+        const isStillFresh =
+          Number.isFinite(lastSeenMs) && Date.now() - lastSeenMs < ACTIVE_SESSION_WINDOW_MS;
+        if (isStillFresh) {
+          setLoading(false);
+          setError(
+            'This account is already active on another device. Log out there first, or ask the Manager to click Force Logout.'
+          );
+          return;
+        }
+      }
+
+      clearLockout(cleanName);
 
       const assignedBadge = data.badge || 'Staff Badge';
       const assignedRole = String(data.role || 'waiter').toLowerCase();
 
-      // Update live presence so the Admin Roster shows this staff member Active Now
       await supabase
         .from('waiters')
         .update({

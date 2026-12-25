@@ -1,0 +1,193 @@
+import { useEffect, useRef, useState } from 'react';
+import { supabase } from '../../supabaseClient';
+import type { CartItem } from './types';
+
+export interface SubmittedOrder {
+  ticketCode: string;
+  method: 'mpesa' | 'cash';
+  total: number;
+  table: string;
+}
+
+export const useMenuCheckout = (cart: CartItem[]) => {
+  const [tableNumber, setTableNumber] = useState('Table MAIN-01');
+  const [customerName, setCustomerName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<'mpesa' | 'cash'>('mpesa');
+  const [submitting, setSubmitting] = useState(false);
+  const [stkStatusMsg, setStkStatusMsg] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [orderSubmitted, setOrderSubmitted] = useState<SubmittedOrder | null>(null);
+
+  const pollTimerRef = useRef<number | null>(null);
+  const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+  const cartTotal = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
+
+  const stopPolling = () => {
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => () => stopPolling(), []);
+
+  const insertOrderToSupabase = async (ticketCode: string, statusText: string) => {
+    const itemsDescription = cart.map((i) => `${i.qty}x ${i.name}`).join(', ');
+    const { error } = await supabase.from('orders').insert([
+      {
+        customer_name: customerName.trim(),
+        phone: phone.trim(),
+        unit_booked: `${tableNumber.trim()} [${itemsDescription}]`,
+        total_amount: cartTotal,
+        ticket_code: ticketCode,
+        status: statusText,
+        is_redeemed: false,
+      },
+    ]);
+    if (error) {
+      setSubmitError(`Could not dispatch order: ${error.message}`);
+      return false;
+    }
+    return true;
+  };
+
+  const handleCheckout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitError(null);
+    setStkStatusMsg(null);
+    stopPolling();
+
+    if (cart.length === 0) return;
+    if (!customerName.trim() || !phone.trim()) {
+      setSubmitError('Please enter your full name and phone number.');
+      return;
+    }
+    if (!tableNumber.trim()) {
+      setSubmitError('Please enter your table number or section.');
+      return;
+    }
+
+    const ticketCode = `RL-BAR-${Math.floor(10000 + Math.random() * 90000)}`;
+
+    if (paymentMethod === 'cash') {
+      setSubmitting(true);
+      const ok = await insertOrderToSupabase(ticketCode, 'CASH ON DELIVERY - Awaiting Bartender');
+      setSubmitting(false);
+      if (ok) {
+        setOrderSubmitted({ ticketCode, method: 'cash', total: cartTotal, table: tableNumber.trim() });
+      }
+      return;
+    }
+
+    // Verified M-Pesa STK Push Flow
+    setSubmitting(true);
+    setStkStatusMsg('Sending M-Pesa PIN prompt to your phone...');
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/stk-push`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone: phone.trim(),
+          amount: cartTotal,
+          table: tableNumber.trim(),
+        }),
+      });
+
+      const data = await response.json();
+      if (!response.ok || String(data.ResponseCode) !== '0' || !data.CheckoutRequestID) {
+        const reason =
+          data?.details?.errorMessage ||
+          data?.details?.ResponseDescription ||
+          data?.errorMessage ||
+          data?.error ||
+          'M-Pesa STK Push failed.';
+        setSubmitError(reason);
+        setStkStatusMsg(null);
+        setSubmitting(false);
+        return;
+      }
+
+      const checkoutReqId = data.CheckoutRequestID;
+      setStkStatusMsg('Prompt sent! Enter your M-Pesa PIN on your phone to confirm payment...');
+      let attempts = 0;
+
+      pollTimerRef.current = window.setInterval(async () => {
+        attempts++;
+        try {
+          const queryRes = await fetch(`${API_BASE_URL}/api/stk-query`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ checkoutRequestId: checkoutReqId }),
+          });
+          const queryData = await queryRes.json();
+          const resultCode = String(queryData.ResultCode ?? '').trim();
+
+          if (resultCode === 'PENDING' || resultCode === '') {
+            if (attempts >= 20) {
+              stopPolling();
+              setSubmitting(false);
+              setStkStatusMsg(null);
+              setSubmitError('Payment timed out before M-Pesa PIN was entered.');
+            }
+            return;
+          }
+
+          if (resultCode === '0') {
+            stopPolling();
+            const receipt = queryData.MpesaReceiptNumber ? `[${queryData.MpesaReceiptNumber}]` : '';
+            const ok = await insertOrderToSupabase(
+              ticketCode,
+              `PAID (M-Pesa) ${receipt} - Awaiting Bartender`
+            );
+            setSubmitting(false);
+            setStkStatusMsg(null);
+            if (ok) {
+              setOrderSubmitted({
+                ticketCode,
+                method: 'mpesa',
+                total: cartTotal,
+                table: tableNumber.trim(),
+              });
+            }
+            return;
+          }
+
+          stopPolling();
+          setSubmitting(false);
+          setStkStatusMsg(null);
+          setSubmitError(queryData.ResultDesc || 'Payment was cancelled or declined on M-Pesa.');
+        } catch {
+          if (attempts >= 20) {
+            stopPolling();
+            setSubmitting(false);
+            setStkStatusMsg(null);
+            setSubmitError('Could not confirm M-Pesa payment status. Order was NOT dispatched.');
+          }
+        }
+      }, 3000);
+    } catch {
+      setSubmitting(false);
+      setStkStatusMsg(null);
+      setSubmitError('Payment server offline. Please start node server.js or choose Pay Cash.');
+    }
+  };
+
+  return {
+    tableNumber,
+    setTableNumber,
+    customerName,
+    setCustomerName,
+    phone,
+    setPhone,
+    paymentMethod,
+    setPaymentMethod,
+    submitting,
+    stkStatusMsg,
+    submitError,
+    orderSubmitted,
+    setOrderSubmitted,
+    cartTotal,
+    handleCheckout,
+  };
+};

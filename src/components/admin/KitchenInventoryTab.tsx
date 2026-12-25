@@ -1,21 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../../supabaseClient';
-
-interface KitchenEntry {
-  id: number;
-  name: string;
-  category: string;
-  unitCost: number;
-  sellingPrice: number;
-  opening: number;
-  added: number;
-  sold: number;
-  wasted: number;
-  parLevel: number;
-  wasteReason: string;
-  qcPassed: boolean;
-  qcNote: string;
-}
+import { KitchenTableRow, type KitchenEntry } from './kitchen/KitchenTableRow';
 
 export const KitchenInventoryTab: React.FC = () => {
   const todayStr = new Date().toISOString().slice(0, 10);
@@ -24,7 +9,9 @@ export const KitchenInventoryTab: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [filterMode, setFilterMode] = useState<'all' | 'low' | 'waste'>('all');
-  const [savedBanner, setSavedBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [savedBanner, setSavedBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
 
   useEffect(() => {
     loadShiftData();
@@ -32,7 +19,6 @@ export const KitchenInventoryTab: React.FC = () => {
 
   const loadShiftData = async () => {
     setLoading(true);
-
     const [{ data: menuData }, { data: logData }] = await Promise.all([
       supabase.from('menu_items').select('*').order('name', { ascending: true }),
       supabase.from('kitchen_logs').select('*').eq('log_date', selectedDate),
@@ -43,14 +29,16 @@ export const KitchenInventoryTab: React.FC = () => {
       savedMap[row.menu_item_id] = row;
     });
 
-    const foodItems = (menuData || []).filter(
-      (item: any) =>
-        String(item.category || '').toLowerCase().includes('grill') ||
-        String(item.category || '').toLowerCase().includes('nyama') ||
-        String(item.category || '').toLowerCase().includes('food') ||
-        String(item.category || '').toLowerCase().includes('snack') ||
+    const foodItems = (menuData || []).filter((item: any) => {
+      const cat = String(item.category || '').toLowerCase();
+      return (
+        cat.includes('grill') ||
+        cat.includes('nyama') ||
+        cat.includes('food') ||
+        cat.includes('snack') ||
         savedMap[item.id]
-    );
+      );
+    });
 
     const sourceList = foodItems.length > 0 ? foodItems : menuData || [];
 
@@ -78,14 +66,8 @@ export const KitchenInventoryTab: React.FC = () => {
     setLoading(false);
   };
 
-  const updateField = <K extends keyof KitchenEntry>(
-    id: number,
-    field: K,
-    value: KitchenEntry[K]
-  ) => {
-    setEntries((prev) =>
-      prev.map((row) => (row.id === id ? { ...row, [field]: value } : row))
-    );
+  const updateField = <K extends keyof KitchenEntry>(id: number, field: K, value: KitchenEntry[K]) => {
+    setEntries((prev) => prev.map((row) => (row.id === id ? { ...row, [field]: value } : row)));
   };
 
   const handleSaveLog = async () => {
@@ -145,8 +127,6 @@ export const KitchenInventoryTab: React.FC = () => {
     ];
     const rows = entries.map((e) => {
       const remaining = Math.max(0, e.opening + e.added - e.sold - e.wasted);
-      const wasteLoss = e.wasted * e.unitCost;
-      const revenue = e.sold * e.sellingPrice;
       return [
         selectedDate,
         `"${e.name}"`,
@@ -157,13 +137,13 @@ export const KitchenInventoryTab: React.FC = () => {
         e.wasted,
         remaining,
         e.unitCost,
-        wasteLoss,
-        revenue,
+        e.wasted * e.unitCost,
+        e.sold * e.sellingPrice,
         e.qcPassed ? 'YES' : 'NO',
         `"${e.wasteReason}"`,
       ].join(',');
     });
-    const csv = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows].join('\n');
+    const csv = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.join('\n')].join('\n');
     const a = document.createElement('a');
     a.href = encodeURI(csv);
     a.download = `Rapid_Kitchen_Log_${selectedDate}.csv`;
@@ -202,13 +182,12 @@ export const KitchenInventoryTab: React.FC = () => {
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
           <div>
             <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider">
-              🍳 Kitchen Quantity, Waste & Quality Control (Supabase Synced)
+              Kitchen Quantity, Waste &amp; Quality Control (Supabase Synced)
             </h4>
             <p className="text-xs text-zinc-400 mt-1">
               Track daily opening portions, restocks, portions sold, spoilage/waste loss in KES, and chef quality checks across all devices.
             </p>
           </div>
-
           <div className="flex flex-wrap items-center gap-2">
             <input
               type="date"
@@ -220,14 +199,14 @@ export const KitchenInventoryTab: React.FC = () => {
               onClick={handleExportCSV}
               className="bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold px-3.5 py-2 rounded-xl text-xs transition"
             >
-              ⬇️ Export CSV
+              Export CSV
             </button>
             <button
               onClick={handleSaveLog}
               disabled={saving}
               className="bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-black font-bold px-4 py-2 rounded-xl text-xs transition"
             >
-              {saving ? 'Syncing...' : '💾 Save Shift Log'}
+              {saving ? 'Syncing...' : 'Save Shift Log'}
             </button>
           </div>
         </div>
@@ -273,8 +252,8 @@ export const KitchenInventoryTab: React.FC = () => {
       <div className="flex flex-wrap gap-2">
         {[
           { key: 'all', label: `All Items (${entries.length})` },
-          { key: 'low', label: `⚠️ Needs Restock (${totals.lowStockCount})` },
-          { key: 'waste', label: `🗑️ Has Waste (${entries.filter((e) => e.wasted > 0).length})` },
+          { key: 'low', label: `Needs Restock (${totals.lowStockCount})` },
+          { key: 'waste', label: `Has Waste (${entries.filter((e) => e.wasted > 0).length})` },
         ].map((t) => (
           <button
             key={t.key}
@@ -301,107 +280,20 @@ export const KitchenInventoryTab: React.FC = () => {
           <table className="w-full text-left text-xs min-w-[920px]">
             <thead className="bg-zinc-900 text-zinc-400 uppercase text-[10px] border-b border-zinc-800 font-mono">
               <tr>
-                <th className="p-3">Item & Category</th>
+                <th className="p-3">Item &amp; Category</th>
                 <th className="p-3 text-center">Opening</th>
                 <th className="p-3 text-center">Added</th>
                 <th className="p-3 text-center">Sold</th>
                 <th className="p-3 text-center">Wasted</th>
                 <th className="p-3 text-center">Remaining</th>
                 <th className="p-3 text-center">Unit Cost</th>
-                <th className="p-3">QC Check & Reason</th>
+                <th className="p-3">QC Check &amp; Reason</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-800">
-              {visibleEntries.map((row) => {
-                const remaining = row.opening + row.added - row.sold - row.wasted;
-                const isLow = remaining <= row.parLevel;
-                return (
-                  <tr key={row.id} className="hover:bg-zinc-900/40">
-                    <td className="p-3">
-                      <p className="font-bold text-white">{row.name}</p>
-                      <p className="text-[10px] text-amber-400 font-mono">{row.category}</p>
-                    </td>
-                    <td className="p-2 text-center">
-                      <input
-                        type="number"
-                        min={0}
-                        value={row.opening}
-                        onChange={(e) => updateField(row.id, 'opening', Math.max(0, Number(e.target.value)))}
-                        className="w-16 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-center font-mono text-white"
-                      />
-                    </td>
-                    <td className="p-2 text-center">
-                      <input
-                        type="number"
-                        min={0}
-                        value={row.added}
-                        onChange={(e) => updateField(row.id, 'added', Math.max(0, Number(e.target.value)))}
-                        className="w-16 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-center font-mono text-emerald-300"
-                      />
-                    </td>
-                    <td className="p-2 text-center">
-                      <input
-                        type="number"
-                        min={0}
-                        value={row.sold}
-                        onChange={(e) => updateField(row.id, 'sold', Math.max(0, Number(e.target.value)))}
-                        className="w-16 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-center font-mono text-amber-300"
-                      />
-                    </td>
-                    <td className="p-2 text-center">
-                      <input
-                        type="number"
-                        min={0}
-                        value={row.wasted}
-                        onChange={(e) => updateField(row.id, 'wasted', Math.max(0, Number(e.target.value)))}
-                        className="w-16 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-center font-mono text-red-400"
-                      />
-                    </td>
-                    <td className="p-2 text-center font-mono font-black">
-                      <span
-                        className={`px-2.5 py-1 rounded-lg ${
-                          remaining < 0
-                            ? 'bg-red-500/30 text-red-300'
-                            : isLow
-                            ? 'bg-amber-500/20 text-amber-400'
-                            : 'bg-emerald-500/20 text-emerald-400'
-                        }`}
-                      >
-                        {remaining}
-                      </span>
-                    </td>
-                    <td className="p-2 text-center">
-                      <input
-                        type="number"
-                        min={0}
-                        value={row.unitCost}
-                        onChange={(e) => updateField(row.id, 'unitCost', Math.max(0, Number(e.target.value)))}
-                        className="w-20 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-center font-mono text-zinc-200"
-                      />
-                    </td>
-                    <td className="p-2 space-y-1.5">
-                      <label className="flex items-center gap-2 text-[10px] font-bold text-zinc-300 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={row.qcPassed}
-                          onChange={(e) => updateField(row.id, 'qcPassed', e.target.checked)}
-                          className="accent-emerald-500"
-                        />
-                        <span className={row.qcPassed ? 'text-emerald-400' : 'text-zinc-500'}>
-                          {row.qcPassed ? 'QC Passed ✓' : 'Mark QC Passed'}
-                        </span>
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Waste / QC note (e.g. burnt, expired)"
-                        value={row.wasteReason}
-                        onChange={(e) => updateField(row.id, 'wasteReason', e.target.value)}
-                        className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1 text-[10px] text-white"
-                      />
-                    </td>
-                  </tr>
-                );
-              })}
+              {visibleEntries.map((row) => (
+                <KitchenTableRow key={row.id} row={row} onUpdate={updateField} />
+              ))}
             </tbody>
           </table>
         </div>

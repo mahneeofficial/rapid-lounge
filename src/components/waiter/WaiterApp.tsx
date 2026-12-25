@@ -1,13 +1,23 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '../../supabaseClient';
 import { WaiterLogin } from './WaiterLogin';
+import { WaiterHeader } from './WaiterHeader';
 import { PassVerifier } from './PassVerifier';
 import { WaiterOrderFeed } from './WaiterOrderFeed';
 import { KitchenBarDisplayTab } from '../admin/KitchenBarDisplayTab';
 import { KitchenInventoryTab } from '../admin/KitchenInventoryTab';
 import { CashierCounterTab } from '../admin/CashierCounterTab';
+import { RoomInspectionsSection } from '../admin/backoffice/RoomInspectionsSection';
+import {
+  getSavedSoundEnabled,
+  getSavedSoundPreset,
+  playNotificationSound,
+  saveSoundEnabled,
+  saveSoundPreset,
+  type SoundPresetId,
+} from '../../utils/notificationSounds';
 
-type StaffRole = 'waiter' | 'bartender' | 'chef' | 'cashier';
+type StaffRole = 'waiter' | 'bartender' | 'chef' | 'cashier' | 'housekeeping';
 
 interface WaiterSession {
   username: string;
@@ -15,12 +25,31 @@ interface WaiterSession {
   role: StaffRole;
 }
 
-const detectRoleFromBadge = (badge: string = ''): StaffRole => {
+const VALID_ROLES: StaffRole[] = ['waiter', 'bartender', 'chef', 'cashier', 'housekeeping'];
+
+const ROLE_META: Record<StaffRole, { icon: string; title: string; subtitle: string }> = {
+  waiter: { icon: '🛵', title: 'WAITER FLOOR DISPATCH', subtitle: 'Table Delivery & Pass Scan' },
+  bartender: { icon: '🍹', title: 'BARTENDER KDS SCREEN', subtitle: 'Live Drink Queue & Dispatch' },
+  chef: { icon: '📋', title: 'KITCHEN MANAGER CONSOLE', subtitle: 'Daily Stock, Waste & Prep QC' },
+  cashier: { icon: '💵', title: 'CASHIER / COUNTER DESK', subtitle: 'Cash Handover & M-Pesa Totals' },
+  housekeeping: { icon: '🛏️', title: 'ROOM CHECKER PORTAL', subtitle: 'Check-Out Inspections & Linen QC' },
+};
+
+const normalizeRole = (role?: string, badge: string = ''): StaffRole => {
+  const r = String(role || '').toLowerCase() as StaffRole;
+  if (VALID_ROLES.includes(r)) return r;
   const b = badge.toLowerCase();
   if (b.includes('bar')) return 'bartender';
   if (b.includes('chef') || b.includes('kitchen') || b.includes('cook')) return 'chef';
   if (b.includes('cashier') || b.includes('counter')) return 'cashier';
+  if (b.includes('house') || b.includes('room') || b.includes('clean')) return 'housekeeping';
   return 'waiter';
+};
+
+const shouldAlertRole = (role: StaffRole | undefined, orderStatus: string): boolean => {
+  if (!role || role === 'housekeeping') return false;
+  if (role === 'cashier') return orderStatus.toLowerCase().includes('cash');
+  return true;
 };
 
 export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
@@ -35,7 +64,7 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
       return {
         username: parsed.username,
         badge: parsed.badge,
-        role: parsed.role || detectRoleFromBadge(parsed.badge),
+        role: normalizeRole(parsed.role, parsed.badge),
       };
     } catch {
       return null;
@@ -43,25 +72,30 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
   });
 
   const [orders, setOrders] = useState<any[]>([]);
+  const [inspections, setInspections] = useState<any[]>([]);
+  const [flashMsg, setFlashMsg] = useState<string | null>(null);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(getSavedSoundEnabled);
+  const [soundPreset, setSoundPreset] = useState<SoundPresetId>(getSavedSoundPreset);
   const lastSeenOrderId = useRef<number | null>(null);
+  const todayStr = new Date().toISOString().split('T')[0];
 
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(
-    () => (typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported')
+    () =>
+      typeof window !== 'undefined' && 'Notification' in window
+        ? Notification.permission
+        : 'unsupported'
   );
 
-  // Poll orders + trigger real OS notification on new arrivals
   useEffect(() => {
     if (!isOpen) return;
-
     fetchOrders();
+    if (session?.role === 'housekeeping') fetchInspections();
     const interval = setInterval(fetchOrders, 3000);
     return () => clearInterval(interval);
-  }, [isOpen, notifPermission]);
+  }, [isOpen, notifPermission, soundEnabled, soundPreset, session?.role]);
 
-  // Live online heartbeat for Admin's "Last Seen" indicator
   useEffect(() => {
     if (!isOpen || !session?.username) return;
-
     const sendHeartbeat = async () => {
       try {
         await supabase
@@ -72,10 +106,8 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
         // Ignore offline errors
       }
     };
-
     sendHeartbeat();
     const hb = setInterval(sendHeartbeat, 20000);
-
     return () => {
       clearInterval(hb);
       supabase
@@ -87,23 +119,21 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
 
   const fetchOrders = async () => {
     try {
-      const { data } = await supabase
-        .from('orders')
-        .select('*')
-        .order('id', { ascending: false });
-
+      const { data } = await supabase.from('orders').select('*').order('id', { ascending: false });
       if (data && data.length > 0) {
         const newest = data[0];
         if (
           lastSeenOrderId.current !== null &&
           newest.id > lastSeenOrderId.current &&
-          notifPermission === 'granted' &&
-          typeof Notification !== 'undefined'
+          shouldAlertRole(session?.role, String(newest.status || ''))
         ) {
-          new Notification(`New Order: ${newest.ticket_code}`, {
-            body: `${newest.customer_name} • ${newest.unit_booked} — KES ${Number(newest.total_amount || 0).toLocaleString()}`,
-            icon: '/src/assets/logo.png',
-          });
+          if (soundEnabled) playNotificationSound(soundPreset);
+          if (notifPermission === 'granted' && typeof Notification !== 'undefined') {
+            new Notification(`New Order: ${newest.ticket_code}`, {
+              body: `${newest.customer_name} • ${newest.unit_booked} — KES ${Number(newest.total_amount || 0).toLocaleString()}`,
+              icon: '/src/assets/logo.png',
+            });
+          }
         }
         lastSeenOrderId.current = newest.id;
         setOrders(data);
@@ -115,24 +145,45 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
     }
   };
 
+  const fetchInspections = async () => {
+    const { data } = await supabase
+      .from('room_inspections')
+      .select('*')
+      .order('id', { ascending: false })
+      .limit(30);
+    if (data) setInspections(data);
+  };
+
+  const handleFlash = (msg: string) => {
+    setFlashMsg(msg);
+    setTimeout(() => setFlashMsg(null), 2500);
+  };
+
+  const handleToggleSound = () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    saveSoundEnabled(next);
+    if (next) playNotificationSound(soundPreset);
+  };
+
+  const handleChangeSoundPreset = (preset: SoundPresetId) => {
+    setSoundPreset(preset);
+    saveSoundPreset(preset);
+    playNotificationSound(preset);
+  };
+
   const handleEnableAlerts = async () => {
+    playNotificationSound(soundPreset);
     if (typeof window === 'undefined' || !('Notification' in window)) {
       setNotifPermission('unsupported');
       return;
     }
     const result = await Notification.requestPermission();
     setNotifPermission(result);
-    if (result === 'granted') {
-      new Notification('Rapid Lounge Order Alerts Enabled', {
-        body: 'You will be notified immediately when a new order arrives.',
-        icon: '/src/assets/logo.png',
-      });
-    }
   };
 
-  const handleLoginSuccess = (username: string, badge: string) => {
-    const role = detectRoleFromBadge(badge);
-    const sessionData: WaiterSession = { username, badge, role };
+  const handleLoginSuccess = (username: string, badge: string, role?: string) => {
+    const sessionData: WaiterSession = { username, badge, role: normalizeRole(role, badge) };
     localStorage.setItem('rl_active_waiter_session', JSON.stringify(sessionData));
     setSession(sessionData);
   };
@@ -151,69 +202,31 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
 
   if (!isOpen) return null;
 
-  const roleMeta: Record<StaffRole, { icon: string; title: string; subtitle: string }> = {
-    waiter: { icon: '🛵', title: 'WAITER FLOOR DISPATCH', subtitle: 'Table Delivery & Pass Scan' },
-    bartender: { icon: '🍹', title: 'BARTENDER KDS SCREEN', subtitle: 'Live Drink Queue & Dispatch' },
-    chef: { icon: '🍳', title: 'KITCHEN & PREP CONSOLE', subtitle: 'Daily Stock, Waste & QC' },
-    cashier: { icon: '💵', title: 'CASHIER / COUNTER DESK', subtitle: 'Cash Handover & M-Pesa Totals' },
-  };
-
-  const currentMeta = session ? roleMeta[session.role] : roleMeta.waiter;
+  const currentMeta = session ? ROLE_META[session.role] : ROLE_META.waiter;
 
   return (
     <div className="fixed inset-0 bg-zinc-950/98 backdrop-blur-md z-50 flex flex-col p-4 sm:p-6 overflow-y-auto">
-      <div className="bg-zinc-900 border border-zinc-800 p-4 rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 max-w-5xl mx-auto w-full">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 bg-amber-500 text-black font-black rounded-xl flex items-center justify-center text-lg shrink-0">
-            {currentMeta.icon}
-          </div>
-          <div>
-            <h3 className="text-sm font-bold text-white uppercase tracking-wider">
-              {currentMeta.title}
-            </h3>
-            <p className="text-[10px] text-zinc-400">
-              {currentMeta.subtitle} • Isolated Staff Terminal
-            </p>
-          </div>
-        </div>
+      <WaiterHeader
+        icon={currentMeta.icon}
+        title={currentMeta.title}
+        subtitle={currentMeta.subtitle}
+        username={session?.username}
+        badge={session?.badge}
+        soundEnabled={soundEnabled}
+        soundPreset={soundPreset}
+        notifPermission={notifPermission}
+        onToggleSound={handleToggleSound}
+        onChangeSoundPreset={handleChangeSoundPreset}
+        onEnableAlerts={handleEnableAlerts}
+        onLogout={handleLogout}
+        onClose={onClose}
+      />
 
-        <div className="flex flex-wrap items-center gap-2">
-          {session && notifPermission !== 'granted' && notifPermission !== 'unsupported' && (
-            <button
-              onClick={handleEnableAlerts}
-              className="text-[11px] bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/40 px-3 py-1.5 rounded-xl font-bold transition"
-            >
-              🔔 Enable Order Alerts
-            </button>
-          )}
-          {session && notifPermission === 'granted' && (
-            <span className="text-[10px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 px-2.5 py-1 rounded-full font-mono font-bold">
-              🔔 Alerts ON
-            </span>
-          )}
-
-          {session ? (
-            <>
-              <span className="text-xs bg-amber-500/10 text-amber-400 border border-amber-500/30 px-3 py-1 rounded-full font-bold">
-                {session.username} ({session.badge})
-              </span>
-              <button
-                onClick={handleLogout}
-                className="text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-300 px-3 py-1.5 rounded-xl font-bold"
-              >
-                Logout
-              </button>
-            </>
-          ) : (
-            <button
-              onClick={onClose}
-              className="text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-300 px-3 py-1.5 rounded-xl"
-            >
-              Close
-            </button>
-          )}
+      {flashMsg && (
+        <div className="max-w-5xl mx-auto w-full mt-3 px-4 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 text-xs font-bold">
+          {flashMsg}
         </div>
-      </div>
+      )}
 
       {!session ? (
         <WaiterLogin onLoginSuccess={handleLoginSuccess} />
@@ -225,10 +238,17 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
               <WaiterOrderFeed orders={orders} session={session} onRefresh={fetchOrders} />
             </>
           )}
-
           {session.role === 'bartender' && <KitchenBarDisplayTab />}
           {session.role === 'chef' && <KitchenInventoryTab />}
           {session.role === 'cashier' && <CashierCounterTab />}
+          {session.role === 'housekeeping' && (
+            <RoomInspectionsSection
+              todayStr={todayStr}
+              inspections={inspections}
+              onRefresh={fetchInspections}
+              onFlash={handleFlash}
+            />
+          )}
         </div>
       )}
     </div>

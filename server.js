@@ -4,68 +4,135 @@ import axios from 'axios';
 import cors from 'cors';
 
 const app = express();
-app.use(express.json());
-app.use(cors());
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '5mb' }));
+
+// Security Headers (Bank / E-Commerce Baseline)
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  next();
+});
+
+// Strict CORS Allowlist
+const ALLOWED_ORIGINS = (
+  process.env.ALLOWED_ORIGINS ||
+  'http://localhost:5173,http://127.0.0.1:5173,https://rapid-lounge.onrender.com'
+)
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
+      return callback(new Error('Blocked by CORS policy'));
+    },
+    methods: ['GET', 'POST'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-key'],
+  })
+);
 
 const PORT = process.env.PORT || 5000;
-
+const ADMIN_API_KEY = process.env.ADMIN_API_KEY || '';
 const CONSUMER_KEY = process.env.SAF_CONSUMER_KEY;
 const CONSUMER_SECRET = process.env.SAF_CONSUMER_SECRET;
 const PASSKEY = process.env.SAF_PASSKEY;
 const SHORTCODE = process.env.SAF_SHORTCODE || '1346033';
 const TILL_NUMBER = process.env.SAF_TILL_NUMBER || '1815773';
 const CALLBACK_URL =
-  process.env.SAF_CALLBACK_URL || '[https://rapid-lounge.onrender.com/api/callback](https://rapid-lounge.onrender.com/api/callback)';
-const MPESA_BASE_URL = '[https://api.safaricom.co.ke](https://api.safaricom.co.ke)';
+  process.env.SAF_CALLBACK_URL || 'https://rapid-lounge.onrender.com/api/callback';
+const MPESA_BASE_URL = 'https://api.safaricom.co.ke';
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 
-// Audit log memory store
+const MAX_AUDIT_LOGS = 500;
+const MAX_CALLBACK_RECORDS = 1000;
 const auditLogs = [];
+const callbackResults = new Map();
+const rateLimitStore = new Map();
 
-process.on('uncaughtException', (err) => {
-  console.error('❌ Uncaught Exception:', err);
-});
+function pushAuditLog(entry) {
+  auditLogs.push(entry);
+  if (auditLogs.length > MAX_AUDIT_LOGS) auditLogs.shift();
+}
 
-process.on('unhandledRejection', (reason, promise) => {
-  console.error('❌ Unhandled Rejection at:', promise, 'reason:', reason);
-});
+function setCallbackResult(id, value) {
+  if (callbackResults.size >= MAX_CALLBACK_RECORDS) {
+    const oldestKey = callbackResults.keys().next().value;
+    if (oldestKey) callbackResults.delete(oldestKey);
+  }
+  callbackResults.set(id, value);
+}
+
+// Lightweight per-IP rate limiter (zero external dependencies)
+function createRateLimiter(maxRequests, windowMs, label) {
+  return (req, res, next) => {
+    const key = `${label}:${req.ip || 'unknown'}`;
+    const now = Date.now();
+    const record = rateLimitStore.get(key) || { count: 0, resetAt: now + windowMs };
+    if (now > record.resetAt) {
+      record.count = 0;
+      record.resetAt = now + windowMs;
+    }
+    record.count += 1;
+    rateLimitStore.set(key, record);
+
+    if (record.count > maxRequests) {
+      return res.status(429).json({ error: 'Too many requests. Please wait a moment and retry.' });
+    }
+    next();
+  };
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of rateLimitStore.entries()) {
+    if (now > v.resetAt) rateLimitStore.delete(k);
+  }
+}, 60_000).unref();
+
+const stkLimiter = createRateLimiter(5, 60_000, 'stk');
+const queryLimiter = createRateLimiter(30, 60_000, 'query');
+const aiLimiter = createRateLimiter(12, 60_000, 'ai');
+
+function requireAdminKey(req, res, next) {
+  if (!ADMIN_API_KEY) {
+    return res.status(503).json({ error: 'ADMIN_API_KEY is not configured on the server.' });
+  }
+  const provided = String(req.headers['x-admin-key'] || '');
+  if (provided !== ADMIN_API_KEY) {
+    return res.status(401).json({ error: 'Unauthorized.' });
+  }
+  next();
+}
+
+process.on('uncaughtException', (err) => console.error('❌ Uncaught Exception:', err));
+process.on('unhandledRejection', (reason) => console.error('❌ Unhandled Rejection:', reason));
 
 function formatPhoneNumber(phone = '') {
   const cleaned = String(phone).replace(/\D/g, '');
   if (!cleaned) return '';
-
-  // Handle +25407XXXXXXXX / 25401XXXXXXXX
-  if (cleaned.startsWith('2540') && cleaned.length === 13) {
-    return `254${cleaned.slice(4)}`;
-  }
-  // Handle 2547XXXXXXXX / 2541XXXXXXXX
-  if (cleaned.startsWith('254') && cleaned.length === 12) {
-    return cleaned;
-  }
-  // Handle 07XXXXXXXX / 01XXXXXXXX
-  if (cleaned.startsWith('0') && cleaned.length === 10) {
-    return `254${cleaned.slice(1)}`;
-  }
-  // Handle 7XXXXXXXX / 1XXXXXXXX
+  if (cleaned.startsWith('2540') && cleaned.length === 13) return `254${cleaned.slice(4)}`;
+  if (cleaned.startsWith('254') && cleaned.length === 12) return cleaned;
+  if (cleaned.startsWith('0') && cleaned.length === 10) return `254${cleaned.slice(1)}`;
   if ((cleaned.startsWith('7') || cleaned.startsWith('1')) && cleaned.length === 9) {
     return `254${cleaned}`;
   }
   return cleaned;
 }
 
-function isValidKenyanMpesaPhone(phone) {
-  return /^254(7\d{8}|1\d{8})$/.test(phone);
-}
+const isValidKenyanMpesaPhone = (phone) => /^254(7\d{8}|1\d{8})$/.test(phone);
 
 function getTimestamp() {
-  const date = new Date();
-  return (
-    date.getFullYear() +
-    ('0' + (date.getMonth() + 1)).slice(-2) +
-    ('0' + date.getDate()).slice(-2) +
-    ('0' + date.getHours()).slice(-2) +
-    ('0' + date.getMinutes()).slice(-2) +
-    ('0' + date.getSeconds()).slice(-2)
-  );
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
 async function getAccessToken(req, res, next) {
@@ -73,7 +140,7 @@ async function getAccessToken(req, res, next) {
     const auth = Buffer.from(`${CONSUMER_KEY}:${CONSUMER_SECRET}`).toString('base64');
     const response = await axios.get(
       `${MPESA_BASE_URL}/oauth/v1/generate?grant_type=client_credentials`,
-      { headers: { Authorization: `Basic ${auth}` } }
+      { headers: { Authorization: `Basic ${auth}` }, timeout: 10000 }
     );
     req.accessToken = response.data.access_token;
     next();
@@ -83,139 +150,219 @@ async function getAccessToken(req, res, next) {
   }
 }
 
-// 0. HEALTH CHECK ENDPOINTS (Render keep-alive & status check)
 app.get('/', (req, res) => {
-  res.json({
-    status: 'ok',
-    service: 'Rapid Lounge Voi M-Pesa Backend',
-    shortcode: SHORTCODE,
-    tillNumber: TILL_NUMBER,
-  });
+  res.json({ status: 'ok', service: 'Rapid Lounge Voi Backend', aiReady: Boolean(GEMINI_API_KEY) });
 });
 
-app.get('/healthz', (req, res) => {
-  res.status(200).send('OK');
-});
+app.get('/healthz', (req, res) => res.status(200).send('OK'));
 
-// 1. STK PUSH ENDPOINT
-app.post('/api/stk-push', getAccessToken, async (req, res) => {
+app.post('/api/stk-push', stkLimiter, getAccessToken, async (req, res) => {
   try {
-    const { phone, amount, table } = req.body;
+    const { phone, amount, table } = req.body || {};
     const formattedPhone = formatPhoneNumber(phone);
-
     if (!isValidKenyanMpesaPhone(formattedPhone)) {
-      return res.status(400).json({
-        error: 'Invalid M-Pesa phone number. Use 07XXXXXXXX, 01XXXXXXXX, or +2547XXXXXXXX.',
-      });
+      return res.status(400).json({ error: 'Invalid M-Pesa phone number.' });
     }
-
     const roundedAmount = Math.round(Number(amount));
-    if (!roundedAmount || roundedAmount < 1) {
-      return res.status(400).json({ error: 'Amount must be at least KES 1.' });
+    if (!Number.isFinite(roundedAmount) || roundedAmount < 1 || roundedAmount > 150000) {
+      return res.status(400).json({ error: 'Amount must be between KES 1 and KES 150,000.' });
     }
 
-    const accessToken = req.accessToken;
     const timestamp = getTimestamp();
-
-    // Password ALWAYS uses the Head Office / Store Shortcode (1346033)
     const password = Buffer.from(SHORTCODE + PASSKEY + timestamp).toString('base64');
-
-    const payload = {
-      BusinessShortCode: SHORTCODE,
-      Password: password,
-      Timestamp: timestamp,
-      TransactionType: 'CustomerBuyGoodsOnline',
-      Amount: roundedAmount,
-      PartyA: formattedPhone,
-      PartyB: TILL_NUMBER,
-      PhoneNumber: formattedPhone,
-      CallBackURL: CALLBACK_URL,
-      AccountReference: table || 'RapidLoungeVoi',
-      TransactionDesc: 'Lounge Order',
-    };
+    const safeRef = String(table || 'RapidLoungeVoi').replace(/[^a-zA-Z0-9 -]/g, '').slice(0, 20);
 
     const response = await axios.post(
       `${MPESA_BASE_URL}/mpesa/stkpush/v1/processrequest`,
-      payload,
-      { headers: { Authorization: `Bearer ${accessToken}` } }
+      {
+        BusinessShortCode: SHORTCODE,
+        Password: password,
+        Timestamp: timestamp,
+        TransactionType: 'CustomerBuyGoodsOnline',
+        Amount: roundedAmount,
+        PartyA: formattedPhone,
+        PartyB: TILL_NUMBER,
+        PhoneNumber: formattedPhone,
+        CallBackURL: CALLBACK_URL,
+        AccountReference: safeRef || 'RapidLoungeVoi',
+        TransactionDesc: 'Lounge Order',
+      },
+      { headers: { Authorization: `Bearer ${req.accessToken}` }, timeout: 15000 }
     );
 
-    auditLogs.push({
+    const checkoutRequestId = response.data.CheckoutRequestID;
+    if (checkoutRequestId) {
+      setCallbackResult(checkoutRequestId, {
+        status: 'pending',
+        resultCode: null,
+        resultDesc: 'Awaiting M-Pesa PIN entry',
+        receiptNumber: null,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    pushAuditLog({
       event: 'STK_DISPATCH',
       phone: formattedPhone,
       amount: roundedAmount,
       tillNumber: TILL_NUMBER,
-      checkoutRequestId: response.data.CheckoutRequestID,
+      checkoutRequestId,
       timestamp: new Date().toISOString(),
     });
-
-    console.log(
-      `✅ STK Push Dispatched to ${formattedPhone} for KES ${roundedAmount} (Till ${TILL_NUMBER})`
-    );
     res.json(response.data);
   } catch (error) {
-    console.error('STK Push Error:', error.response?.data || error.message);
-    res.status(500).json({
-      error: 'Failed to initiate STK Push',
-      details: error.response?.data,
-    });
+    const errData = error.response?.data;
+    console.error('STK Push Error:', errData || error.message);
+    if (
+      errData?.errorCode === '500.001.1001' ||
+      String(errData?.errorMessage || '').toLowerCase().includes('still under processing')
+    ) {
+      return res.status(409).json({
+        error: 'A payment prompt is already pending on that phone. Wait 30 seconds and retry.',
+      });
+    }
+    res.status(500).json({ error: errData?.errorMessage || 'Failed to initiate STK Push' });
   }
 });
 
-// 2. STK QUERY ENDPOINT
-app.post('/api/stk-query', getAccessToken, async (req, res) => {
+app.post('/api/stk-query', queryLimiter, getAccessToken, async (req, res) => {
   try {
-    const { checkoutRequestId } = req.body;
-    const accessToken = req.accessToken;
+    const checkoutRequestId = String(req.body?.checkoutRequestId || '').trim();
+    if (!checkoutRequestId || checkoutRequestId.length > 80) {
+      return res.status(400).json({ error: 'Valid checkoutRequestId is required.' });
+    }
+
+    const cached = callbackResults.get(checkoutRequestId);
+    if (cached && cached.status !== 'pending') {
+      return res.json({
+        ResultCode: String(cached.resultCode),
+        ResultDesc: cached.resultDesc,
+        MpesaReceiptNumber: cached.receiptNumber,
+        source: 'callback',
+      });
+    }
+
     const timestamp = getTimestamp();
-
     const password = Buffer.from(SHORTCODE + PASSKEY + timestamp).toString('base64');
-
-    const payload = {
-      BusinessShortCode: SHORTCODE,
-      Password: password,
-      Timestamp: timestamp,
-      CheckoutRequestID: checkoutRequestId,
-    };
-
     const response = await axios.post(
       `${MPESA_BASE_URL}/mpesa/stkpushquery/v1/query`,
-      payload,
-      { headers: { Authorization: `Bearer ${accessToken}` } }
+      { BusinessShortCode: SHORTCODE, Password: password, Timestamp: timestamp, CheckoutRequestID: checkoutRequestId },
+      { headers: { Authorization: `Bearer ${req.accessToken}` }, timeout: 15000 }
     );
 
+    const code = String(response.data.ResultCode);
+    setCallbackResult(checkoutRequestId, {
+      status: code === '0' ? 'paid' : 'failed',
+      resultCode: code,
+      resultDesc: response.data.ResultDesc,
+      receiptNumber: cached?.receiptNumber || null,
+      updatedAt: new Date().toISOString(),
+    });
     res.json(response.data);
   } catch (error) {
-    console.error('STK Query Error:', error.response?.data || error.message);
+    const errData = error.response?.data;
+    if (errData?.errorCode === '500.001.1001') {
+      return res.json({ ResultCode: 'PENDING', ResultDesc: 'Processing on handset.' });
+    }
+    console.error('STK Query Error:', errData || error.message);
     res.status(500).json({ error: 'Failed to query STK status' });
   }
 });
 
-// 3. MPESA CALLBACK ENDPOINT
 app.post('/api/callback', (req, res) => {
-  const callbackData = req.body?.Body?.stkCallback;
+  const cb = req.body?.Body?.stkCallback;
+  if (cb?.CheckoutRequestID && callbackResults.has(cb.CheckoutRequestID)) {
+    const resultCode = Number(cb.ResultCode);
+    const items = Array.isArray(cb.CallbackMetadata?.Item) ? cb.CallbackMetadata.Item : [];
+    const receiptNumber =
+      resultCode === 0 ? items.find((i) => i.Name === 'MpesaReceiptNumber')?.Value || null : null;
 
-  if (callbackData) {
-    auditLogs.push({
+    setCallbackResult(cb.CheckoutRequestID, {
+      status: resultCode === 0 ? 'paid' : 'failed',
+      resultCode: String(resultCode),
+      resultDesc: String(cb.ResultDesc || ''),
+      receiptNumber,
+      updatedAt: new Date().toISOString(),
+    });
+    pushAuditLog({
       event: 'STK_CALLBACK',
-      resultCode: callbackData.ResultCode,
-      resultDesc: callbackData.ResultDesc,
-      checkoutRequestId: callbackData.CheckoutRequestID,
+      resultCode,
+      receiptNumber,
+      checkoutRequestId: cb.CheckoutRequestID,
       timestamp: new Date().toISOString(),
     });
-    console.log('📩 M-Pesa Callback:', callbackData.ResultCode, callbackData.ResultDesc);
   }
-
   res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
 });
 
-// 4. AUDIT RECONCILIATION LOGS ENDPOINT
-app.get('/api/audit-logs', (req, res) => {
+app.get('/api/payment-status/:checkoutRequestId', queryLimiter, (req, res) => {
+  const record = callbackResults.get(req.params.checkoutRequestId);
+  if (!record) return res.status(404).json({ status: 'unknown', message: 'Transaction not found.' });
+  res.json(record);
+});
+
+app.get('/api/audit-logs', requireAdminKey, (req, res) => {
   res.json({ success: true, logs: auditLogs });
 });
 
+app.post('/api/ai-chat', aiLimiter, async (req, res) => {
+  if (!GEMINI_API_KEY) {
+    return res.status(503).json({ error: 'AI Concierge is not configured yet.' });
+  }
+  try {
+    const { message = '', imageBase64 = '', imageMimeType = 'image/jpeg', history = [], language = 'EN' } =
+      req.body || {};
+    const cleanMsg = String(message).trim().slice(0, 1500);
+    if (!cleanMsg && !imageBase64) {
+      return res.status(400).json({ error: 'Please send a message or attach an image.' });
+    }
+
+    const langInstruction =
+      language === 'SW' ? 'Kiswahili' : language === 'EN' ? 'English' : String(language).slice(0, 20);
+    const systemInstruction = {
+      parts: [
+        {
+          text: [
+            'You are Rapid AI, the friendly concierge for Rapid Lounge Voi ("Sherehe Lazima!"), Kaloleni Main Road, Voi, Kenya.',
+            'M-Pesa Till Number: 1815773. Guests can book VIP booths, DJ Deck tables, Main Floor, Verandah, SGR Transit, and Overnight Rooms, or order food & drinks.',
+            `Reply concisely in ${langInstruction}, adapting if the guest uses another language.`,
+          ].join(' '),
+        },
+      ],
+    };
+
+    const contents = (Array.isArray(history) ? history.slice(-10) : []).map((h) => ({
+      role: h.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: String(h.text || '').slice(0, 1000) }],
+    }));
+    const userParts = [];
+    if (cleanMsg) userParts.push({ text: cleanMsg });
+    if (imageBase64) {
+      const cleanBase64 = imageBase64.includes(',') ? imageBase64.split(',')[1] : imageBase64;
+      userParts.push({ inlineData: { mimeType: imageMimeType || 'image/jpeg', data: cleanBase64 } });
+    }
+    contents.push({ role: 'user', parts: userParts });
+
+    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`;
+    const response = await axios.post(geminiUrl, { systemInstruction, contents }, { timeout: 20000 });
+    res.json({
+      reply:
+        response.data?.candidates?.[0]?.content?.parts?.[0]?.text ||
+        'Sorry, I could not generate a reply right now.',
+    });
+  } catch (error) {
+    console.error('AI Chat Error:', error.response?.data || error.message);
+    res.status(500).json({ error: 'AI Concierge is temporarily unavailable.' });
+  }
+});
+
+app.use((err, req, res, _next) => {
+  if (err?.message === 'Blocked by CORS policy') {
+    return res.status(403).json({ error: 'Origin not allowed.' });
+  }
+  res.status(500).json({ error: 'Internal server error.' });
+});
+
 app.listen(PORT, () => {
-  console.log(
-    `🚀 Rapid Lounge PRODUCTION server (Shortcode ${SHORTCODE} → Till ${TILL_NUMBER}) on port ${PORT}`
-  );
+  console.log(`🚀 Rapid Lounge SECURED server (Shortcode ${SHORTCODE} → Till ${TILL_NUMBER}) on port ${PORT}`);
 });

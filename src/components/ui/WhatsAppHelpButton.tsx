@@ -1,14 +1,81 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 
 interface WhatsAppHelpButtonProps {
   venuePhone?: string;
 }
+
+const STORAGE_KEY = 'rl_whatsapp_btn_pos_v2';
 
 export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
   venuePhone = '254700000000',
 }) => {
   const [open, setOpen] = useState(false);
   const [tableInput, setTableInput] = useState('');
+  const [posPct, setPosPct] = useState<{ xPct: number; yPct: number } | null>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+      if (saved && typeof saved.xPct === 'number' && typeof saved.yPct === 'number') {
+        return saved;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return null;
+  });
+
+  const dragRef = useRef<{
+    startX: number;
+    startY: number;
+    origLeft: number;
+    origTop: number;
+    moved: boolean;
+  } | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    dragRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      origLeft: rect.left,
+      origTop: rect.top,
+      moved: false,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!dragRef.current) return;
+    const dx = e.clientX - dragRef.current.startX;
+    const dy = e.clientY - dragRef.current.startY;
+    if (Math.abs(dx) > 5 || Math.abs(dy) > 5) dragRef.current.moved = true;
+    if (!dragRef.current.moved) return;
+
+    const vw = window.innerWidth || 1;
+    const vh = window.innerHeight || 1;
+    const nextLeft = Math.min(Math.max(8, dragRef.current.origLeft + dx), vw - 72);
+    const nextTop = Math.min(Math.max(8, dragRef.current.origTop + dy), vh - 56);
+    setPosPct({
+      xPct: (nextLeft / vw) * 100,
+      yPct: (nextTop / vh) * 100,
+    });
+  };
+
+  const handlePointerUp = () => {
+    if (!dragRef.current) return;
+    const wasDrag = dragRef.current.moved;
+    dragRef.current = null;
+    if (wasDrag && posPct) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(posPct));
+      } catch {
+        // Ignore storage errors
+      }
+      return;
+    }
+    setOpen((prev) => !prev);
+  };
 
   const buildWhatsAppUrl = (message: string) => {
     const cleanPhone = venuePhone.replace(/\D/g, '');
@@ -21,8 +88,16 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
 
   const bookVipMsg = `Hello Rapid Lounge Voi! I would like to book a VIP booth or overnight room.`;
 
+  const stylePos = posPct
+    ? { left: `${posPct.xPct}vw`, top: `${posPct.yPct}vh`, right: 'auto', bottom: 'auto' }
+    : undefined;
+
   return (
-    <div className="fixed bottom-14 md:bottom-5 right-4 z-40 flex flex-col items-end gap-2">
+    <div
+      ref={containerRef}
+      style={stylePos}
+      className="fixed bottom-14 md:bottom-5 right-4 z-40 flex flex-col items-end gap-2 touch-none"
+    >
       {open && (
         <div className="w-72 bg-zinc-900 border border-zinc-800 rounded-2xl p-4 shadow-2xl space-y-3">
           <div className="flex justify-between items-center border-b border-zinc-800 pb-2">
@@ -73,9 +148,11 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
 
       <button
         type="button"
-        onClick={() => setOpen((prev) => !prev)}
-        aria-label="Call waiter or book on WhatsApp"
-        className="flex items-center gap-2 px-4 py-3 rounded-full bg-emerald-500 hover:bg-emerald-600 text-black font-extrabold text-xs shadow-xl shadow-emerald-500/20 transition"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        aria-label="Call waiter or book on WhatsApp (drag to move)"
+        className="flex items-center gap-2 px-4 py-3 rounded-full bg-emerald-500 hover:bg-emerald-600 text-black font-extrabold text-xs shadow-xl shadow-emerald-500/20 transition cursor-grab active:cursor-grabbing select-none"
       >
         <span className="text-base leading-none">💬</span>
         <span className="hidden sm:inline">{open ? 'Close' : 'Help / Call Waiter'}</span>
