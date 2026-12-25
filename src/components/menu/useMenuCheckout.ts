@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { supabase } from '../../supabaseClient';
 import type { CartItem } from './types';
 
 export interface SubmittedOrder {
@@ -28,6 +27,7 @@ export const useMenuCheckout = (cart: CartItem[]) => {
 
   const pollTimerRef = useRef<number | null>(null);
   const inFlightRef = useRef(false);
+
   const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
   const cartTotal = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
 
@@ -39,26 +39,6 @@ export const useMenuCheckout = (cart: CartItem[]) => {
   };
 
   useEffect(() => () => stopPolling(), []);
-
-  const insertOrderToSupabase = async (ticketCode: string, statusText: string) => {
-    const itemsDescription = cart.map((i) => `${i.qty}x ${i.name}`).join(', ');
-    const { error } = await supabase.from('orders').insert([
-      {
-        customer_name: customerName.trim(),
-        phone: phone.trim(),
-        unit_booked: `${tableNumber.trim()} [${itemsDescription}]`,
-        total_amount: cartTotal,
-        ticket_code: ticketCode,
-        status: statusText,
-        is_redeemed: false,
-      },
-    ]);
-    if (error) {
-      setSubmitError(`Could not dispatch order: ${error.message}`);
-      return false;
-    }
-    return true;
-  };
 
   const handleCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,15 +59,42 @@ export const useMenuCheckout = (cart: CartItem[]) => {
     }
 
     const ticketCode = `RL-BAR-${Math.floor(10000 + Math.random() * 90000)}`;
+    const itemsDescription = cart.map((i) => `${i.qty}x ${i.name}`).join(', ');
+    const cartItems = cart.map((i) => ({ id: i.id, qty: i.qty }));
     inFlightRef.current = true;
 
     if (paymentMethod === 'cash') {
       setSubmitting(true);
-      const ok = await insertOrderToSupabase(ticketCode, 'CASH ON DELIVERY - Awaiting Bartender');
-      inFlightRef.current = false;
-      setSubmitting(false);
-      if (ok) {
-        setOrderSubmitted({ ticketCode, method: 'cash', total: cartTotal, table: tableNumber.trim() });
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/orders/cash`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            customerName: customerName.trim(),
+            phone: phone.trim(),
+            tableNumber: tableNumber.trim(),
+            itemsDescription,
+            ticketCode,
+            cartItems,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        inFlightRef.current = false;
+        setSubmitting(false);
+        if (!res.ok) {
+          setSubmitError(data?.error || 'Could not dispatch cash order.');
+          return;
+        }
+        setOrderSubmitted({
+          ticketCode: data.ticketCode || ticketCode,
+          method: 'cash',
+          total: data.total || cartTotal,
+          table: tableNumber.trim(),
+        });
+      } catch {
+        inFlightRef.current = false;
+        setSubmitting(false);
+        setSubmitError('Order server offline. Please try again shortly.');
       }
       return;
     }
@@ -105,7 +112,7 @@ export const useMenuCheckout = (cart: CartItem[]) => {
         body: JSON.stringify({
           phone: phone.trim(),
           amount: cartTotal,
-          cartItems: cart.map((i) => ({ id: i.id, qty: i.qty })),
+          cartItems,
           table: tableNumber.trim(),
           idempotencyKey,
         }),
@@ -154,21 +161,31 @@ export const useMenuCheckout = (cart: CartItem[]) => {
 
           if (resultCode === '0') {
             stopPolling();
-            const receipt = queryData.MpesaReceiptNumber ? `[${queryData.MpesaReceiptNumber}]` : '';
-            const ok = await insertOrderToSupabase(
-              ticketCode,
-              `PAID (M-Pesa) ${receipt} - Awaiting Bartender`
-            );
+            const confirmRes = await fetch(`${API_BASE_URL}/api/orders/confirm`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                checkoutRequestId: checkoutReqId,
+                customerName: customerName.trim(),
+                phone: phone.trim(),
+                tableNumber: tableNumber.trim(),
+                itemsDescription,
+                ticketCode,
+              }),
+            });
+            const confirmData = await confirmRes.json().catch(() => ({}));
             inFlightRef.current = false;
             setSubmitting(false);
             setStkStatusMsg(null);
-            if (ok) {
+            if (confirmRes.ok) {
               setOrderSubmitted({
-                ticketCode,
+                ticketCode: confirmData.ticketCode || ticketCode,
                 method: 'mpesa',
-                total: cartTotal,
+                total: confirmData.total || cartTotal,
                 table: tableNumber.trim(),
               });
+            } else {
+              setSubmitError(confirmData?.error || 'Could not save verified order.');
             }
             return;
           }
@@ -192,7 +209,7 @@ export const useMenuCheckout = (cart: CartItem[]) => {
       inFlightRef.current = false;
       setSubmitting(false);
       setStkStatusMsg(null);
-      setSubmitError('Payment server offline. Please start node server.js or choose Pay Cash.');
+      setSubmitError('Payment server offline. Please try again or choose Pay Cash.');
     }
   };
 

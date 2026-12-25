@@ -1,5 +1,4 @@
 import { useRef, useState, useEffect } from 'react';
-import { supabase } from '../../supabaseClient';
 
 interface UseMpesaBookingParams {
   activeBookingUnit: any | null;
@@ -68,7 +67,6 @@ export const useMpesaBooking = ({
 
     setPaymentStep('processing');
     setErrorMessage('');
-
     try {
       const response = await fetch(`${API_BASE_URL}/api/stk-push`, {
         method: 'POST',
@@ -88,8 +86,8 @@ export const useMpesaBooking = ({
           idempotencyKey,
         }),
       });
-      const data = await response.json();
 
+      const data = await response.json();
       if (!response.ok || String(data.ResponseCode) !== '0' || !data.CheckoutRequestID) {
         const detailedReason =
           data?.details?.errorMessage ||
@@ -129,15 +127,12 @@ export const useMpesaBooking = ({
 
           if (resultCode === '0') {
             stopPolling();
-            inFlightRef.current = false;
-            const ticketCode = 'RL-VIP-' + Math.floor(100000 + Math.random() * 900000);
-            const receipt = queryData.MpesaReceiptNumber
-              ? `[${queryData.MpesaReceiptNumber}]`
-              : '';
-
-            await supabase.from('reservations').insert([
-              {
-                customer_name: customerName.trim(),
+            const confirmRes = await fetch(`${API_BASE_URL}/api/reservations/confirm`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                checkoutRequestId: checkoutReqId,
+                customerName: customerName.trim(),
                 phone: activePhone,
                 date: safeDate,
                 time: activeBookingUnit?.category === 'room' ? '14:00' : '21:00',
@@ -145,27 +140,26 @@ export const useMpesaBooking = ({
                   activeBookingUnit?.category === 'table'
                     ? `${seatsToBook} Seats`
                     : `${roomGuests} Guests (${nightsCount} Night${nightsCount > 1 ? 's' : ''})`,
-                unit_booked: `${activeBookingUnit?.name} [${activeBookingUnit?.zone}]${
+                unitBooked: `${activeBookingUnit?.name} [${activeBookingUnit?.zone}]${
                   roomNotes.trim() ? ` - Note: ${roomNotes.trim()}` : ''
                 }`,
-                total_amount: totalPayable,
-                ticket_code: ticketCode,
-                payment_status: `Verified KES ${totalPayable} ${receipt} via Till 1815773`,
-                status: 'Confirmed',
-                checkout_request_id: checkoutReqId,
-              },
-            ]);
-
+              }),
+            });
+            const confirmData = await confirmRes.json().catch(() => ({}));
+            inFlightRef.current = false;
+            if (!confirmRes.ok) {
+              setErrorMessage(confirmData?.error || 'Could not confirm reservation.');
+              setPaymentStep('error');
+              return;
+            }
             setShowPaymentModal(false);
-            onSuccess(ticketCode);
+            onSuccess(confirmData.ticketCode);
             return;
           }
 
           stopPolling();
           inFlightRef.current = false;
-          setErrorMessage(
-            queryData.ResultDesc || 'Payment cancelled or declined on M-Pesa.'
-          );
+          setErrorMessage(queryData.ResultDesc || 'Payment cancelled or declined on M-Pesa.');
           setPaymentStep('error');
         } catch {
           if (attempts >= 20) {
@@ -178,7 +172,7 @@ export const useMpesaBooking = ({
       }, 3000);
     } catch {
       inFlightRef.current = false;
-      setErrorMessage('Backend payment server offline. Start node server.js on port 5000.');
+      setErrorMessage('Backend payment server offline. Please try again shortly.');
       setPaymentStep('error');
     }
   };
