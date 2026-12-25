@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { supabase } from '../../supabaseClient';
 
 interface WaiterOrderFeedProps {
   orders: any[];
-  session: { username: string; badge: string };
+  session: { username: string; badge: string; sessionToken: string };
   onRefresh: () => void;
+  onAuthExpired: () => void;
 }
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
 
 const isCashOrder = (status: string = '') => status.toUpperCase().includes('CASH');
 
@@ -17,29 +19,22 @@ const parseUnitBooked = (unitBooked: string = '') => {
   return { table: unitBooked || 'Counter / Walk-in', items: '' };
 };
 
-export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({ orders, session, onRefresh }) => {
+export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
+  orders,
+  session,
+  onRefresh,
+  onAuthExpired,
+}) => {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
-  const [offlineQueue, setOfflineQueue] = useState<any[]>([]);
   const [viewMode, setViewMode] = useState<'all' | 'mine'>('all');
+  const [actionError, setActionError] = useState('');
 
   useEffect(() => {
-    const handleOnline = () => {
-      setIsOnline(true);
-      syncOfflineQueue();
-    };
+    const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
-
-    try {
-      const savedQueue = localStorage.getItem('rl_offline_orders');
-      if (savedQueue) {
-        setOfflineQueue(JSON.parse(savedQueue));
-      }
-    } catch {
-      // Ignore parse errors
-    }
 
     return () => {
       window.removeEventListener('online', handleOnline);
@@ -47,22 +42,31 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({ orders, sessio
     };
   }, []);
 
-  const syncOfflineQueue = async () => {
-    let queue: any[] = [];
+  const patchOrder = async (orderId: number, updates: Record<string, unknown>) => {
+    setActionError('');
     try {
-      queue = JSON.parse(localStorage.getItem('rl_offline_orders') || '[]');
+      const res = await fetch(`${API_BASE_URL}/api/staff/orders/${encodeURIComponent(orderId)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.sessionToken}`,
+        },
+        body: JSON.stringify(updates),
+      });
+      if (res.status === 401) {
+        onAuthExpired();
+        return false;
+      }
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setActionError(data?.error || 'Could not update order.');
+        return false;
+      }
+      return true;
     } catch {
-      return;
+      setActionError('Network error reaching server. Try again.');
+      return false;
     }
-    if (queue.length === 0) return;
-
-    for (const order of queue) {
-      await supabase.from('orders').insert([order]);
-    }
-
-    localStorage.removeItem('rl_offline_orders');
-    setOfflineQueue([]);
-    onRefresh();
   };
 
   const handleClaimOrder = async (order: any) => {
@@ -82,12 +86,8 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({ orders, sessio
       ? `CASH - Collect KES ${amount} (Claimed)`
       : 'PAID (M-Pesa) - Claimed by Waiter';
 
-    await supabase
-      .from('orders')
-      .update({ claimed_by: session.username, status: newStatus })
-      .eq('id', order.id);
-
-    onRefresh();
+    const ok = await patchOrder(order.id, { claimed_by: session.username, status: newStatus });
+    if (ok) onRefresh();
   };
 
   const handleDeliverOrder = async (orderId: number) => {
@@ -96,16 +96,12 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({ orders, sessio
       return;
     }
 
-    await supabase
-      .from('orders')
-      .update({
-        status: 'Delivered & Completed',
-        is_redeemed: true,
-        delivered_at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      })
-      .eq('id', orderId);
-
-    onRefresh();
+    const ok = await patchOrder(orderId, {
+      status: 'Delivered & Completed',
+      is_redeemed: true,
+      delivered_at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    });
+    if (ok) onRefresh();
   };
 
   const myOrdersCount = orders.filter(
@@ -119,16 +115,15 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({ orders, sessio
 
   return (
     <div className="space-y-4">
-      {(!isOnline || offlineQueue.length > 0) && (
+      {!isOnline && (
         <div className="p-2.5 rounded-xl text-xs font-bold flex justify-between items-center bg-red-500/10 text-red-400 border border-red-500/30 animate-pulse">
-          <span>
-            {!isOnline
-              ? '🔴 Offline Mode (Orders buffering locally)'
-              : '⏳ Syncing offline orders...'}
-          </span>
-          {offlineQueue.length > 0 && (
-            <span className="font-mono">{offlineQueue.length} pending sync</span>
-          )}
+          <span>🔴 Offline Mode — reconnect to claim or complete orders</span>
+        </div>
+      )}
+
+      {actionError && (
+        <div className="p-2.5 rounded-xl text-xs font-bold bg-red-500/10 text-red-400 border border-red-500/30">
+          {actionError}
         </div>
       )}
 

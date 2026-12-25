@@ -12,6 +12,7 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
   const [authenticated, setAuthenticated] = useState(false);
   const [identifier, setIdentifier] = useState('admin');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [totpCode, setTotpCode] = useState('');
   const [needsTotp, setNeedsTotp] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -81,6 +82,7 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
 
       if (!response.ok) {
         setPassword('');
+        setShowPassword(false);
         setTotpCode('');
         setErrorMsg(data?.error || 'Invalid admin credentials. Access Denied.');
         setErrorPageCode('403');
@@ -90,6 +92,7 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
       sessionStorage.removeItem('rl_admin_token');
       setAuthenticated(true);
       setPassword('');
+      setShowPassword(false);
       setTotpCode('');
       setNeedsTotp(false);
     } catch {
@@ -106,6 +109,7 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
     sessionStorage.removeItem('rl_admin_token');
     setAuthenticated(false);
     setPassword('');
+    setShowPassword(false);
     setTotpCode('');
     setNeedsTotp(false);
     setErrorMsg('');
@@ -168,14 +172,24 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
 
             <div className="space-y-1">
               <label className="text-[11px] text-zinc-400 font-semibold">Password</label>
-              <input
-                type="password"
-                autoComplete="current-password"
-                placeholder="Enter admin password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500"
-              />
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  placeholder="Enter admin password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full bg-zinc-900 border border-zinc-800 rounded-xl pl-4 pr-14 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-zinc-400 hover:text-amber-400 px-1.5 py-1 transition"
+                >
+                  {showPassword ? 'Hide' : 'Show'}
+                </button>
+              </div>
             </div>
 
             {needsTotp && (

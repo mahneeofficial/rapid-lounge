@@ -98,7 +98,7 @@ router.post('/api/staff/login', loginLimiter, smallJson, async (req, res) => {
 
   try {
     const { data: rows } = await axios.get(
-      `${SUPABASE_URL}/rest/v1/waiters?name=ilike.${encodeURIComponent(cleanName)}&select=id,name,badge,role,pin,is_blocked,is_online,last_seen&limit=1`,
+      `${SUPABASE_URL}/rest/v1/waiters?name=ilike.${encodeURIComponent(cleanName)}&select=id,name,badge,role,pin,is_blocked,is_online,last_seen,token_version&limit=1`,
       { headers: sbHeaders(), timeout: 10000 }
     );
     const staff = Array.isArray(rows) ? rows[0] : null;
@@ -116,12 +116,13 @@ router.post('/api/staff/login', loginLimiter, smallJson, async (req, res) => {
     }
     clearLockout(lockKey);
     const role = String(staff.role || 'waiter').toLowerCase();
+    const tv = Number(staff.token_version || 1);
     await axios.patch(
       `${SUPABASE_URL}/rest/v1/waiters?id=eq.${encodeURIComponent(staff.id)}`,
       { is_online: true, last_seen: new Date().toISOString() },
       { headers: sbHeaders(), timeout: 10000 }
     );
-    const sessionToken = signSessionToken({ id: staff.id, name: staff.name, role });
+    const sessionToken = signSessionToken({ id: staff.id, name: staff.name, role, tv });
     pushAuditLog({ event: 'STAFF_LOGIN_OK', name: staff.name, role, timestamp: new Date().toISOString() });
     res.json({ id: staff.id, name: staff.name, badge: staff.badge || 'Staff Badge', role, sessionToken });
   } catch (error) {

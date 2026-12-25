@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '../../supabaseClient';
 import { WaiterLogin } from './WaiterLogin';
 import { WaiterHeader } from './WaiterHeader';
@@ -24,8 +24,10 @@ interface WaiterSession {
   username: string;
   badge: string;
   role: StaffRole;
+  sessionToken: string;
 }
 
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
 const VALID_ROLES: StaffRole[] = ['waiter', 'bartender', 'chef', 'cashier', 'housekeeping'];
 
 const ROLE_META: Record<StaffRole, { icon: string; title: string; subtitle: string }> = {
@@ -53,6 +55,17 @@ const shouldAlertRole = (role: StaffRole | undefined, orderStatus: string): bool
   return true;
 };
 
+const readStoredToken = (username: string, fallback = ''): string => {
+  if (fallback) return fallback;
+  try {
+    const raw = localStorage.getItem(`session_${username.toLowerCase()}`);
+    if (!raw) return '';
+    return String(JSON.parse(raw)?.sessionToken || '');
+  } catch {
+    return '';
+  }
+};
+
 export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
   isOpen,
   onClose,
@@ -62,10 +75,13 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
       const saved = localStorage.getItem('rl_active_waiter_session');
       if (!saved) return null;
       const parsed = JSON.parse(saved);
+      const token = readStoredToken(String(parsed.username || ''), String(parsed.sessionToken || ''));
+      if (!token) return null;
       return {
         username: parsed.username,
         badge: parsed.badge,
         role: normalizeRole(parsed.role, parsed.badge),
+        sessionToken: token,
       };
     } catch {
       return null;
@@ -88,46 +104,32 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
         : 'unsupported'
   );
 
-  useEffect(() => {
-    if (!isOpen) return;
-    fetchOrders();
-    if (session?.role === 'housekeeping') fetchInspections();
-    const interval = setInterval(fetchOrders, 3000);
-    return () => clearInterval(interval);
-  }, [isOpen, notifPermission, soundEnabled, soundPreset, session?.role]);
+  const clearLocalSession = useCallback(() => {
+    localStorage.removeItem('rl_active_waiter_session');
+    setSession(null);
+    setShowLoginForm(false);
+  }, []);
 
-  useEffect(() => {
-    if (!isOpen || !session?.username) return;
-    const sendHeartbeat = async () => {
-      try {
-        await supabase
-          .from('waiters')
-          .update({ is_online: true, last_seen: new Date().toISOString() })
-          .eq('name', session.username);
-      } catch {
-        // Ignore offline errors
-      }
-    };
-    sendHeartbeat();
-    const hb = setInterval(sendHeartbeat, 20000);
-    return () => {
-      clearInterval(hb);
-      supabase
-        .from('waiters')
-        .update({ is_online: false, last_seen: new Date().toISOString() })
-        .eq('name', session.username);
-    };
-  }, [isOpen, session?.username]);
-
-  const fetchOrders = async () => {
+  const fetchOrders = useCallback(async () => {
+    if (!session?.sessionToken) return;
     try {
-      const { data } = await supabase.from('orders').select('*').order('id', { ascending: false });
-      if (data && data.length > 0) {
+      const res = await fetch(`${API_BASE_URL}/api/staff/orders`, {
+        headers: { Authorization: `Bearer ${session.sessionToken}` },
+      });
+      if (res.status === 401) {
+        clearLocalSession();
+        return;
+      }
+      if (!res.ok) return;
+      const json = await res.json();
+      const data = Array.isArray(json?.data) ? json.data : [];
+
+      if (data.length > 0) {
         const newest = data[0];
         if (
           lastSeenOrderId.current !== null &&
           newest.id > lastSeenOrderId.current &&
-          shouldAlertRole(session?.role, String(newest.status || ''))
+          shouldAlertRole(session.role, String(newest.status || ''))
         ) {
           if (soundEnabled) playNotificationSound(soundPreset);
           if (notifPermission === 'granted' && typeof Notification !== 'undefined') {
@@ -138,23 +140,47 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
           }
         }
         lastSeenOrderId.current = newest.id;
-        setOrders(data);
-      } else if (data) {
-        setOrders([]);
       }
+      setOrders(data);
     } catch {
       // Offline fallback
     }
-  };
+  }, [session?.sessionToken, session?.role, soundEnabled, soundPreset, notifPermission, clearLocalSession]);
 
-  const fetchInspections = async () => {
+  const fetchInspections = useCallback(async () => {
     const { data } = await supabase
       .from('room_inspections')
       .select('*')
       .order('id', { ascending: false })
       .limit(30);
     if (data) setInspections(data);
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen || !session?.sessionToken) return;
+    fetchOrders();
+    if (session.role === 'housekeeping') fetchInspections();
+    const interval = setInterval(fetchOrders, 3000);
+    return () => clearInterval(interval);
+  }, [isOpen, session?.sessionToken, session?.role, fetchOrders, fetchInspections]);
+
+  useEffect(() => {
+    if (!isOpen || !session?.sessionToken) return;
+    const sendHeartbeat = async () => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/staff/heartbeat`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${session.sessionToken}` },
+        });
+        if (res.status === 401) clearLocalSession();
+      } catch {
+        // Ignore offline errors
+      }
+    };
+    sendHeartbeat();
+    const hb = setInterval(sendHeartbeat, 20000);
+    return () => clearInterval(hb);
+  }, [isOpen, session?.sessionToken, clearLocalSession]);
 
   const handleFlash = (msg: string) => {
     setFlashMsg(msg);
@@ -185,22 +211,26 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
   };
 
   const handleLoginSuccess = (username: string, badge: string, role?: string) => {
-    const sessionData: WaiterSession = { username, badge, role: normalizeRole(role, badge) };
+    const token = readStoredToken(username);
+    const sessionData: WaiterSession = {
+      username,
+      badge,
+      role: normalizeRole(role, badge),
+      sessionToken: token,
+    };
     localStorage.setItem('rl_active_waiter_session', JSON.stringify(sessionData));
     setSession(sessionData);
     setShowLoginForm(false);
   };
 
   const handleLogout = async () => {
-    if (session?.username) {
-      await supabase
-        .from('waiters')
-        .update({ is_online: false, last_seen: new Date().toISOString() })
-        .eq('name', session.username);
+    if (session?.sessionToken) {
+      await fetch(`${API_BASE_URL}/api/staff/logout`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session.sessionToken}` },
+      }).catch(() => {});
     }
-    localStorage.removeItem('rl_active_waiter_session');
-    setSession(null);
-    setShowLoginForm(false);
+    clearLocalSession();
     onClose();
   };
 
@@ -247,7 +277,12 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
           {session.role === 'waiter' && (
             <>
               <PassVerifier />
-              <WaiterOrderFeed orders={orders} session={session} onRefresh={fetchOrders} />
+              <WaiterOrderFeed
+                orders={orders}
+                session={session}
+                onRefresh={fetchOrders}
+                onAuthExpired={clearLocalSession}
+              />
             </>
           )}
           {session.role === 'bartender' && <KitchenBarDisplayTab />}

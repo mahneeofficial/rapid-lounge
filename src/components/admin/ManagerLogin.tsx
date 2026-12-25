@@ -1,25 +1,10 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
-import { verifyTotpCode, TOTP_STORAGE_KEY } from '../../utils/totp';
+import { TOTP_STORAGE_KEY } from '../../utils/totp';
 
 interface ManagerLoginProps {
   onLoginSuccess: (userProfile: any) => void;
 }
-
-interface StoredTotpConfig {
-  enabled: boolean;
-  secret: string;
-  recoveryCodes: string[];
-}
-
-const getStoredTotpConfig = (): StoredTotpConfig | null => {
-  try {
-    const raw = localStorage.getItem(TOTP_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-};
 
 export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) => {
   const [identifier, setIdentifier] = useState('');
@@ -27,38 +12,24 @@ export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) =>
   const [showPassword, setShowPassword] = useState(false);
   const [totpCode, setTotpCode] = useState('');
   const [mfaStep, setMfaStep] = useState(false);
-  const [useRecoveryMode, setUseRecoveryMode] = useState(false);
-  const [userProfile, setUserProfile] = useState<any>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [verifying, setVerifying] = useState(false);
 
   const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
 
-  const proceedAfterPassword = (profile: any) => {
-    const localTotp = getStoredTotpConfig();
-    const requires2fa =
-      Boolean(localTotp?.enabled && localTotp?.secret) ||
-      Boolean(profile?.totp_enabled && profile?.totp_secret);
-
-    setUserProfile(profile);
+  const submitLogin = async (codeOverride?: string) => {
     setError('');
-    if (requires2fa) {
-      setMfaStep(true);
-    } else {
-      onLoginSuccess(profile);
-    }
-  };
-
-  const handlePasswordSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-
     const queryTerm = identifier.trim();
     const passTerm = password.trim();
+    const cleanCode = (codeOverride ?? totpCode).replace(/\D/g, '');
 
     if (!queryTerm || !passTerm) {
       setError('Please enter both username/email and password.');
+      return;
+    }
+
+    if (mfaStep && cleanCode.length !== 6) {
+      setError('Enter the 6-digit code from your authenticator app.');
       return;
     }
 
@@ -66,62 +37,56 @@ export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) =>
     try {
       const response = await fetch(`${API_BASE_URL}/api/admin/login`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: queryTerm, password: passTerm }),
+        body: JSON.stringify({
+          identifier: queryTerm,
+          password: passTerm,
+          ...(mfaStep || cleanCode ? { totpCode: cleanCode } : {}),
+        }),
       });
       const data = await response.json().catch(() => ({}));
       setLoading(false);
 
+      if (data?.requireTotp) {
+        setMfaStep(true);
+        setTotpCode('');
+        setError(data?.error || 'Enter the 6-digit code from your authenticator app.');
+        return;
+      }
+
       if (!response.ok) {
+        if (!mfaStep) setPassword('');
+        setTotpCode('');
         setError(data?.error || 'Invalid admin credentials.');
         return;
       }
 
-      if (data.sessionToken) {
-        sessionStorage.setItem('rl_admin_session_token', data.sessionToken);
+      // Clean up any legacy browser-stored tokens or 2FA secrets
+      try {
+        sessionStorage.removeItem('rl_admin_session_token');
+        sessionStorage.removeItem('rl_admin_token');
+        localStorage.removeItem(TOTP_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors
       }
-      proceedAfterPassword(data);
+
+      setShowPassword(false);
+      onLoginSuccess(data);
     } catch {
       setLoading(false);
       setError('Connection error reaching authentication server.');
     }
   };
 
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitLogin('');
+  };
+
   const handleVerifyMfa = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
-    setVerifying(true);
-
-    const localTotp = getStoredTotpConfig();
-    const activeSecret = localTotp?.secret || userProfile?.totp_secret || '';
-    const input = totpCode.trim().toUpperCase();
-
-    if (useRecoveryMode) {
-      const savedCodes = localTotp?.recoveryCodes || [];
-      const matchIndex = savedCodes.findIndex((c) => c.toUpperCase() === input);
-      if (matchIndex !== -1) {
-        const updatedCodes = savedCodes.filter((_, idx) => idx !== matchIndex);
-        localStorage.setItem(
-          TOTP_STORAGE_KEY,
-          JSON.stringify({ ...localTotp, recoveryCodes: updatedCodes })
-        );
-        setVerifying(false);
-        onLoginSuccess(userProfile);
-        return;
-      }
-      setVerifying(false);
-      setError('Invalid or already-used recovery code.');
-      return;
-    }
-
-    const isValid = await verifyTotpCode(activeSecret, input);
-    setVerifying(false);
-
-    if (isValid) {
-      onLoginSuccess(userProfile);
-    } else {
-      setError('Invalid 6-digit Authenticator code. Check your phone clock and try again.');
-    }
+    await submitLogin(totpCode);
   };
 
   return (
@@ -165,6 +130,7 @@ export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) =>
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
                 className="absolute right-3 text-zinc-400 hover:text-amber-400 transition"
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -185,22 +151,20 @@ export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) =>
       ) : (
         <form onSubmit={handleVerifyMfa} className="space-y-4">
           <div className="space-y-1">
-            <h4 className="text-lg font-bold text-white">
-              {useRecoveryMode ? 'Use Recovery Code' : 'Two-Factor Authentication (2FA)'}
-            </h4>
+            <h4 className="text-lg font-bold text-white">Two-Factor Authentication (2FA)</h4>
             <p className="text-xs text-zinc-400">
-              {useRecoveryMode
-                ? 'Enter one of your saved 8-character backup codes (e.g. ABCD-1234).'
-                : 'Open Google Authenticator / Authy and enter the 6-digit code.'}
+              Open Google Authenticator / Authy and enter the 6-digit code.
             </p>
           </div>
 
           <input
             type="text"
-            maxLength={useRecoveryMode ? 9 : 6}
-            placeholder={useRecoveryMode ? 'XXXX-XXXX' : '123456'}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
+            placeholder="123456"
             value={totpCode}
-            onChange={(e) => setTotpCode(e.target.value)}
+            onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
             className="w-full text-center tracking-[0.35em] text-xl font-mono bg-zinc-950 border border-amber-500/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500"
           />
 
@@ -208,24 +172,13 @@ export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) =>
 
           <button
             type="submit"
-            disabled={verifying}
+            disabled={loading}
             className="w-full bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-black font-bold py-3.5 rounded-xl text-xs transition"
           >
-            {verifying ? 'Verifying...' : useRecoveryMode ? 'Verify Recovery Code' : 'Verify 6-Digit Code'}
+            {loading ? 'Verifying...' : 'Verify 6-Digit Code'}
           </button>
 
-          <div className="flex justify-between items-center pt-1 text-[11px]">
-            <button
-              type="button"
-              onClick={() => {
-                setUseRecoveryMode(!useRecoveryMode);
-                setTotpCode('');
-                setError('');
-              }}
-              className="text-amber-400 hover:text-amber-300 font-semibold underline"
-            >
-              {useRecoveryMode ? 'Use Authenticator App' : 'Lost phone? Use backup code'}
-            </button>
+          <div className="flex justify-end pt-1 text-[11px]">
             <button
               type="button"
               onClick={() => {
