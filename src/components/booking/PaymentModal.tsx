@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { GroupSplitPay, type GroupPayState } from '../payments/GroupSplitPay';
+import { CheckoutExtrasPanel } from '../payments/CheckoutExtrasPanel';
 
 interface PaymentModalProps {
   resPhone: string;
@@ -13,6 +14,8 @@ interface PaymentModalProps {
   onRetry?: () => void;
   onSplitComplete?: (summary: string, group?: GroupPayState) => void;
 }
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
 
 export const PaymentModal: React.FC<PaymentModalProps> = ({
   resPhone,
@@ -29,6 +32,16 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [mode, setMode] = useState<'single' | 'split'>('single');
   const [useDifferentPayer, setUseDifferentPayer] = useState(false);
   const [payerPhone, setPayerPhone] = useState('');
+  const [extras, setExtras] = useState({
+    tipAmount: 0,
+    promoCode: null as string | null,
+    discountAmount: 0,
+    depositPercent: 100 as 50 | 100,
+    finalPayable: totalPayable,
+  });
+  const [manualStatus, setManualStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const effectiveTotal = extras.finalPayable > 0 ? extras.finalPayable : totalPayable;
 
   const handlePay = () => {
     if (useDifferentPayer && !payerPhone.trim()) {
@@ -37,6 +50,40 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     }
     const activePhone = useDifferentPayer ? payerPhone.trim() : resPhone;
     onConfirm(activePhone);
+  };
+
+  const handleManualTillSubmit = async (receiptCode: string) => {
+    setManualStatus(null);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/orders/manual-till`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          receiptCode,
+          tableNumber: tableRef || 'VIP Booking',
+          customerName: 'VIP Guest',
+          phone: useDifferentPayer && payerPhone.trim() ? payerPhone.trim() : resPhone,
+          totalAmount: effectiveTotal,
+          tipAmount: extras.tipAmount,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        setManualStatus({
+          type: 'err',
+          text: data?.error || 'Could not submit manual till receipt.',
+        });
+        return;
+      }
+      const summary = `Manual Till 1815773 [${receiptCode}] — KES ${effectiveTotal.toLocaleString()} (Ref: ${data.ticketCode}) awaiting staff verification.`;
+      if (onSplitComplete) {
+        onSplitComplete(summary);
+      } else {
+        setManualStatus({ type: 'ok', text: summary });
+      }
+    } catch {
+      setManualStatus({ type: 'err', text: 'Payment server offline. Please try again.' });
+    }
   };
 
   const handleGroupAllPaid = (group: GroupPayState) => {
@@ -72,10 +119,39 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               <p className="text-zinc-400 text-sm">
                 Total Amount:{' '}
                 <span className="text-amber-400 font-semibold font-mono">
-                  KES {totalPayable.toLocaleString()}
+                  KES {effectiveTotal.toLocaleString()}
                 </span>
               </p>
+              {(extras.depositPercent === 50 || extras.discountAmount > 0 || extras.tipAmount > 0) && (
+                <p className="text-[10px] font-mono text-zinc-400">
+                  Base KES {totalPayable.toLocaleString()}
+                  {extras.discountAmount > 0 ? ` − KES ${extras.discountAmount.toLocaleString()} (${extras.promoCode})` : ''}
+                  {extras.tipAmount > 0 ? ` + KES ${extras.tipAmount.toLocaleString()} tip` : ''}
+                  {extras.depositPercent === 50 ? ' • 50% Deposit' : ''}
+                </p>
+              )}
             </div>
+
+            <div className="text-left">
+              <CheckoutExtrasPanel
+                subtotal={totalPayable}
+                allowDeposit={true}
+                onExtrasChange={setExtras}
+                onManualTillSubmit={handleManualTillSubmit}
+              />
+            </div>
+
+            {manualStatus && (
+              <div
+                className={`text-[11px] font-bold p-2.5 rounded-xl border ${
+                  manualStatus.type === 'ok'
+                    ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-400'
+                    : 'bg-red-500/10 border-red-500/40 text-red-400'
+                }`}
+              >
+                {manualStatus.text}
+              </div>
+            )}
 
             {/* Single vs Split Bill Switcher */}
             <div className="grid grid-cols-2 gap-1.5 bg-zinc-950 p-1 rounded-xl border border-zinc-800 text-xs font-bold">
@@ -157,7 +233,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             ) : (
               <div className="space-y-3 text-left">
                 <GroupSplitPay
-                  totalAmount={totalPayable}
+                  totalAmount={effectiveTotal}
                   unitBooking={unitBooking}
                   tableRef={tableRef}
                   onAllPaid={handleGroupAllPaid}

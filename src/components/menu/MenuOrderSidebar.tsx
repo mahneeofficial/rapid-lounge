@@ -1,14 +1,17 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import type { CartItem } from './types';
 import { useMenuCheckout } from './useMenuCheckout';
 import { OrderSuccessCard } from './OrderSuccessCard';
 import { GroupSplitPay, type GroupPayState } from '../payments/GroupSplitPay';
+import { CheckoutExtrasPanel } from '../payments/CheckoutExtrasPanel';
 
 interface MenuOrderSidebarProps {
   cart: CartItem[];
   removeFromCart: (name: string) => void;
   formatPrice: (kesAmount: number) => string;
 }
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
 
 export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
   cart,
@@ -17,6 +20,26 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
 }) => {
   const c = useMenuCheckout(cart);
   const [useGroupSplit, setUseGroupSplit] = useState(false);
+  const [extras, setExtras] = useState({
+    tipAmount: 0,
+    promoCode: null as string | null,
+    discountAmount: 0,
+    depositPercent: 100 as 50 | 100,
+    finalPayable: c.cartTotal,
+  });
+  const [manualTillError, setManualTillError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setExtras((prev) => {
+      const discounted = Math.max(0, c.cartTotal - prev.discountAmount);
+      return {
+        ...prev,
+        finalPayable: discounted + prev.tipAmount,
+      };
+    });
+  }, [c.cartTotal]);
+
+  const effectiveTotal = extras.finalPayable > 0 ? extras.finalPayable : c.cartTotal;
 
   const handleGroupAllPaid = (group: GroupPayState) => {
     setUseGroupSplit(false);
@@ -26,6 +49,37 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
       total: group.totalAmount,
       table: c.tableNumber.trim() || 'Main Floor',
     });
+  };
+
+  const handleManualTillSubmit = async (receiptCode: string) => {
+    setManualTillError(null);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/orders/manual-till`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          receiptCode,
+          tableNumber: c.tableNumber.trim() || 'Main Floor',
+          customerName: c.customerName.trim() || 'Guest',
+          phone: c.phone.trim(),
+          totalAmount: effectiveTotal,
+          tipAmount: extras.tipAmount,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        setManualTillError(data?.error || 'Could not submit manual till receipt.');
+        return;
+      }
+      c.setOrderSubmitted({
+        ticketCode: data.ticketCode,
+        method: 'mpesa',
+        total: effectiveTotal,
+        table: c.tableNumber.trim() || 'Main Floor',
+      });
+    } catch {
+      setManualTillError('Payment server offline. Please try again.');
+    }
   };
 
   return (
@@ -45,6 +99,7 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
             orderSubmitted={c.orderSubmitted}
             onPlaceAnother={() => {
               setUseGroupSplit(false);
+              setManualTillError(null);
               c.setOrderSubmitted(null);
             }}
           />
@@ -81,12 +136,34 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
             </div>
 
             <div className="pt-3 border-t border-zinc-800 space-y-3">
-              <div className="flex justify-between items-center text-xs font-bold">
-                <span className="text-zinc-400">Total Payable:</span>
-                <span className="text-amber-400 font-mono text-base">
-                  {formatPrice(c.cartTotal)}
-                </span>
+              <div className="space-y-1 text-xs">
+                <div className="flex justify-between items-center font-bold">
+                  <span className="text-zinc-400">Total Payable:</span>
+                  <span className="text-amber-400 font-mono text-base">
+                    {formatPrice(effectiveTotal)}
+                  </span>
+                </div>
+                {(extras.discountAmount > 0 || extras.tipAmount > 0) && (
+                  <p className="text-[10px] font-mono text-zinc-400 text-right">
+                    Subtotal KES {c.cartTotal.toLocaleString()}
+                    {extras.discountAmount > 0 ? ` − KES ${extras.discountAmount.toLocaleString()} (${extras.promoCode})` : ''}
+                    {extras.tipAmount > 0 ? ` + KES ${extras.tipAmount.toLocaleString()} tip` : ''}
+                  </p>
+                )}
               </div>
+
+              <CheckoutExtrasPanel
+                subtotal={c.cartTotal}
+                allowDeposit={false}
+                onExtrasChange={setExtras}
+                onManualTillSubmit={handleManualTillSubmit}
+              />
+
+              {manualTillError && (
+                <div className="bg-red-500/10 border border-red-500/40 text-red-400 text-[11px] font-bold p-2.5 rounded-xl">
+                  {manualTillError}
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 <label className="text-[10px] text-zinc-400 font-mono uppercase font-bold block">
@@ -152,7 +229,7 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
 
               {useGroupSplit ? (
                 <GroupSplitPay
-                  totalAmount={c.cartTotal}
+                  totalAmount={effectiveTotal}
                   cartItems={cart.map((i) => ({ id: i.id, qty: i.qty }))}
                   tableRef={c.tableNumber.trim() || 'RapidLoungeVoi'}
                   onAllPaid={handleGroupAllPaid}
@@ -197,8 +274,8 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
                         ? 'Sending to Bar...'
                         : 'Waiting for M-Pesa PIN...'
                       : c.paymentMethod === 'cash'
-                      ? `Order Now — Pay KES ${c.cartTotal.toLocaleString()} Cash`
-                      : `Pay KES ${c.cartTotal.toLocaleString()} via M-Pesa`}
+                      ? `Order Now — Pay KES ${effectiveTotal.toLocaleString()} Cash`
+                      : `Pay KES ${effectiveTotal.toLocaleString()} via M-Pesa`}
                   </button>
                 </>
               )}

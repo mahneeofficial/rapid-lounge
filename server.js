@@ -8,6 +8,7 @@ import staffRoutes from './server/routes/staffRoutes.js';
 import mpesaRoutes from './server/routes/mpesaRoutes.js';
 import orderRoutes from './server/routes/orderRoutes.js';
 import groupPayRoutes from './server/routes/groupPayRoutes.js';
+import paymentExtrasRoutes from './server/routes/paymentExtrasRoutes.js';
 import aiRoutes from './server/routes/aiRoutes.js';
 
 const app = express();
@@ -52,6 +53,7 @@ app.use(staffRoutes);
 app.use(mpesaRoutes);
 app.use(orderRoutes);
 app.use(groupPayRoutes);
+app.use(paymentExtrasRoutes);
 app.use(aiRoutes);
 
 app.use((err, req, res, _next) => {
