@@ -63,12 +63,12 @@ const TILL_NUMBER = process.env.SAF_TILL_NUMBER || '1815773';
 const CALLBACK_URL = process.env.SAF_CALLBACK_URL || 'https://rapid-lounge.onrender.com/api/callback';
 const MPESA_BASE_URL = 'https://api.safaricom.co.ke';
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
 const MAX_AUDIT_LOGS = 500;
 const MAX_CALLBACK_RECORDS = 1000;
-const MAX_FAILED_PIN_ATTEMPTS = 5;
-const PIN_LOCKOUT_MS = 5 * 60 * 1000;
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCKOUT_MS = 5 * 60 * 1000;
 const ACTIVE_SESSION_WINDOW_MS = 2 * 60 * 1000;
 
 const auditLogs = [];
@@ -89,12 +89,7 @@ function pushAuditLog(entry) {
     axios
       .post(
         `${SUPABASE_URL}/rest/v1/audit_logs`,
-        {
-          event: entry.event,
-          actor: entry.name || entry.phone || 'system',
-          role: entry.role || null,
-          details: entry,
-        },
+        { event: entry.event, actor: entry.name || entry.phone || 'system', role: entry.role || null, details: entry },
         { headers: sbHeaders(), timeout: 5000 }
       )
       .catch(() => {});
@@ -109,10 +104,7 @@ function setCallbackResult(id, value) {
   callbackResults.set(id, value);
 }
 
-const maskPhone = (phone = '') => {
-  const s = String(phone);
-  return s.length >= 8 ? `${s.slice(0, 4)}****${s.slice(-3)}` : '***';
-};
+const maskPhone = (p = '') => (String(p).length >= 8 ? `${String(p).slice(0, 4)}****${String(p).slice(-3)}` : '***');
 
 function createRateLimiter(maxRequests, windowMs, label) {
   return (req, res, next) => {
@@ -137,7 +129,7 @@ setInterval(() => {
   const now = Date.now();
   for (const [k, v] of rateLimitStore.entries()) if (now > v.resetAt) rateLimitStore.delete(k);
   for (const [k, v] of loginLockouts.entries()) {
-    if (v.lockedUntil && now > v.lockedUntil + PIN_LOCKOUT_MS) loginLockouts.delete(k);
+    if (v.lockedUntil && now > v.lockedUntil + LOCKOUT_MS) loginLockouts.delete(k);
   }
 }, 60_000).unref();
 
@@ -146,17 +138,35 @@ const queryLimiter = createRateLimiter(30, 60_000, 'query');
 const aiLimiter = createRateLimiter(12, 60_000, 'ai');
 const loginLimiter = createRateLimiter(10, 15 * 60_000, 'login');
 
+function checkLockout(lockKey) {
+  const lock = loginLockouts.get(lockKey) || { attempts: 0, lockedUntil: 0 };
+  if (lock.lockedUntil > Date.now()) {
+    const secs = Math.ceil((lock.lockedUntil - Date.now()) / 1000);
+    return { locked: true, message: `Account temporarily locked. Try again in ${Math.floor(secs / 60)}m ${secs % 60}s.` };
+  }
+  return { locked: false, lock };
+}
+
+function recordFail(lockKey, lock) {
+  const next = lock.attempts + 1;
+  const lockedUntil = next >= MAX_FAILED_ATTEMPTS ? Date.now() + LOCKOUT_MS : 0;
+  loginLockouts.set(lockKey, { attempts: next, lockedUntil });
+  return lockedUntil
+    ? 'Too many failed attempts. Locked for 5 minutes.'
+    : `Invalid credentials. ${MAX_FAILED_ATTEMPTS - next} attempt(s) left.`;
+}
+
 function requireAdminKey(req, res, next) {
   if (!ADMIN_API_KEY) return res.status(503).json({ error: 'ADMIN_API_KEY is not configured.' });
-  const provided = String(req.headers['x-admin-key'] || '');
-  if (!verifySecret(provided, ADMIN_API_KEY)) return res.status(401).json({ error: 'Unauthorized.' });
+  if (!verifySecret(String(req.headers['x-admin-key'] || ''), ADMIN_API_KEY)) {
+    return res.status(401).json({ error: 'Unauthorized.' });
+  }
   next();
 }
 
 function requireStaffAuth(req, res, next) {
   const auth = String(req.headers.authorization || '');
-  const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-  const payload = verifySessionToken(token);
+  const payload = verifySessionToken(auth.startsWith('Bearer ') ? auth.slice(7).trim() : '');
   if (!payload) return res.status(401).json({ error: 'Session expired or invalid.' });
   req.staff = payload;
   next();
@@ -166,16 +176,15 @@ process.on('uncaughtException', (err) => console.error('❌ Uncaught Exception:'
 process.on('unhandledRejection', (reason) => console.error('❌ Unhandled Rejection:', reason));
 
 function formatPhoneNumber(phone = '') {
-  const cleaned = String(phone).replace(/\D/g, '');
-  if (!cleaned) return '';
-  if (cleaned.startsWith('2540') && cleaned.length === 13) return `254${cleaned.slice(4)}`;
-  if (cleaned.startsWith('254') && cleaned.length === 12) return cleaned;
-  if (cleaned.startsWith('0') && cleaned.length === 10) return `254${cleaned.slice(1)}`;
-  if ((cleaned.startsWith('7') || cleaned.startsWith('1')) && cleaned.length === 9) return `254${cleaned}`;
-  return cleaned;
+  const c = String(phone).replace(/\D/g, '');
+  if (c.startsWith('2540') && c.length === 13) return `254${c.slice(4)}`;
+  if (c.startsWith('254') && c.length === 12) return c;
+  if (c.startsWith('0') && c.length === 10) return `254${c.slice(1)}`;
+  if ((c.startsWith('7') || c.startsWith('1')) && c.length === 9) return `254${c}`;
+  return c;
 }
 
-const isValidKenyanMpesaPhone = (phone) => /^254(7\d{8}|1\d{8})$/.test(phone);
+const isValidKenyanMpesaPhone = (p) => /^254(7\d{8}|1\d{8})$/.test(p);
 
 function getTimestamp() {
   const d = new Date();
@@ -203,10 +212,49 @@ app.get('/healthz', (req, res) => res.status(200).send('OK'));
 
 app.post('/api/admin/hash-pin', requireAdminKey, smallJson, (req, res) => {
   const value = String(req.body?.value || '').trim();
-  if (value.length < 4 || value.length > 100) {
-    return res.status(400).json({ error: 'Value must be 4–100 characters.' });
-  }
+  if (value.length < 4 || value.length > 100) return res.status(400).json({ error: 'Value must be 4–100 characters.' });
   res.json({ hash: hashSecret(value) });
+});
+
+app.post('/api/admin/login', loginLimiter, smallJson, async (req, res) => {
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    return res.status(503).json({ error: 'Server-side auth is not configured yet.' });
+  }
+  const identifier = String(req.body?.identifier || '').trim().slice(0, 120);
+  const password = String(req.body?.password || '').trim().slice(0, 120);
+  if (!identifier || !password) return res.status(400).json({ error: 'Please enter both username/email and password.' });
+
+  const lockKey = `admin:${identifier.toLowerCase()}`;
+  const state = checkLockout(lockKey);
+  if (state.locked) return res.status(429).json({ error: state.message });
+
+  try {
+    const filter = `or=(username.eq.${encodeURIComponent(identifier)},email.eq.${encodeURIComponent(identifier)})`;
+    const { data: rows } = await axios.get(
+      `${SUPABASE_URL}/rest/v1/admin_users?${filter}&select=id,username,email,password_hash,totp_enabled,totp_secret&limit=1`,
+      { headers: sbHeaders(), timeout: 10000 }
+    );
+    const admin = Array.isArray(rows) ? rows[0] : null;
+    if (!admin || !verifySecret(password, admin.password_hash)) {
+      pushAuditLog({ event: 'ADMIN_LOGIN_FAIL', name: identifier, role: 'admin', ip: req.ip, timestamp: new Date().toISOString() });
+      return res.status(401).json({ error: recordFail(lockKey, state.lock) });
+    }
+
+    loginLockouts.delete(lockKey);
+    const sessionToken = signSessionToken({ id: admin.id, username: admin.username, role: 'admin' });
+    pushAuditLog({ event: 'ADMIN_LOGIN_OK', name: admin.username, role: 'admin', timestamp: new Date().toISOString() });
+    res.json({
+      id: admin.id,
+      username: admin.username,
+      email: admin.email,
+      totp_enabled: Boolean(admin.totp_enabled),
+      totp_secret: admin.totp_secret || '',
+      sessionToken,
+    });
+  } catch (error) {
+    console.error('Admin Login Error:', error.response?.data || error.message);
+    res.status(500).json({ error: 'Connection error verifying admin credentials.' });
+  }
 });
 
 app.get('/api/staff/me', requireStaffAuth, (req, res) => res.json({ staff: req.staff }));
@@ -219,12 +267,9 @@ app.post('/api/staff/login', loginLimiter, smallJson, async (req, res) => {
   const cleanPin = String(req.body?.pin || '').trim().slice(0, 60);
   if (!cleanName || !cleanPin) return res.status(400).json({ error: 'Please enter both staff name and Login PIN.' });
 
-  const lockKey = cleanName.toLowerCase();
-  const lock = loginLockouts.get(lockKey) || { attempts: 0, lockedUntil: 0 };
-  if (lock.lockedUntil > Date.now()) {
-    const secs = Math.ceil((lock.lockedUntil - Date.now()) / 1000);
-    return res.status(429).json({ error: `Account temporarily locked. Try again in ${Math.floor(secs / 60)}m ${secs % 60}s.` });
-  }
+  const lockKey = `staff:${cleanName.toLowerCase()}`;
+  const state = checkLockout(lockKey);
+  if (state.locked) return res.status(429).json({ error: state.message });
 
   try {
     const { data: rows } = await axios.get(
@@ -232,21 +277,12 @@ app.post('/api/staff/login', loginLimiter, smallJson, async (req, res) => {
       { headers: sbHeaders(), timeout: 10000 }
     );
     const staff = Array.isArray(rows) ? rows[0] : null;
-    if (!staff) return res.status(401).json({ error: 'Invalid staff name or PIN.' });
+    if (!staff) return res.status(401).json({ error: recordFail(lockKey, state.lock) });
     if (staff.is_blocked) return res.status(403).json({ error: 'This staff account is BLOCKED. Contact the Manager.' });
-
     if (!verifySecret(cleanPin, staff.pin)) {
-      const nextAttempts = lock.attempts + 1;
-      const lockedUntil = nextAttempts >= MAX_FAILED_PIN_ATTEMPTS ? Date.now() + PIN_LOCKOUT_MS : 0;
-      loginLockouts.set(lockKey, { attempts: nextAttempts, lockedUntil });
       pushAuditLog({ event: 'STAFF_LOGIN_FAIL', name: cleanName, ip: req.ip, timestamp: new Date().toISOString() });
-      return res.status(401).json({
-        error: lockedUntil
-          ? 'Too many wrong PIN attempts. Locked for 5 minutes.'
-          : `Incorrect Login PIN. ${MAX_FAILED_PIN_ATTEMPTS - nextAttempts} attempt(s) left.`,
-      });
+      return res.status(401).json({ error: recordFail(lockKey, state.lock) });
     }
-
     if (staff.is_online && staff.last_seen) {
       const age = Date.now() - new Date(staff.last_seen).getTime();
       if (Number.isFinite(age) && age < ACTIVE_SESSION_WINDOW_MS) {
@@ -276,58 +312,34 @@ app.post('/api/stk-push', stkLimiter, smallJson, getAccessToken, async (req, res
     const dup = checkIdempotency(idempKey);
     if (dup.duplicate) return res.json(dup.previous);
 
-    const { phone, amount, table } = req.body || {};
-    const formattedPhone = formatPhoneNumber(phone);
+    const formattedPhone = formatPhoneNumber(req.body?.phone);
     if (!isValidKenyanMpesaPhone(formattedPhone)) return res.status(400).json({ error: 'Invalid M-Pesa phone number.' });
-    const roundedAmount = Math.round(Number(amount));
+    const roundedAmount = Math.round(Number(req.body?.amount));
     if (!Number.isFinite(roundedAmount) || roundedAmount < 1 || roundedAmount > 150000) {
       return res.status(400).json({ error: 'Amount must be between KES 1 and KES 150,000.' });
     }
-
     const timestamp = getTimestamp();
     const password = Buffer.from(SHORTCODE + PASSKEY + timestamp).toString('base64');
-    const safeRef = String(table || 'RapidLoungeVoi').replace(/[^a-zA-Z0-9 -]/g, '').slice(0, 20);
+    const safeRef = String(req.body?.table || 'RapidLoungeVoi').replace(/[^a-zA-Z0-9 -]/g, '').slice(0, 20);
     const response = await axios.post(
       `${MPESA_BASE_URL}/mpesa/stkpush/v1/processrequest`,
       {
-        BusinessShortCode: SHORTCODE,
-        Password: password,
-        Timestamp: timestamp,
-        TransactionType: 'CustomerBuyGoodsOnline',
-        Amount: roundedAmount,
-        PartyA: formattedPhone,
-        PartyB: TILL_NUMBER,
-        PhoneNumber: formattedPhone,
-        CallBackURL: CALLBACK_URL,
-        AccountReference: safeRef || 'RapidLoungeVoi',
-        TransactionDesc: 'Lounge Order',
+        BusinessShortCode: SHORTCODE, Password: password, Timestamp: timestamp,
+        TransactionType: 'CustomerBuyGoodsOnline', Amount: roundedAmount,
+        PartyA: formattedPhone, PartyB: TILL_NUMBER, PhoneNumber: formattedPhone,
+        CallBackURL: CALLBACK_URL, AccountReference: safeRef || 'RapidLoungeVoi', TransactionDesc: 'Lounge Order',
       },
       { headers: { Authorization: `Bearer ${req.accessToken}` }, timeout: 15000 }
     );
-
-    const checkoutRequestId = response.data.CheckoutRequestID;
-    if (checkoutRequestId) {
-      setCallbackResult(checkoutRequestId, {
-        status: 'pending',
-        resultCode: null,
-        resultDesc: 'Awaiting M-Pesa PIN entry',
-        receiptNumber: null,
-        updatedAt: new Date().toISOString(),
-      });
+    const cid = response.data.CheckoutRequestID;
+    if (cid) {
+      setCallbackResult(cid, { status: 'pending', resultCode: null, resultDesc: 'Awaiting M-Pesa PIN', receiptNumber: null, updatedAt: new Date().toISOString() });
     }
     saveIdempotency(idempKey, response.data);
-    pushAuditLog({
-      event: 'STK_DISPATCH',
-      phone: maskPhone(formattedPhone),
-      amount: roundedAmount,
-      tillNumber: TILL_NUMBER,
-      checkoutRequestId,
-      timestamp: new Date().toISOString(),
-    });
+    pushAuditLog({ event: 'STK_DISPATCH', phone: maskPhone(formattedPhone), amount: roundedAmount, checkoutRequestId: cid, timestamp: new Date().toISOString() });
     res.json(response.data);
   } catch (error) {
     const errData = error.response?.data;
-    console.error('STK Push Error:', errData || error.message);
     if (errData?.errorCode === '500.001.1001' || String(errData?.errorMessage || '').toLowerCase().includes('still under processing')) {
       return res.status(409).json({ error: 'A payment prompt is already pending on that phone. Wait 30 seconds and retry.' });
     }
@@ -351,18 +363,10 @@ app.post('/api/stk-query', queryLimiter, smallJson, getAccessToken, async (req, 
       { headers: { Authorization: `Bearer ${req.accessToken}` }, timeout: 15000 }
     );
     const code = String(response.data.ResultCode);
-    setCallbackResult(checkoutRequestId, {
-      status: code === '0' ? 'paid' : 'failed',
-      resultCode: code,
-      resultDesc: response.data.ResultDesc,
-      receiptNumber: cached?.receiptNumber || null,
-      updatedAt: new Date().toISOString(),
-    });
+    setCallbackResult(checkoutRequestId, { status: code === '0' ? 'paid' : 'failed', resultCode: code, resultDesc: response.data.ResultDesc, receiptNumber: cached?.receiptNumber || null, updatedAt: new Date().toISOString() });
     res.json(response.data);
   } catch (error) {
-    const errData = error.response?.data;
-    if (errData?.errorCode === '500.001.1001') return res.json({ ResultCode: 'PENDING', ResultDesc: 'Processing on handset.' });
-    console.error('STK Query Error:', errData || error.message);
+    if (error.response?.data?.errorCode === '500.001.1001') return res.json({ ResultCode: 'PENDING', ResultDesc: 'Processing on handset.' });
     res.status(500).json({ error: 'Failed to query STK status' });
   }
 });
@@ -373,13 +377,7 @@ app.post('/api/callback', smallJson, (req, res) => {
     const resultCode = Number(cb.ResultCode);
     const items = Array.isArray(cb.CallbackMetadata?.Item) ? cb.CallbackMetadata.Item : [];
     const receiptNumber = resultCode === 0 ? items.find((i) => i.Name === 'MpesaReceiptNumber')?.Value || null : null;
-    setCallbackResult(cb.CheckoutRequestID, {
-      status: resultCode === 0 ? 'paid' : 'failed',
-      resultCode: String(resultCode),
-      resultDesc: String(cb.ResultDesc || ''),
-      receiptNumber,
-      updatedAt: new Date().toISOString(),
-    });
+    setCallbackResult(cb.CheckoutRequestID, { status: resultCode === 0 ? 'paid' : 'failed', resultCode: String(resultCode), resultDesc: String(cb.ResultDesc || ''), receiptNumber, updatedAt: new Date().toISOString() });
     pushAuditLog({ event: 'STK_CALLBACK', resultCode, receiptNumber, checkoutRequestId: cb.CheckoutRequestID, timestamp: new Date().toISOString() });
   }
   res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
@@ -400,22 +398,13 @@ app.post('/api/ai-chat', aiLimiter, aiJson, async (req, res) => {
     const cleanMsg = String(message).trim().slice(0, 1500);
     if (!cleanMsg && !imageBase64) return res.status(400).json({ error: 'Please send a message or attach an image.' });
     const langInstruction = language === 'SW' ? 'Kiswahili' : language === 'EN' ? 'English' : String(language).slice(0, 20);
-    const systemInstruction = {
-      parts: [{ text: `You are Rapid AI, the friendly concierge for Rapid Lounge Voi ("Sherehe Lazima!"), Kaloleni Main Road, Voi, Kenya. M-Pesa Till Number: 1815773. Guests can book VIP booths, DJ Deck tables, Main Floor, Verandah, SGR Transit, and Overnight Rooms, or order food & drinks. Reply concisely in ${langInstruction}, adapting if the guest uses another language.` }],
-    };
-    const contents = (Array.isArray(history) ? history.slice(-10) : []).map((h) => ({
-      role: h.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: String(h.text || '').slice(0, 1000) }],
-    }));
+    const systemInstruction = { parts: [{ text: `You are Rapid AI, the friendly concierge for Rapid Lounge Voi ("Sherehe Lazima!"), Kaloleni Main Road, Voi, Kenya. M-Pesa Till Number: 1815773. Reply concisely in ${langInstruction}, adapting if the guest uses another language.` }] };
+    const contents = (Array.isArray(history) ? history.slice(-10) : []).map((h) => ({ role: h.role === 'assistant' ? 'model' : 'user', parts: [{ text: String(h.text || '').slice(0, 1000) }] }));
     const userParts = [];
     if (cleanMsg) userParts.push({ text: cleanMsg });
-    if (imageBase64) {
-      const cleanBase64 = imageBase64.includes(',') ? imageBase64.split(',')[1] : imageBase64;
-      userParts.push({ inlineData: { mimeType: imageMimeType || 'image/jpeg', data: cleanBase64 } });
-    }
+    if (imageBase64) userParts.push({ inlineData: { mimeType: imageMimeType || 'image/jpeg', data: imageBase64.includes(',') ? imageBase64.split(',')[1] : imageBase64 } });
     contents.push({ role: 'user', parts: userParts });
-    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`;
-    const response = await axios.post(geminiUrl, { systemInstruction, contents }, { timeout: 20000 });
+    const response = await axios.post(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`, { systemInstruction, contents }, { timeout: 20000 });
     res.json({ reply: response.data?.candidates?.[0]?.content?.parts?.[0]?.text || 'Sorry, I could not generate a reply right now.' });
   } catch (error) {
     console.error('AI Chat Error:', error.response?.data || error.message);
