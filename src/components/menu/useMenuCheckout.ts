@@ -9,6 +9,13 @@ export interface SubmittedOrder {
   table: string;
 }
 
+const createIdempotencyKey = () => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `rl-bar-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+};
+
 export const useMenuCheckout = (cart: CartItem[]) => {
   const [tableNumber, setTableNumber] = useState('Table MAIN-01');
   const [customerName, setCustomerName] = useState('');
@@ -20,6 +27,7 @@ export const useMenuCheckout = (cart: CartItem[]) => {
   const [orderSubmitted, setOrderSubmitted] = useState<SubmittedOrder | null>(null);
 
   const pollTimerRef = useRef<number | null>(null);
+  const inFlightRef = useRef(false);
   const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
   const cartTotal = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
 
@@ -54,6 +62,8 @@ export const useMenuCheckout = (cart: CartItem[]) => {
 
   const handleCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (inFlightRef.current) return;
+
     setSubmitError(null);
     setStkStatusMsg(null);
     stopPolling();
@@ -69,10 +79,12 @@ export const useMenuCheckout = (cart: CartItem[]) => {
     }
 
     const ticketCode = `RL-BAR-${Math.floor(10000 + Math.random() * 90000)}`;
+    inFlightRef.current = true;
 
     if (paymentMethod === 'cash') {
       setSubmitting(true);
       const ok = await insertOrderToSupabase(ticketCode, 'CASH ON DELIVERY - Awaiting Bartender');
+      inFlightRef.current = false;
       setSubmitting(false);
       if (ok) {
         setOrderSubmitted({ ticketCode, method: 'cash', total: cartTotal, table: tableNumber.trim() });
@@ -80,17 +92,22 @@ export const useMenuCheckout = (cart: CartItem[]) => {
       return;
     }
 
-    // Verified M-Pesa STK Push Flow
+    const idempotencyKey = createIdempotencyKey();
     setSubmitting(true);
     setStkStatusMsg('Sending M-Pesa PIN prompt to your phone...');
     try {
       const response = await fetch(`${API_BASE_URL}/api/stk-push`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-idempotency-key': idempotencyKey,
+        },
         body: JSON.stringify({
           phone: phone.trim(),
           amount: cartTotal,
+          cartItems: cart.map((i) => ({ id: i.id, qty: i.qty })),
           table: tableNumber.trim(),
+          idempotencyKey,
         }),
       });
 
@@ -102,6 +119,7 @@ export const useMenuCheckout = (cart: CartItem[]) => {
           data?.errorMessage ||
           data?.error ||
           'M-Pesa STK Push failed.';
+        inFlightRef.current = false;
         setSubmitError(reason);
         setStkStatusMsg(null);
         setSubmitting(false);
@@ -126,6 +144,7 @@ export const useMenuCheckout = (cart: CartItem[]) => {
           if (resultCode === 'PENDING' || resultCode === '') {
             if (attempts >= 20) {
               stopPolling();
+              inFlightRef.current = false;
               setSubmitting(false);
               setStkStatusMsg(null);
               setSubmitError('Payment timed out before M-Pesa PIN was entered.');
@@ -140,6 +159,7 @@ export const useMenuCheckout = (cart: CartItem[]) => {
               ticketCode,
               `PAID (M-Pesa) ${receipt} - Awaiting Bartender`
             );
+            inFlightRef.current = false;
             setSubmitting(false);
             setStkStatusMsg(null);
             if (ok) {
@@ -154,12 +174,14 @@ export const useMenuCheckout = (cart: CartItem[]) => {
           }
 
           stopPolling();
+          inFlightRef.current = false;
           setSubmitting(false);
           setStkStatusMsg(null);
           setSubmitError(queryData.ResultDesc || 'Payment was cancelled or declined on M-Pesa.');
         } catch {
           if (attempts >= 20) {
             stopPolling();
+            inFlightRef.current = false;
             setSubmitting(false);
             setStkStatusMsg(null);
             setSubmitError('Could not confirm M-Pesa payment status. Order was NOT dispatched.');
@@ -167,6 +189,7 @@ export const useMenuCheckout = (cart: CartItem[]) => {
         }
       }, 3000);
     } catch {
+      inFlightRef.current = false;
       setSubmitting(false);
       setStkStatusMsg(null);
       setSubmitError('Payment server offline. Please start node server.js or choose Pay Cash.');

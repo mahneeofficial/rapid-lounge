@@ -17,6 +17,13 @@ interface UseMpesaBookingParams {
   onSuccess: (ticketCode: string) => void;
 }
 
+const createIdempotencyKey = () => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `rl-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+};
+
 export const useMpesaBooking = ({
   activeBookingUnit,
   roomModalUnit,
@@ -37,6 +44,7 @@ export const useMpesaBooking = ({
   const [errorMessage, setErrorMessage] = useState('');
 
   const pollTimerRef = useRef<number | null>(null);
+  const inFlightRef = useRef(false);
   const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
 
   const stopPolling = () => {
@@ -49,10 +57,14 @@ export const useMpesaBooking = ({
   useEffect(() => () => stopPolling(), []);
 
   const confirmMpesaPayment = async (phoneToUse?: string) => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     stopPolling();
+
     const activePhone = phoneToUse || customerPhone;
     const rawDate = roomModalUnit ? checkInDate : bookingDate;
     const safeDate = rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : todayStr;
+    const idempotencyKey = createIdempotencyKey();
 
     setPaymentStep('processing');
     setErrorMessage('');
@@ -60,11 +72,20 @@ export const useMpesaBooking = ({
     try {
       const response = await fetch(`${API_BASE_URL}/api/stk-push`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-idempotency-key': idempotencyKey,
+        },
         body: JSON.stringify({
           phone: activePhone,
           amount: totalPayable,
+          unitBooking: {
+            unitId: activeBookingUnit?.id || activeBookingUnit?.unit_id,
+            seats: seatsToBook,
+            nights: nightsCount,
+          },
           table: activeBookingUnit?.unit_id || 'RapidLoungeVoi',
+          idempotencyKey,
         }),
       });
       const data = await response.json();
@@ -76,6 +97,7 @@ export const useMpesaBooking = ({
           data?.errorMessage ||
           data?.error ||
           'M-Pesa STK push failed.';
+        inFlightRef.current = false;
         setErrorMessage(detailedReason);
         setPaymentStep('error');
         return;
@@ -98,6 +120,7 @@ export const useMpesaBooking = ({
           if (resultCode === 'PENDING' || resultCode === '') {
             if (attempts >= 20) {
               stopPolling();
+              inFlightRef.current = false;
               setErrorMessage('M-Pesa payment prompt timed out before PIN was entered.');
               setPaymentStep('error');
             }
@@ -106,6 +129,7 @@ export const useMpesaBooking = ({
 
           if (resultCode === '0') {
             stopPolling();
+            inFlightRef.current = false;
             const ticketCode = 'RL-VIP-' + Math.floor(100000 + Math.random() * 900000);
             const receipt = queryData.MpesaReceiptNumber
               ? `[${queryData.MpesaReceiptNumber}]`
@@ -138,6 +162,7 @@ export const useMpesaBooking = ({
           }
 
           stopPolling();
+          inFlightRef.current = false;
           setErrorMessage(
             queryData.ResultDesc || 'Payment cancelled or declined on M-Pesa.'
           );
@@ -145,12 +170,14 @@ export const useMpesaBooking = ({
         } catch {
           if (attempts >= 20) {
             stopPolling();
+            inFlightRef.current = false;
             setErrorMessage('Could not confirm M-Pesa payment status.');
             setPaymentStep('error');
           }
         }
       }, 3000);
     } catch {
+      inFlightRef.current = false;
       setErrorMessage('Backend payment server offline. Start node server.js on port 5000.');
       setPaymentStep('error');
     }

@@ -10,6 +10,7 @@ import {
   verifySessionToken,
   checkIdempotency,
   saveIdempotency,
+  computeVerifiedTotal,
 } from './security.js';
 
 const app = express();
@@ -43,7 +44,7 @@ app.use(
       if (!origin || ALLOWED_ORIGINS.includes(origin.replace(/\/+$/, ''))) return callback(null, true);
       return callback(new Error('Blocked by CORS policy'));
     },
-    methods: ['GET', 'POST'],
+    methods: ['GET', 'POST', 'PATCH', 'DELETE'],
     allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-key', 'x-idempotency-key'],
   })
 );
@@ -70,6 +71,15 @@ const MAX_CALLBACK_RECORDS = 1000;
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_MS = 5 * 60 * 1000;
 const ACTIVE_SESSION_WINDOW_MS = 2 * 60 * 1000;
+const ADMIN_WRITABLE_TABLES = new Set([
+  'menu_items',
+  'inventory_units',
+  'lounge_settings',
+  'orders',
+  'reservations',
+  'waiters',
+  'events',
+]);
 
 const auditLogs = [];
 const callbackResults = new Map();
@@ -164,12 +174,56 @@ function requireAdminKey(req, res, next) {
   next();
 }
 
+function requireAdminSession(req, res, next) {
+  const apiKey = String(req.headers['x-admin-key'] || '');
+  if (ADMIN_API_KEY && apiKey && verifySecret(apiKey, ADMIN_API_KEY)) {
+    req.admin = { username: 'api-key', role: 'admin' };
+    return next();
+  }
+  const auth = String(req.headers.authorization || '');
+  const payload = verifySessionToken(auth.startsWith('Bearer ') ? auth.slice(7).trim() : '');
+  if (!payload || payload.role !== 'admin') {
+    return res.status(401).json({ error: 'Admin session expired or unauthorized.' });
+  }
+  req.admin = payload;
+  next();
+}
+
 function requireStaffAuth(req, res, next) {
   const auth = String(req.headers.authorization || '');
   const payload = verifySessionToken(auth.startsWith('Bearer ') ? auth.slice(7).trim() : '');
   if (!payload) return res.status(401).json({ error: 'Session expired or invalid.' });
   req.staff = payload;
   next();
+}
+
+async function resolveVerifiedAmount(body) {
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    return Math.round(Number(body?.amount));
+  }
+  if (Array.isArray(body?.cartItems) && body.cartItems.length > 0) {
+    const { data: rows } = await axios.get(`${SUPABASE_URL}/rest/v1/menu_items?select=id,price`, {
+      headers: sbHeaders(),
+      timeout: 8000,
+    });
+    const catalog = new Map((rows || []).map((r) => [String(r.id), Number(r.price)]));
+    return computeVerifiedTotal(body.cartItems, catalog);
+  }
+  if (body?.unitBooking?.unitId) {
+    const id = encodeURIComponent(String(body.unitBooking.unitId));
+    const { data: rows } = await axios.get(
+      `${SUPABASE_URL}/rest/v1/inventory_units?or=(id.eq.${id},unit_id.eq.${id})&select=price,category&limit=1`,
+      { headers: sbHeaders(), timeout: 8000 }
+    );
+    const unit = Array.isArray(rows) ? rows[0] : null;
+    if (!unit) throw new Error('Selected table or room not found.');
+    const qty =
+      unit.category === 'room'
+        ? Math.max(1, Math.min(30, Math.floor(Number(body.unitBooking.nights) || 1)))
+        : Math.max(1, Math.min(50, Math.floor(Number(body.unitBooking.seats) || 1)));
+    return Math.round(Number(unit.price)) * qty;
+  }
+  return Math.round(Number(body?.amount));
 }
 
 process.on('uncaughtException', (err) => console.error('❌ Uncaught Exception:', err));
@@ -217,9 +271,7 @@ app.post('/api/admin/hash-pin', requireAdminKey, smallJson, (req, res) => {
 });
 
 app.post('/api/admin/login', loginLimiter, smallJson, async (req, res) => {
-  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-    return res.status(503).json({ error: 'Server-side auth is not configured yet.' });
-  }
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return res.status(503).json({ error: 'Server-side auth is not configured yet.' });
   const identifier = String(req.body?.identifier || '').trim().slice(0, 120);
   const password = String(req.body?.password || '').trim().slice(0, 120);
   if (!identifier || !password) return res.status(400).json({ error: 'Please enter both username/email and password.' });
@@ -239,7 +291,6 @@ app.post('/api/admin/login', loginLimiter, smallJson, async (req, res) => {
       pushAuditLog({ event: 'ADMIN_LOGIN_FAIL', name: identifier, role: 'admin', ip: req.ip, timestamp: new Date().toISOString() });
       return res.status(401).json({ error: recordFail(lockKey, state.lock) });
     }
-
     loginLockouts.delete(lockKey);
     const sessionToken = signSessionToken({ id: admin.id, username: admin.username, role: 'admin' });
     pushAuditLog({ event: 'ADMIN_LOGIN_OK', name: admin.username, role: 'admin', timestamp: new Date().toISOString() });
@@ -257,12 +308,69 @@ app.post('/api/admin/login', loginLimiter, smallJson, async (req, res) => {
   }
 });
 
+// Protected Admin write proxy for locked-down Supabase tables
+app.post('/api/admin/table/:table', requireAdminSession, smallJson, async (req, res) => {
+  const table = String(req.params.table);
+  if (!ADMIN_WRITABLE_TABLES.has(table)) return res.status(403).json({ error: 'Table not allowed.' });
+  try {
+    const payload = { ...(req.body || {}) };
+    if (table === 'waiters' && payload.pin && !String(payload.pin).startsWith('scrypt:')) {
+      payload.pin = hashSecret(payload.pin);
+    }
+    const { data } = await axios.post(`${SUPABASE_URL}/rest/v1/${table}`, payload, {
+      headers: { ...sbHeaders(), Prefer: 'return=representation' },
+      timeout: 10000,
+    });
+    pushAuditLog({ event: `ADMIN_INSERT_${table.toUpperCase()}`, name: req.admin.username, role: 'admin', timestamp: new Date().toISOString() });
+    res.json({ data });
+  } catch (error) {
+    res.status(500).json({ error: error.response?.data?.message || 'Insert failed.' });
+  }
+});
+
+app.patch('/api/admin/table/:table', requireAdminSession, smallJson, async (req, res) => {
+  const table = String(req.params.table);
+  const id = req.body?.id;
+  if (!ADMIN_WRITABLE_TABLES.has(table)) return res.status(403).json({ error: 'Table not allowed.' });
+  if (id === undefined || id === null) return res.status(400).json({ error: 'Record id is required.' });
+  try {
+    const updates = { ...(req.body?.updates || {}) };
+    if (table === 'waiters' && updates.pin && !String(updates.pin).startsWith('scrypt:')) {
+      updates.pin = hashSecret(updates.pin);
+    }
+    const { data } = await axios.patch(
+      `${SUPABASE_URL}/rest/v1/${table}?id=eq.${encodeURIComponent(String(id))}`,
+      updates,
+      { headers: { ...sbHeaders(), Prefer: 'return=representation' }, timeout: 10000 }
+    );
+    pushAuditLog({ event: `ADMIN_UPDATE_${table.toUpperCase()}`, name: req.admin.username, role: 'admin', id, timestamp: new Date().toISOString() });
+    res.json({ data });
+  } catch (error) {
+    res.status(500).json({ error: error.response?.data?.message || 'Update failed.' });
+  }
+});
+
+app.delete('/api/admin/table/:table', requireAdminSession, smallJson, async (req, res) => {
+  const table = String(req.params.table);
+  const id = req.body?.id;
+  if (!ADMIN_WRITABLE_TABLES.has(table)) return res.status(403).json({ error: 'Table not allowed.' });
+  if (id === undefined || id === null) return res.status(400).json({ error: 'Record id is required.' });
+  try {
+    await axios.delete(`${SUPABASE_URL}/rest/v1/${table}?id=eq.${encodeURIComponent(String(id))}`, {
+      headers: sbHeaders(),
+      timeout: 10000,
+    });
+    pushAuditLog({ event: `ADMIN_DELETE_${table.toUpperCase()}`, name: req.admin.username, role: 'admin', id, timestamp: new Date().toISOString() });
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: error.response?.data?.message || 'Delete failed.' });
+  }
+});
+
 app.get('/api/staff/me', requireStaffAuth, (req, res) => res.json({ staff: req.staff }));
 
 app.post('/api/staff/login', loginLimiter, smallJson, async (req, res) => {
-  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-    return res.status(503).json({ error: 'Server-side auth is not configured yet.' });
-  }
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return res.status(503).json({ error: 'Server-side auth is not configured yet.' });
   const cleanName = String(req.body?.username || '').trim().slice(0, 60);
   const cleanPin = String(req.body?.pin || '').trim().slice(0, 60);
   if (!cleanName || !cleanPin) return res.status(400).json({ error: 'Please enter both staff name and Login PIN.' });
@@ -289,7 +397,6 @@ app.post('/api/staff/login', loginLimiter, smallJson, async (req, res) => {
         return res.status(409).json({ error: 'This account is already active on another device. Log out there first.' });
       }
     }
-
     loginLockouts.delete(lockKey);
     const role = String(staff.role || 'waiter').toLowerCase();
     await axios.patch(
@@ -314,10 +421,12 @@ app.post('/api/stk-push', stkLimiter, smallJson, getAccessToken, async (req, res
 
     const formattedPhone = formatPhoneNumber(req.body?.phone);
     if (!isValidKenyanMpesaPhone(formattedPhone)) return res.status(400).json({ error: 'Invalid M-Pesa phone number.' });
-    const roundedAmount = Math.round(Number(req.body?.amount));
-    if (!Number.isFinite(roundedAmount) || roundedAmount < 1 || roundedAmount > 150000) {
-      return res.status(400).json({ error: 'Amount must be between KES 1 and KES 150,000.' });
+
+    const verifiedAmount = await resolveVerifiedAmount(req.body);
+    if (!Number.isFinite(verifiedAmount) || verifiedAmount < 1 || verifiedAmount > 150000) {
+      return res.status(400).json({ error: 'Verified amount must be between KES 1 and KES 150,000.' });
     }
+
     const timestamp = getTimestamp();
     const password = Buffer.from(SHORTCODE + PASSKEY + timestamp).toString('base64');
     const safeRef = String(req.body?.table || 'RapidLoungeVoi').replace(/[^a-zA-Z0-9 -]/g, '').slice(0, 20);
@@ -325,7 +434,7 @@ app.post('/api/stk-push', stkLimiter, smallJson, getAccessToken, async (req, res
       `${MPESA_BASE_URL}/mpesa/stkpush/v1/processrequest`,
       {
         BusinessShortCode: SHORTCODE, Password: password, Timestamp: timestamp,
-        TransactionType: 'CustomerBuyGoodsOnline', Amount: roundedAmount,
+        TransactionType: 'CustomerBuyGoodsOnline', Amount: verifiedAmount,
         PartyA: formattedPhone, PartyB: TILL_NUMBER, PhoneNumber: formattedPhone,
         CallBackURL: CALLBACK_URL, AccountReference: safeRef || 'RapidLoungeVoi', TransactionDesc: 'Lounge Order',
       },
@@ -336,14 +445,21 @@ app.post('/api/stk-push', stkLimiter, smallJson, getAccessToken, async (req, res
       setCallbackResult(cid, { status: 'pending', resultCode: null, resultDesc: 'Awaiting M-Pesa PIN', receiptNumber: null, updatedAt: new Date().toISOString() });
     }
     saveIdempotency(idempKey, response.data);
-    pushAuditLog({ event: 'STK_DISPATCH', phone: maskPhone(formattedPhone), amount: roundedAmount, checkoutRequestId: cid, timestamp: new Date().toISOString() });
+    pushAuditLog({
+      event: 'STK_DISPATCH',
+      phone: maskPhone(formattedPhone),
+      amount: verifiedAmount,
+      serverVerified: Boolean(req.body?.cartItems || req.body?.unitBooking),
+      checkoutRequestId: cid,
+      timestamp: new Date().toISOString(),
+    });
     res.json(response.data);
   } catch (error) {
     const errData = error.response?.data;
     if (errData?.errorCode === '500.001.1001' || String(errData?.errorMessage || '').toLowerCase().includes('still under processing')) {
       return res.status(409).json({ error: 'A payment prompt is already pending on that phone. Wait 30 seconds and retry.' });
     }
-    res.status(500).json({ error: errData?.errorMessage || 'Failed to initiate STK Push' });
+    res.status(400).json({ error: errData?.errorMessage || error.message || 'Failed to initiate STK Push' });
   }
 });
 
@@ -389,7 +505,7 @@ app.get('/api/payment-status/:checkoutRequestId', queryLimiter, (req, res) => {
   res.json(record);
 });
 
-app.get('/api/audit-logs', requireAdminKey, (req, res) => res.json({ success: true, logs: auditLogs }));
+app.get('/api/audit-logs', requireAdminSession, (req, res) => res.json({ success: true, logs: auditLogs }));
 
 app.post('/api/ai-chat', aiLimiter, aiJson, async (req, res) => {
   if (!GEMINI_API_KEY) return res.status(503).json({ error: 'AI Concierge is not configured yet.' });
