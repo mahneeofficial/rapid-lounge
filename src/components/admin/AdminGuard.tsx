@@ -1,77 +1,78 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { ErrorPage } from '../ui/ErrorPage';
 
 interface AdminGuardProps {
   children: React.ReactNode;
 }
 
-const MAX_ATTEMPTS = 5;
-const LOCKOUT_MS = 60_000;
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
 
 export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
-  const [isAuthenticated, setIsAuthenticated] = useState(() => {
-    return sessionStorage.getItem('rl_admin_auth') === 'true';
+  const [token, setToken] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem('rl_admin_token') || '';
+    } catch {
+      return '';
+    }
   });
-  const [pinInput, setPinInput] = useState('');
+  const [identifier, setIdentifier] = useState('admin');
+  const [password, setPassword] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
-  const [attempts, setAttempts] = useState(0);
-  const [lockedUntil, setLockedUntil] = useState<number | null>(null);
-  const [showForbidden, setShowForbidden] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [errorPageCode, setErrorPageCode] = useState<'403' | '429' | null>(null);
 
-  const adminPin = (import.meta.env.VITE_ADMIN_PIN || '').trim();
-
-  useEffect(() => {
-    if (!lockedUntil) return;
-    const remaining = lockedUntil - Date.now();
-    if (remaining <= 0) {
-      setLockedUntil(null);
-      setAttempts(0);
-      return;
-    }
-    const timer = setTimeout(() => {
-      setLockedUntil(null);
-      setAttempts(0);
-    }, remaining);
-    return () => clearTimeout(timer);
-  }, [lockedUntil]);
-
-  const handleUnlock = (e: React.FormEvent) => {
+  const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg('');
+    setErrorPageCode(null);
 
-    if (lockedUntil && Date.now() < lockedUntil) {
+    if (!identifier.trim() || !password.trim()) {
+      setErrorMsg('Please enter both username/email and password.');
       return;
     }
 
-    if (!adminPin) {
-      setErrorMsg('Admin PIN is not configured. Set VITE_ADMIN_PIN in your environment.');
-      return;
-    }
+    setLoading(true);
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: identifier.trim(),
+          password: password.trim(),
+        }),
+      });
 
-    if (pinInput.trim() === adminPin) {
-      sessionStorage.setItem('rl_admin_auth', 'true');
-      setIsAuthenticated(true);
-      setErrorMsg('');
-      setAttempts(0);
-      setShowForbidden(false);
-    } else {
-      const nextAttempts = attempts + 1;
-      setAttempts(nextAttempts);
-      setPinInput('');
-      if (nextAttempts >= MAX_ATTEMPTS) {
-        setLockedUntil(Date.now() + LOCKOUT_MS);
-        setShowForbidden(false);
-      } else {
-        setErrorMsg(`Incorrect Director/Admin PIN. Access Denied (${nextAttempts}/${MAX_ATTEMPTS}).`);
-        setShowForbidden(true);
+      const data = await response.json().catch(() => ({}));
+      setLoading(false);
+
+      if (response.status === 429) {
+        setErrorMsg(data?.error || 'Too many failed attempts. Please wait.');
+        setErrorPageCode('429');
+        return;
       }
+
+      if (!response.ok || !data?.sessionToken) {
+        setPassword('');
+        setErrorMsg(data?.error || 'Invalid admin credentials. Access Denied.');
+        setErrorPageCode('403');
+        return;
+      }
+
+      sessionStorage.setItem('rl_admin_token', data.sessionToken);
+      setToken(data.sessionToken);
+      setPassword('');
+    } catch {
+      setLoading(false);
+      setErrorMsg('Could not reach authentication server. Try again.');
     }
   };
 
   const handleLogout = () => {
-    sessionStorage.removeItem('rl_admin_auth');
-    setIsAuthenticated(false);
-    setPinInput('');
-    setShowForbidden(false);
+    sessionStorage.removeItem('rl_admin_token');
+    setToken('');
+    setPassword('');
+    setErrorMsg('');
+    setErrorPageCode(null);
   };
 
   const handleGoHome = () => {
@@ -79,36 +80,19 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
     window.location.href = '/';
   };
 
-  if (lockedUntil && Date.now() < lockedUntil) {
+  if (errorPageCode && !token) {
     return (
       <div className="min-h-[85vh] flex items-center justify-center p-4">
         <ErrorPage
-          code="429"
-          onPrimary={() => {
-            if (Date.now() >= lockedUntil) {
-              setLockedUntil(null);
-              setAttempts(0);
-            }
-          }}
+          code={errorPageCode}
+          onPrimary={() => setErrorPageCode(null)}
           onSecondary={handleGoHome}
         />
       </div>
     );
   }
 
-  if (showForbidden && !isAuthenticated) {
-    return (
-      <div className="min-h-[85vh] flex items-center justify-center p-4">
-        <ErrorPage
-          code="403"
-          onPrimary={() => setShowForbidden(false)}
-          onSecondary={handleGoHome}
-        />
-      </div>
-    );
-  }
-
-  if (!isAuthenticated) {
+  if (!token) {
     return (
       <div className="min-h-[70vh] flex items-center justify-center p-4">
         <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-8 max-w-sm w-full space-y-6 shadow-2xl text-center">
@@ -119,27 +103,42 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
           <div className="space-y-1">
             <h3 className="text-xl font-bold text-white">Admin Command Center</h3>
             <p className="text-xs text-zinc-400">
-              Enter venue management PIN to unlock revenue &amp; controls.
+              Sign in with your verified manager credentials to unlock controls.
             </p>
           </div>
 
-          <form onSubmit={handleUnlock} className="space-y-4">
-            <input
-              type="password"
-              maxLength={6}
-              placeholder="Enter Admin PIN"
-              value={pinInput}
-              onChange={(e) => setPinInput(e.target.value)}
-              className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-3 text-center text-lg font-mono tracking-widest text-white focus:outline-none focus:border-amber-500"
-            />
+          <form onSubmit={handleUnlock} className="space-y-4 text-left">
+            <div className="space-y-1">
+              <label className="text-[11px] text-zinc-400 font-semibold">Username or Email</label>
+              <input
+                type="text"
+                autoComplete="username"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500"
+              />
+            </div>
 
-            {errorMsg && <p className="text-xs text-red-400 font-semibold">{errorMsg}</p>}
+            <div className="space-y-1">
+              <label className="text-[11px] text-zinc-400 font-semibold">Password</label>
+              <input
+                type="password"
+                autoComplete="current-password"
+                placeholder="Enter admin password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500"
+              />
+            </div>
+
+            {errorMsg && <p className="text-xs text-red-400 font-semibold text-center">{errorMsg}</p>}
 
             <button
               type="submit"
-              className="w-full bg-amber-500 hover:bg-amber-600 text-black font-bold py-3 rounded-xl text-xs transition shadow-lg shadow-amber-500/10"
+              disabled={loading}
+              className="w-full bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-black font-bold py-3 rounded-xl text-xs transition shadow-lg shadow-amber-500/10"
             >
-              Unlock Dashboard
+              {loading ? 'Verifying...' : 'Unlock Dashboard'}
             </button>
           </form>
         </div>

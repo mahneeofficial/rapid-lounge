@@ -197,9 +197,10 @@ function requireStaffAuth(req, res, next) {
   next();
 }
 
+// Production-only: strictly requires cartItems or unitBooking and verifies prices from Supabase.
 async function resolveVerifiedAmount(body) {
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-    return Math.round(Number(body?.amount));
+    throw new Error('Server price verification is unavailable (database credentials missing).');
   }
   if (Array.isArray(body?.cartItems) && body.cartItems.length > 0) {
     const { data: rows } = await axios.get(`${SUPABASE_URL}/rest/v1/menu_items?select=id,price`, {
@@ -223,7 +224,7 @@ async function resolveVerifiedAmount(body) {
         : Math.max(1, Math.min(50, Math.floor(Number(body.unitBooking.seats) || 1)));
     return Math.round(Number(unit.price)) * qty;
   }
-  return Math.round(Number(body?.amount));
+  throw new Error('Unverified payment rejected: cartItems or unitBooking is required.');
 }
 
 process.on('uncaughtException', (err) => console.error('❌ Uncaught Exception:', err));
@@ -367,7 +368,47 @@ app.delete('/api/admin/table/:table', requireAdminSession, smallJson, async (req
   }
 });
 
+// Protected Staff endpoints (works even when RLS blocks browser access to orders/waiters)
 app.get('/api/staff/me', requireStaffAuth, (req, res) => res.json({ staff: req.staff }));
+
+app.get('/api/staff/orders', requireStaffAuth, async (req, res) => {
+  try {
+    const { data } = await axios.get(`${SUPABASE_URL}/rest/v1/orders?select=*&order=id.desc&limit=100`, {
+      headers: sbHeaders(),
+      timeout: 10000,
+    });
+    res.json({ data: data || [] });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to load orders.' });
+  }
+});
+
+app.post('/api/staff/heartbeat', requireStaffAuth, async (req, res) => {
+  if (!req.staff?.id) return res.status(400).json({ error: 'Invalid staff session.' });
+  try {
+    await axios.patch(
+      `${SUPABASE_URL}/rest/v1/waiters?id=eq.${encodeURIComponent(req.staff.id)}`,
+      { is_online: true, last_seen: new Date().toISOString() },
+      { headers: sbHeaders(), timeout: 8000 }
+    );
+    res.json({ ok: true });
+  } catch {
+    res.status(500).json({ error: 'Heartbeat failed.' });
+  }
+});
+
+app.post('/api/staff/logout', requireStaffAuth, async (req, res) => {
+  if (req.staff?.id) {
+    await axios
+      .patch(
+        `${SUPABASE_URL}/rest/v1/waiters?id=eq.${encodeURIComponent(req.staff.id)}`,
+        { is_online: false, last_seen: new Date().toISOString() },
+        { headers: sbHeaders(), timeout: 8000 }
+      )
+      .catch(() => {});
+  }
+  res.json({ ok: true });
+});
 
 app.post('/api/staff/login', loginLimiter, smallJson, async (req, res) => {
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return res.status(503).json({ error: 'Server-side auth is not configured yet.' });
@@ -442,14 +483,21 @@ app.post('/api/stk-push', stkLimiter, smallJson, getAccessToken, async (req, res
     );
     const cid = response.data.CheckoutRequestID;
     if (cid) {
-      setCallbackResult(cid, { status: 'pending', resultCode: null, resultDesc: 'Awaiting M-Pesa PIN', receiptNumber: null, updatedAt: new Date().toISOString() });
+      setCallbackResult(cid, {
+        status: 'pending',
+        expectedAmount: verifiedAmount,
+        resultCode: null,
+        resultDesc: 'Awaiting M-Pesa PIN',
+        receiptNumber: null,
+        updatedAt: new Date().toISOString(),
+      });
     }
     saveIdempotency(idempKey, response.data);
     pushAuditLog({
       event: 'STK_DISPATCH',
       phone: maskPhone(formattedPhone),
       amount: verifiedAmount,
-      serverVerified: Boolean(req.body?.cartItems || req.body?.unitBooking),
+      serverVerified: true,
       checkoutRequestId: cid,
       timestamp: new Date().toISOString(),
     });
@@ -479,7 +527,14 @@ app.post('/api/stk-query', queryLimiter, smallJson, getAccessToken, async (req, 
       { headers: { Authorization: `Bearer ${req.accessToken}` }, timeout: 15000 }
     );
     const code = String(response.data.ResultCode);
-    setCallbackResult(checkoutRequestId, { status: code === '0' ? 'paid' : 'failed', resultCode: code, resultDesc: response.data.ResultDesc, receiptNumber: cached?.receiptNumber || null, updatedAt: new Date().toISOString() });
+    setCallbackResult(checkoutRequestId, {
+      ...cached,
+      status: code === '0' ? 'paid' : 'failed',
+      resultCode: code,
+      resultDesc: response.data.ResultDesc,
+      receiptNumber: cached?.receiptNumber || null,
+      updatedAt: new Date().toISOString(),
+    });
     res.json(response.data);
   } catch (error) {
     if (error.response?.data?.errorCode === '500.001.1001') return res.json({ ResultCode: 'PENDING', ResultDesc: 'Processing on handset.' });
@@ -489,12 +544,49 @@ app.post('/api/stk-query', queryLimiter, smallJson, getAccessToken, async (req, 
 
 app.post('/api/callback', smallJson, (req, res) => {
   const cb = req.body?.Body?.stkCallback;
-  if (cb?.CheckoutRequestID && callbackResults.has(cb.CheckoutRequestID)) {
+  const cid = cb?.CheckoutRequestID;
+  if (cid && callbackResults.has(cid)) {
+    const existing = callbackResults.get(cid);
+    // Replay protection: ignore duplicate callbacks once already marked paid
+    if (existing.status === 'paid') {
+      return res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
+    }
+
     const resultCode = Number(cb.ResultCode);
     const items = Array.isArray(cb.CallbackMetadata?.Item) ? cb.CallbackMetadata.Item : [];
     const receiptNumber = resultCode === 0 ? items.find((i) => i.Name === 'MpesaReceiptNumber')?.Value || null : null;
-    setCallbackResult(cb.CheckoutRequestID, { status: resultCode === 0 ? 'paid' : 'failed', resultCode: String(resultCode), resultDesc: String(cb.ResultDesc || ''), receiptNumber, updatedAt: new Date().toISOString() });
-    pushAuditLog({ event: 'STK_CALLBACK', resultCode, receiptNumber, checkoutRequestId: cb.CheckoutRequestID, timestamp: new Date().toISOString() });
+    const paidAmount = resultCode === 0 ? Number(items.find((i) => i.Name === 'Amount')?.Value || 0) : 0;
+
+    if (resultCode === 0 && Number.isFinite(existing.expectedAmount) && paidAmount < existing.expectedAmount) {
+      setCallbackResult(cid, {
+        ...existing,
+        status: 'failed',
+        resultCode: 'AMOUNT_MISMATCH',
+        resultDesc: `Paid amount (KES ${paidAmount}) is less than expected (KES ${existing.expectedAmount}).`,
+        receiptNumber,
+        updatedAt: new Date().toISOString(),
+      });
+      pushAuditLog({
+        event: 'STK_AMOUNT_MISMATCH',
+        expectedAmount: existing.expectedAmount,
+        paidAmount,
+        receiptNumber,
+        checkoutRequestId: cid,
+        timestamp: new Date().toISOString(),
+      });
+      return res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
+    }
+
+    setCallbackResult(cid, {
+      ...existing,
+      status: resultCode === 0 ? 'paid' : 'failed',
+      resultCode: String(resultCode),
+      resultDesc: String(cb.ResultDesc || ''),
+      receiptNumber,
+      paidAmount,
+      updatedAt: new Date().toISOString(),
+    });
+    pushAuditLog({ event: 'STK_CALLBACK', resultCode, paidAmount, receiptNumber, checkoutRequestId: cid, timestamp: new Date().toISOString() });
   }
   res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
 });
