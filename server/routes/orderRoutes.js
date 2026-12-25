@@ -7,6 +7,46 @@ import { resolveVerifiedAmount } from '../middleware.js';
 const router = express.Router();
 const smallJson = express.json({ limit: '100kb' });
 
+async function loadPaymentRecord(cid) {
+  if (callbackResults.has(cid)) return callbackResults.get(cid);
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return null;
+  try {
+    const { data } = await axios.get(
+      `${SUPABASE_URL}/rest/v1/mpesa_transactions?checkout_request_id=eq.${encodeURIComponent(cid)}&limit=1`,
+      { headers: sbHeaders(), timeout: 5000 }
+    );
+    const row = Array.isArray(data) ? data[0] : null;
+    if (!row) return null;
+    const mapped = {
+      status: row.status,
+      expectedAmount: Number(row.expected_amount || 0),
+      paidAmount: Number(row.paid_amount || 0),
+      resultCode: row.result_code,
+      resultDesc: row.result_desc,
+      receiptNumber: row.receipt_number,
+      orderSaved: Boolean(row.order_saved),
+      ticketCode: row.ticket_code,
+      updatedAt: row.updated_at,
+    };
+    setCallbackResult(cid, mapped);
+    return mapped;
+  } catch {
+    return null;
+  }
+}
+
+async function markPaymentSaved(cid, payment, ticketCode) {
+  setCallbackResult(cid, { ...payment, orderSaved: true, ticketCode });
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return;
+  await axios
+    .patch(
+      `${SUPABASE_URL}/rest/v1/mpesa_transactions?checkout_request_id=eq.${encodeURIComponent(cid)}`,
+      { order_saved: true, ticket_code: ticketCode, updated_at: new Date().toISOString() },
+      { headers: sbHeaders(), timeout: 5000 }
+    )
+    .catch(() => {});
+}
+
 router.post('/api/orders/cash', orderLimiter, smallJson, async (req, res) => {
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
     return res.status(503).json({ error: 'Database service unavailable.' });
@@ -45,7 +85,7 @@ router.post('/api/orders/cash', orderLimiter, smallJson, async (req, res) => {
 
 router.post('/api/orders/confirm', orderLimiter, smallJson, async (req, res) => {
   const checkoutRequestId = String(req.body?.checkoutRequestId || '').trim();
-  const payment = callbackResults.get(checkoutRequestId);
+  const payment = await loadPaymentRecord(checkoutRequestId);
   if (!payment || payment.status !== 'paid') {
     return res.status(402).json({ error: 'Payment has not been verified by M-Pesa.' });
   }
@@ -74,7 +114,7 @@ router.post('/api/orders/confirm', orderLimiter, smallJson, async (req, res) => 
       },
       { headers: sbHeaders(), timeout: 10000 }
     );
-    setCallbackResult(checkoutRequestId, { ...payment, orderSaved: true, ticketCode });
+    await markPaymentSaved(checkoutRequestId, payment, ticketCode);
     pushAuditLog({ event: 'ORDER_MPESA_CONFIRMED', ticketCode, total: payment.expectedAmount, receiptNumber: payment.receiptNumber, timestamp: new Date().toISOString() });
     res.json({ ok: true, ticketCode, total: payment.expectedAmount });
   } catch (error) {
@@ -84,7 +124,7 @@ router.post('/api/orders/confirm', orderLimiter, smallJson, async (req, res) => 
 
 router.post('/api/reservations/confirm', orderLimiter, smallJson, async (req, res) => {
   const checkoutRequestId = String(req.body?.checkoutRequestId || '').trim();
-  const payment = callbackResults.get(checkoutRequestId);
+  const payment = await loadPaymentRecord(checkoutRequestId);
   if (!payment || payment.status !== 'paid') {
     return res.status(402).json({ error: 'Payment has not been verified by M-Pesa.' });
   }
@@ -103,7 +143,7 @@ router.post('/api/reservations/confirm', orderLimiter, smallJson, async (req, re
         customer_name: String(b.customerName || '').trim().slice(0, 80),
         phone: String(b.phone || '').trim().slice(0, 20),
         date: String(b.date || '').slice(0, 20),
-        time: String(b.time || '21:00').slice(0, 10),
+        time: String(b.time || '9:00 PM').slice(0, 10),
         guests: String(b.guests || '').slice(0, 60),
         unit_booked: String(b.unitBooked || '').slice(0, 200),
         total_amount: payment.expectedAmount,
@@ -114,7 +154,7 @@ router.post('/api/reservations/confirm', orderLimiter, smallJson, async (req, re
       },
       { headers: sbHeaders(), timeout: 10000 }
     );
-    setCallbackResult(checkoutRequestId, { ...payment, orderSaved: true, ticketCode });
+    await markPaymentSaved(checkoutRequestId, payment, ticketCode);
     pushAuditLog({ event: 'RESERVATION_CONFIRMED', ticketCode, total: payment.expectedAmount, receiptNumber: payment.receiptNumber, timestamp: new Date().toISOString() });
     res.json({ ok: true, ticketCode });
   } catch (error) {

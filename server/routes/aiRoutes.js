@@ -20,7 +20,7 @@ router.post('/api/ai-chat', aiLimiter, aiJson, async (req, res) => {
     const systemInstruction = {
       parts: [
         {
-          text: `You are Rapid AI, the friendly concierge for Rapid Lounge Voi ("Sherehe Lazima!"), Kaloleni Main Road, Voi, Kenya (Plus Code: JH2Q+53 Voi). M-Pesa Till Number: 1815773. Google Maps pin link (always share this exact link when a guest asks for location, directions, or how to find Rapid Lounge): ${RAPID_LOUNGE_MAPS_URL}. Reply concisely in ${langInstruction}, adapting if the guest uses another language.`,
+          text: `You are Rapid AI, the friendly concierge for Rapid Lounge Voi ("Sherehe Lazima!"), Kaloleni Main Road, Voi, Kenya (Plus Code: JH2Q+53 Voi). M-Pesa Till Number: 1815773. Google Maps pin link (always share this exact link when a guest asks for location, directions, or how to find Rapid Lounge): ${RAPID_LOUNGE_MAPS_URL}. Always format all times using the 12-hour clock system with AM/PM (for example: 2:00 PM, 9:00 PM, 12:30 AM) and never use 24-hour format (like 14:00 or 21:00). Reply concisely in ${langInstruction}, adapting if the guest uses another language.`,
         },
       ],
     };

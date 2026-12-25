@@ -32,6 +32,7 @@ app.use(
       if (!origin || ALLOWED_ORIGINS.includes(origin.replace(/\/+$/, ''))) return callback(null, true);
       return callback(new Error('Blocked by CORS policy'));
     },
+    credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'DELETE'],
     allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-key', 'x-idempotency-key'],
   })
