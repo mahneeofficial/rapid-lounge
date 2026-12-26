@@ -17,12 +17,14 @@ interface Waiter {
 }
 
 const ROLE_LABELS: Record<StaffRole, string> = {
-  waiter: '🛵 Waiter',
-  bartender: '🍹 Bartender',
-  chef: '📋 Kitchen Manager',
-  cashier: '💵 Cashier / Counter',
-  housekeeping: '🛏️ Room Checker / Housekeeping',
+  waiter: 'Waiter',
+  bartender: 'Bartender',
+  chef: 'Kitchen Manager',
+  cashier: 'Cashier / Counter',
+  housekeeping: 'Room Checker / Housekeeping',
 };
+
+const isEncryptedPin = (pin: string) => String(pin || '').startsWith('scrypt:');
 
 export const WaiterDispatchTab: React.FC = () => {
   const [waiters, setWaiters] = useState<Waiter[]>([]);
@@ -32,9 +34,16 @@ export const WaiterDispatchTab: React.FC = () => {
   const [role, setRole] = useState<StaffRole>('waiter');
   const [roleFilter, setRoleFilter] = useState<'all' | StaffRole>('all');
   const [copiedId, setCopiedId] = useState<number | null>(null);
-  const [activeModal, setActiveModal] = useState<{ id: number; action: 'delete' | 'block' } | null>(
-    null
-  );
+
+  const [activeModal, setActiveModal] = useState<{ id: number; action: 'delete' | 'block' } | null>(null);
+  const [resetTarget, setResetTarget] = useState<Waiter | null>(null);
+  const [newPin, setNewPin] = useState('');
+  const [resetSaving, setResetSaving] = useState(false);
+
+  const fetchWaiters = async () => {
+    const { data } = await supabase.from('waiters').select('*').order('id', { ascending: false });
+    if (data) setWaiters(data as Waiter[]);
+  };
 
   useEffect(() => {
     fetchWaiters();
@@ -42,28 +51,18 @@ export const WaiterDispatchTab: React.FC = () => {
     return () => clearInterval(interval);
   }, []);
 
-  const fetchWaiters = async () => {
-    const { data } = await supabase.from('waiters').select('*').order('id', { ascending: false });
-    if (data) setWaiters(data as Waiter[]);
-  };
-
   const formatLastSeen = (lastSeenISO: string, isOnline: boolean) => {
-    if (isOnline) return '🟢 Active Now';
-    if (!lastSeenISO) return '🔴 Inactive (Offline)';
-
-    const diffMs = Date.now() - new Date(lastSeenISO).getTime();
-    const diffMins = Math.floor(diffMs / 60000);
-
-    if (diffMins < 1) return '🔴 Inactive (Just now)';
-    if (diffMins < 60) return `🔴 Last seen ${diffMins}m ago`;
-    const diffHours = Math.floor(diffMins / 60);
-    return `🔴 Last seen ${diffHours}h ago`;
+    if (isOnline) return 'Active Now';
+    if (!lastSeenISO) return 'Inactive (Offline)';
+    const diffMins = Math.floor((Date.now() - new Date(lastSeenISO).getTime()) / 60000);
+    if (diffMins < 1) return 'Inactive (Just now)';
+    if (diffMins < 60) return `Last seen ${diffMins}m ago`;
+    return `Last seen ${Math.floor(diffMins / 60)}h ago`;
   };
 
   const handleCreateWaiter = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !pin.trim()) return;
-
     await supabase.from('waiters').insert([
       {
         name: name.trim(),
@@ -75,7 +74,6 @@ export const WaiterDispatchTab: React.FC = () => {
         is_blocked: false,
       },
     ]);
-
     setName('');
     setBadge('');
     setPin('');
@@ -99,9 +97,26 @@ export const WaiterDispatchTab: React.FC = () => {
     setWaiters((prev) => prev.map((w) => (w.id === id ? { ...w, is_online: false } : w)));
   };
 
+  const handleResetPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetTarget || newPin.trim().length < 4) return;
+    setResetSaving(true);
+    await supabase
+      .from('waiters')
+      .update({ pin: newPin.trim(), is_online: false })
+      .eq('id', resetTarget.id);
+    setResetSaving(false);
+    setResetTarget(null);
+    setNewPin('');
+    fetchWaiters();
+  };
+
   const handleCopyCredentials = async (waiter: Waiter) => {
     const label = ROLE_LABELS[(waiter.role || 'waiter') as StaffRole] || waiter.role || 'waiter';
-    const text = `Rapid Lounge Voi Staff Login\nURL: ${window.location.origin}/#rl-floor-ops-v901\nName: ${waiter.name}\nRole: ${label}\nPIN: ${waiter.pin}`;
+    const pinLine = isEncryptedPin(waiter.pin)
+      ? 'PIN: (Encrypted — ask manager to reset if forgotten)'
+      : `PIN: ${waiter.pin}`;
+    const text = `Rapid Lounge Voi Staff Login\nURL: ${window.location.origin}/#rl-floor-ops-v901\nName: ${waiter.name}\nRole: ${label}\n${pinLine}`;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(waiter.id);
@@ -138,9 +153,8 @@ export const WaiterDispatchTab: React.FC = () => {
     <div className="space-y-6">
       <div className="bg-zinc-950 border border-zinc-800 p-6 rounded-2xl space-y-4">
         <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider">
-          👔 STAFF ROSTER, ROLES &amp; LIVE PRESENCE MONITORING
+          STAFF ROSTER, ROLES &amp; LIVE PRESENCE MONITORING
         </h4>
-
         <form onSubmit={handleCreateWaiter} className="grid grid-cols-1 sm:grid-cols-5 gap-3">
           <input
             type="text"
@@ -168,11 +182,11 @@ export const WaiterDispatchTab: React.FC = () => {
             onChange={(e) => setRole(e.target.value as StaffRole)}
             className="bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2.5 text-xs text-amber-400 font-bold focus:outline-none focus:border-amber-500"
           >
-            <option value="waiter">🛵 Waiter</option>
-            <option value="bartender">🍹 Bartender</option>
-            <option value="chef">📋 Kitchen Manager</option>
-            <option value="cashier">💵 Cashier / Counter</option>
-            <option value="housekeeping">🛏️ Room Checker</option>
+            <option value="waiter">Waiter</option>
+            <option value="bartender">Bartender</option>
+            <option value="chef">Kitchen Manager</option>
+            <option value="cashier">Cashier / Counter</option>
+            <option value="housekeeping">Room Checker</option>
           </select>
           <button
             type="submit"
@@ -208,12 +222,13 @@ export const WaiterDispatchTab: React.FC = () => {
         <div className="divide-y divide-zinc-800">
           {filteredWaiters.map((waiter) => {
             const currentRole = (waiter.role || 'waiter') as StaffRole;
+            const encrypted = isEncryptedPin(waiter.pin);
             return (
               <div
                 key={waiter.id}
                 className="py-3.5 flex flex-col md:flex-row justify-between items-start md:items-center gap-3 text-xs"
               >
-                <div>
+                <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <h6 className="font-bold text-white">{waiter.name}</h6>
                     <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-zinc-900 border border-zinc-800">
@@ -224,11 +239,11 @@ export const WaiterDispatchTab: React.FC = () => {
                     </span>
                   </div>
                   <p className="text-[10px] text-amber-400 font-mono mt-0.5">
-                    {waiter.badge} • PIN: {waiter.pin}
+                    {waiter.badge} • PIN: {encrypted ? '•••• (Encrypted)' : waiter.pin}
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <select
                     value={currentRole}
                     onChange={(e) => handleRoleChange(waiter.id, e.target.value as StaffRole)}
@@ -241,24 +256,31 @@ export const WaiterDispatchTab: React.FC = () => {
                     <option value="cashier">Cashier</option>
                     <option value="housekeeping">Room Checker</option>
                   </select>
-
+                  <button
+                    onClick={() => {
+                      setResetTarget(waiter);
+                      setNewPin('');
+                    }}
+                    className="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-zinc-900 hover:bg-zinc-800 text-amber-400 border border-amber-500/30 transition"
+                    title="Reset login PIN"
+                  >
+                    Reset PIN
+                  </button>
                   {waiter.is_online && (
                     <button
                       onClick={() => handleForceLogout(waiter.id)}
                       className="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/40 transition"
                       title="Force logout this active session"
                     >
-                      ⏏ Force Logout
+                      Force Logout
                     </button>
                   )}
-
                   <button
                     onClick={() => handleCopyCredentials(waiter)}
-                    className="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 transition"
+                    className="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 transition"
                   >
-                    {copiedId === waiter.id ? '✓ Copied!' : '📋 Copy Login'}
+                    {copiedId === waiter.id ? 'Copied!' : 'Copy Login'}
                   </button>
-
                   <button
                     onClick={() => setActiveModal({ id: waiter.id, action: 'block' })}
                     className={`px-3 py-1 rounded-xl text-[10px] font-bold transition ${
@@ -267,9 +289,8 @@ export const WaiterDispatchTab: React.FC = () => {
                         : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
                     }`}
                   >
-                    {waiter.is_blocked ? '🔒 BLOCKED' : '✅ ACTIVE'}
+                    {waiter.is_blocked ? 'BLOCKED' : 'ACTIVE'}
                   </button>
-
                   <button
                     onClick={() => setActiveModal({ id: waiter.id, action: 'delete' })}
                     className="text-zinc-500 hover:text-red-400 text-xs px-2"
@@ -283,6 +304,49 @@ export const WaiterDispatchTab: React.FC = () => {
           })}
         </div>
       </div>
+
+      {resetTarget && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleResetPin}
+            className="w-full max-w-sm bg-zinc-950 border border-zinc-800 rounded-2xl p-5 space-y-4 shadow-2xl"
+          >
+            <div>
+              <h5 className="text-sm font-bold text-white">Reset PIN — {resetTarget.name}</h5>
+              <p className="text-[11px] text-zinc-400 mt-1">
+                Enter a new login PIN (at least 4 digits). Their active session will be logged out.
+              </p>
+            </div>
+            <input
+              type="text"
+              autoFocus
+              placeholder="New PIN (e.g. 4829)"
+              value={newPin}
+              onChange={(e) => setNewPin(e.target.value)}
+              className="w-full bg-zinc-900 border border-zinc-700 rounded-xl px-3 py-2.5 text-xs text-white font-mono focus:outline-none focus:border-amber-500"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setResetTarget(null);
+                  setNewPin('');
+                }}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={resetSaving || newPin.trim().length < 4}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-600 text-black disabled:opacity-40"
+              >
+                {resetSaving ? 'Saving...' : 'Save New PIN'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {activeModal && (
         <CustomModal
