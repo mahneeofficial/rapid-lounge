@@ -15,6 +15,7 @@ import { AdminSettingsTab } from './admin/AdminSettingsTab';
 import { ManagerOpsSuiteTab } from './admin/ManagerOpsSuiteTab';
 import { LoungeProToolsTab } from './admin/LoungeProToolsTab';
 import { BackOfficeSuiteTab } from './admin/BackOfficeSuiteTab';
+import { AiFeedbackTab } from './admin/AiFeedbackTab';
 import { ALL_TABS, type AdminTab } from './admin/manager/navConfig';
 import { useManagerData } from './admin/manager/useManagerData';
 import { ManagerSidebar } from './admin/manager/ManagerSidebar';
@@ -107,6 +108,7 @@ export const ManagerModal: React.FC<ManagerModalProps> = ({
                 {activeTab === 'live' && <LiveSettingsTab />}
                 {activeTab === 'audit' && <AuditReconciliationTab />}
                 {activeTab === 'analytics' && <AnalyticsTab />}
+                {activeTab === 'feedback' && <AiFeedbackTab />}
                 {activeTab === 'settings' && (
                   <AdminSettingsTab
                     userProfile={{

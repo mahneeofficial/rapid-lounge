@@ -135,7 +135,7 @@ export const useMpesaBooking = ({
                 customerName: customerName.trim(),
                 phone: activePhone,
                 date: safeDate,
-                time: activeBookingUnit?.category === 'room' ? '14:00' : '21:00',
+                time: activeBookingUnit?.category === 'room' ? '2:00 PM' : '9:00 PM',
                 guests:
                   activeBookingUnit?.category === 'table'
                     ? `${seatsToBook} Seats`

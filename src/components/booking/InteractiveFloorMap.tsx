@@ -59,8 +59,8 @@ export const InteractiveFloorMap: React.FC<InteractiveFloorMapProps> = ({
           Loading live venue blueprint...
         </p>
       ) : units.length === 0 ? (
-        <p className="text-xs text-zinc-500 font-mono text-center py-6">
-          No tables or rooms published yet. Add them in Admin → Tables & Rooms.
+        <p className="text-xs text-zinc-400 font-mono text-center py-6">
+          No tables or rooms are currently available for online selection. Please check back shortly or contact our VIP host.
         </p>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">

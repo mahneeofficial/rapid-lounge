@@ -13,6 +13,7 @@ export type AdminTab =
   | 'live'
   | 'audit'
   | 'analytics'
+  | 'feedback'
   | 'settings';
 
 export interface NavItem {
@@ -54,6 +55,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: 'backoffice', icon: '🗂️', label: 'Back-Office' },
       { id: 'audit', icon: '📑', label: 'Shift Closing' },
       { id: 'analytics', icon: '📊', label: 'Peak Heatmap' },
+      { id: 'feedback', icon: '⭐', label: 'AI Feedback' },
       { id: 'settings', icon: '⚙️', label: 'Settings & 2FA' },
     ],
   },
