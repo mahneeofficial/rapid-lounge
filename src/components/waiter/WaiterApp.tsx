@@ -29,7 +29,7 @@ interface WaiterSession {
   sessionToken: string;
 }
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 const VALID_ROLES: StaffRole[] = ['waiter', 'bartender', 'chef', 'cashier', 'housekeeping'];
 
 const ROLE_META: Record<StaffRole, { icon: string; title: string; subtitle: string }> = {
