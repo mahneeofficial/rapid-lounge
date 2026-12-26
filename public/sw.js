@@ -7,24 +7,65 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('push', (event) => {
-  let data = { title: 'Rapid Lounge Voi', body: 'New live update!' };
+  let data = {
+    title: 'Rapid Lounge Voi',
+    body: 'New live update!',
+    url: '/',
+    tag: 'rapid-lounge-general',
+    requireInteraction: false,
+  };
+
   try {
-    if (event.data) data = event.data.json();
+    if (event.data) {
+      const parsed = event.data.json();
+      data = { ...data, ...parsed };
+    }
   } catch {
-    data.body = event.data ? event.data.text() : data.body;
+    if (event.data) data.body = event.data.text();
   }
 
   event.waitUntil(
     self.registration.showNotification(data.title, {
       body: data.body,
-      icon: '/src/assets/logo.png',
-      badge: '/src/assets/logo.png',
+      icon: '/logo.png',
+      badge: '/logo.png',
+      tag: data.tag,
+      renotify: true,
+      requireInteraction: Boolean(data.requireInteraction),
       vibrate: [150, 80, 150],
+      data: { url: data.url || '/' },
+      actions: [
+        { action: 'open', title: 'Open' },
+        { action: 'dismiss', title: 'Dismiss' },
+      ],
     })
   );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  event.waitUntil(self.clients.openWindow('/'));
+  if (event.action === 'dismiss') return;
+
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if (client.url.includes(self.location.origin) && 'focus' in client) {
+          client.focus();
+          if ('navigate' in client && targetUrl !== '/') {
+            client.navigate(targetUrl).catch(() => {});
+          }
+          return;
+        }
+      }
+      return self.clients.openWindow(targetUrl);
+    })
+  );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });

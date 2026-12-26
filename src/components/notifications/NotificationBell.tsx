@@ -3,37 +3,18 @@ import {
   NOTIFICATION_DEFAULTS,
   type CustomerNotificationItem,
 } from './notificationCatalog';
+import {
+  SOUND_PRESETS,
+  getSavedSoundPreset,
+  saveSoundPreset,
+  getSavedSoundEnabled,
+  saveSoundEnabled,
+  playNotificationSound,
+  type SoundPresetId,
+} from '../../utils/notificationSounds';
 
 const STORAGE_KEY = 'rl_guest_notifications_v1';
-const PREFS_KEY = 'rl_guest_notify_prefs_v1';
-
-interface NotifyPrefs {
-  enabled: boolean;
-  soundEnabled: boolean;
-}
-
-const playChime = (tone: CustomerNotificationItem['tone']) => {
-  try {
-    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(
-      tone === 'success' ? 660 : tone === 'live' ? 740 : tone === 'warning' ? 420 : 520,
-      ctx.currentTime
-    );
-    gain.gain.setValueAtTime(0.08, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.26);
-  } catch {
-    // Browser blocked autoplay before interaction
-  }
-};
+const ENABLED_KEY = 'rl_guest_notify_enabled_v1';
 
 export const NotificationBell: React.FC = () => {
   const [open, setOpen] = useState(false);
@@ -46,32 +27,46 @@ export const NotificationBell: React.FC = () => {
       return [];
     }
   });
-  const [prefs, setPrefs] = useState<NotifyPrefs>(() => {
+  const [alertsEnabled, setAlertsEnabled] = useState<boolean>(() => {
     try {
-      const saved = localStorage.getItem(PREFS_KEY);
-      if (saved) return JSON.parse(saved) as NotifyPrefs;
+      const saved = localStorage.getItem(ENABLED_KEY);
+      return saved === null ? true : saved === 'true';
     } catch {
-      // Ignore storage errors
+      return true;
     }
-    return { enabled: true, soundEnabled: true };
   });
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => getSavedSoundEnabled());
+  const [soundPreset, setSoundPreset] = useState<SoundPresetId>(() => getSavedSoundPreset());
   const [permState, setPermState] = useState<NotificationPermission | 'unsupported'>(() =>
     typeof window !== 'undefined' && 'Notification' in window
       ? Notification.permission
       : 'unsupported'
   );
 
-  const prefsRef = useRef(prefs);
-  prefsRef.current = prefs;
+  const alertsEnabledRef = useRef(alertsEnabled);
+  const soundEnabledRef = useRef(soundEnabled);
+  const soundPresetRef = useRef(soundPreset);
+  alertsEnabledRef.current = alertsEnabled;
+  soundEnabledRef.current = soundEnabled;
+  soundPresetRef.current = soundPreset;
+
   const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     try {
-      localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+      localStorage.setItem(ENABLED_KEY, String(alertsEnabled));
     } catch {
       // Ignore storage errors
     }
-  }, [prefs]);
+  }, [alertsEnabled]);
+
+  useEffect(() => {
+    saveSoundEnabled(soundEnabled);
+  }, [soundEnabled]);
+
+  useEffect(() => {
+    saveSoundPreset(soundPreset);
+  }, [soundPreset]);
 
   useEffect(() => {
     try {
@@ -84,13 +79,15 @@ export const NotificationBell: React.FC = () => {
   useEffect(() => {
     const onNotify = (e: Event) => {
       const item = (e as CustomEvent<CustomerNotificationItem>).detail;
-      if (!item || !prefsRef.current.enabled) return;
+      if (!item || !alertsEnabledRef.current) return;
 
       setItems((prev) => [item, ...prev].slice(0, 40));
       setToast(item);
       setTimeout(() => setToast((t) => (t?.id === item.id ? null : t)), 5000);
 
-      if (prefsRef.current.soundEnabled) playChime(item.tone);
+      if (soundEnabledRef.current) {
+        playNotificationSound(soundPresetRef.current);
+      }
 
       if (
         document.hidden &&
@@ -102,6 +99,7 @@ export const NotificationBell: React.FC = () => {
           new Notification(item.title, {
             body: item.message,
             icon: '/logo.png',
+            badge: '/logo.png',
           });
         } catch {
           // Ignore Notification API errors
@@ -130,7 +128,6 @@ export const NotificationBell: React.FC = () => {
   };
 
   const unreadCount = items.filter((i) => !i.read).length;
-
   const markAllRead = () => setItems((prev) => prev.map((i) => ({ ...i, read: true })));
   const clearAll = () => setItems([]);
 
@@ -143,9 +140,9 @@ export const NotificationBell: React.FC = () => {
         className="relative bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 p-2.5 rounded-xl text-zinc-200 transition flex items-center justify-center"
       >
         <span className="text-sm leading-none">
-          {!prefs.enabled ? '🔕' : prefs.soundEnabled ? '🔔' : '🔕'}
+          {!alertsEnabled ? '🔕' : soundEnabled ? '🔔' : '🔕'}
         </span>
-        {prefs.enabled && unreadCount > 0 && (
+        {alertsEnabled && unreadCount > 0 && (
           <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-black text-[10px] font-black flex items-center justify-center">
             {unreadCount > 9 ? '9+' : unreadCount}
           </span>
@@ -178,30 +175,58 @@ export const NotificationBell: React.FC = () => {
             <div className="grid grid-cols-2 gap-1.5 text-[10px] font-bold">
               <button
                 type="button"
-                onClick={() => setPrefs((p) => ({ ...p, enabled: !p.enabled }))}
+                onClick={() => setAlertsEnabled((prev) => !prev)}
                 className={`py-1.5 rounded-lg border transition ${
-                  prefs.enabled
+                  alertsEnabled
                     ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40'
                     : 'bg-zinc-900 text-zinc-400 border-zinc-800'
                 }`}
               >
-                {prefs.enabled ? 'Alerts: ON' : 'Alerts: OFF'}
+                {alertsEnabled ? 'Alerts: ON' : 'Alerts: OFF'}
               </button>
               <button
                 type="button"
-                disabled={!prefs.enabled}
-                onClick={() => setPrefs((p) => ({ ...p, soundEnabled: !p.soundEnabled }))}
+                disabled={!alertsEnabled}
+                onClick={() => setSoundEnabled((prev) => !prev)}
                 className={`py-1.5 rounded-lg border transition disabled:opacity-40 ${
-                  prefs.soundEnabled
+                  soundEnabled
                     ? 'bg-amber-500/15 text-amber-400 border-amber-500/40'
                     : 'bg-zinc-900 text-zinc-400 border-zinc-800'
                 }`}
               >
-                {prefs.soundEnabled ? 'Sound: ON' : 'Sound: Muted'}
+                {soundEnabled ? 'Sound: ON' : 'Sound: Muted'}
               </button>
             </div>
 
-            {permState === 'default' && prefs.enabled && (
+            {alertsEnabled && soundEnabled && (
+              <div className="flex gap-1.5">
+                <select
+                  value={soundPreset}
+                  onChange={(e) => {
+                    const next = e.target.value as SoundPresetId;
+                    setSoundPreset(next);
+                    playNotificationSound(next);
+                  }}
+                  aria-label="Notification Sound"
+                  className="flex-1 bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1 text-[10px] font-bold text-zinc-200 focus:outline-none focus:border-amber-500"
+                >
+                  {SOUND_PRESETS.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.label} ({preset.duration})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => playNotificationSound(soundPreset)}
+                  className="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] font-bold text-amber-400"
+                >
+                  Test
+                </button>
+              </div>
+            )}
+
+            {permState === 'default' && alertsEnabled && (
               <button
                 type="button"
                 onClick={requestBrowserPermission}
@@ -243,7 +268,7 @@ export const NotificationBell: React.FC = () => {
         </div>
       )}
 
-      {toast && prefs.enabled && (
+      {toast && alertsEnabled && (
         <div className="fixed bottom-5 right-4 z-50 max-w-xs w-[calc(100vw-2rem)] bg-zinc-950 border border-amber-500/50 rounded-2xl p-3.5 shadow-2xl flex items-start gap-2.5">
           <span className="text-lg leading-none">
             {NOTIFICATION_DEFAULTS[toast.key]?.icon || '🔔'}
