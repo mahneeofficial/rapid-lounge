@@ -21,6 +21,7 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
 }) => {
   const c = useMenuCheckout(cart);
   const [mode, setMode] = useState<'single' | 'group' | 'tab'>('single');
+  const [qrTableDetected, setQrTableDetected] = useState<string | null>(null);
   const [extras, setExtras] = useState({
     tipAmount: 0,
     promoCode: null as string | null,
@@ -32,13 +33,27 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
   const [tabMsg, setTabMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [tabLoading, setTabLoading] = useState(false);
 
+  // Table-Specific QR Auto-Fill: reads ?table=DJ-04 or ?t=DJ-04
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const scanned = (params.get('table') || params.get('t') || '').trim().toUpperCase().slice(0, 30);
+      if (scanned) {
+        setQrTableDetected(scanned);
+        if (!c.tableNumber.trim()) {
+          c.setTableNumber(scanned);
+        }
+      }
+    } catch {
+      // Ignore URL parse errors
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     setExtras((prev) => {
       const discounted = Math.max(0, c.cartTotal - prev.discountAmount);
-      return {
-        ...prev,
-        finalPayable: discounted + prev.tipAmount,
-      };
+      return { ...prev, finalPayable: discounted + prev.tipAmount };
     });
   }, [c.cartTotal]);
 
@@ -146,6 +161,13 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
           </span>
         </div>
 
+        {qrTableDetected && !c.orderSubmitted && (
+          <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-2 flex items-center justify-between text-[11px] font-mono">
+            <span className="text-emerald-400 font-bold">📍 QR Table: {qrTableDetected}</span>
+            <span className="text-emerald-300/80 text-[10px]">Auto-filled</span>
+          </div>
+        )}
+
         {c.orderSubmitted ? (
           <OrderSuccessCard
             orderSubmitted={c.orderSubmitted}
@@ -195,9 +217,7 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
               <div className="space-y-1 text-xs">
                 <div className="flex justify-between items-center font-bold">
                   <span className="text-zinc-400">Total Payable:</span>
-                  <span className="text-amber-400 font-mono text-base">
-                    {formatPrice(effectiveTotal)}
-                  </span>
+                  <span className="text-amber-400 font-mono text-base">{formatPrice(effectiveTotal)}</span>
                 </div>
                 {(extras.discountAmount > 0 || extras.tipAmount > 0) && (
                   <p className="text-[10px] font-mono text-zinc-400 text-right">
