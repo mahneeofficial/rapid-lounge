@@ -158,7 +158,6 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
       .update({ status_text: clean })
       .eq('id', 1);
     if (error) {
-      // Fallback insert/upsert if row 1 does not exist yet
       await supabase.from('lounge_status').upsert([{ id: 1, status_text: clean }]);
     }
     window.dispatchEvent(new CustomEvent('rl-vibe-change', { detail: clean }));
@@ -184,7 +183,6 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
     };
     localStorage.setItem(ADMIN_SETTINGS_STORAGE_KEY, JSON.stringify(prefs));
 
-    // Push custom vibe banner straight to live Supabase navbar source
     await syncLiveVibeBanner(vibeText);
 
     const payload: Record<string, unknown> = { email, phone, avatar_url: avatarUrl, totp_enabled: totpEnabled };
@@ -225,7 +223,16 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
 
   const handleActivate2fa = async () => {
     setTotpFeedback(null);
-    const valid = await verifyTotpCode(pendingSecret, verifyInput);
+    const cleanCode = verifyInput.replace(/\D/g, '');
+    if (cleanCode.length !== 6) {
+      setTotpFeedback({
+        type: 'error',
+        text: 'Please enter the 6-digit code from your Authenticator app first.',
+      });
+      return;
+    }
+
+    const valid = await verifyTotpCode(pendingSecret, cleanCode);
     if (!valid) {
       setTotpFeedback({
         type: 'error',

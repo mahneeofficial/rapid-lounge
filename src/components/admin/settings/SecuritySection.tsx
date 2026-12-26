@@ -172,36 +172,37 @@ export const SecuritySection: React.FC<SecuritySectionProps> = ({
                 </div>
               </div>
 
-              <div className="space-y-1 pt-1">
+              <div className="space-y-2 pt-1">
                 <p className="text-[10px] font-bold text-zinc-300 uppercase font-mono">
                   Step 2: 6-digit code:
                 </p>
-                <div className="flex gap-1.5 sm:gap-2">
-                  <input
-                    type="text"
-                    maxLength={6}
-                    placeholder="123456"
-                    value={verifyInput}
-                    onChange={(e) => setVerifyInput(e.target.value)}
-                    className="flex-1 bg-zinc-950 border border-zinc-700 rounded-lg sm:rounded-xl px-2.5 sm:px-3 py-1.5 sm:py-2.5 text-center font-mono text-sm sm:text-base tracking-[0.25em] sm:tracking-[0.35em] text-white focus:outline-none focus:border-amber-500"
-                  />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  placeholder="123456"
+                  value={verifyInput}
+                  onChange={(e) => setVerifyInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  className="w-full bg-zinc-950 border border-zinc-700 rounded-lg sm:rounded-xl px-2.5 sm:px-3 py-2 sm:py-2.5 text-center font-mono text-sm sm:text-base tracking-[0.25em] sm:tracking-[0.35em] text-white focus:outline-none focus:border-amber-500"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={onCancelSetup}
+                    className="bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 font-bold px-3 sm:px-4 py-2 sm:py-2.5 rounded-lg sm:rounded-xl text-[11px] sm:text-xs transition whitespace-nowrap"
+                  >
+                    ← Cancel &amp; Go Back
+                  </button>
                   <button
                     type="button"
                     onClick={onActivate2fa}
-                    className="bg-emerald-500 hover:bg-emerald-600 text-black font-bold px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg sm:rounded-xl text-[11px] sm:text-xs transition whitespace-nowrap"
+                    className="bg-emerald-500 hover:bg-emerald-600 text-black font-bold px-3 sm:px-4 py-2 sm:py-2.5 rounded-lg sm:rounded-xl text-[11px] sm:text-xs transition whitespace-nowrap"
                   >
-                    Verify
+                    Verify &amp; Enable
                   </button>
                 </div>
               </div>
-
-              <button
-                type="button"
-                onClick={onCancelSetup}
-                className="text-[10px] sm:text-[11px] text-zinc-400 hover:text-white underline"
-              >
-                Cancel setup
-              </button>
             </div>
           </div>
         </div>
