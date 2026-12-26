@@ -10,6 +10,7 @@ import orderRoutes from './server/routes/orderRoutes.js';
 import groupPayRoutes from './server/routes/groupPayRoutes.js';
 import paymentExtrasRoutes from './server/routes/paymentExtrasRoutes.js';
 import aiRoutes from './server/routes/aiRoutes.js';
+import pushRoutes from './server/routes/pushRoutes.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -55,6 +56,7 @@ app.use(orderRoutes);
 app.use(groupPayRoutes);
 app.use(paymentExtrasRoutes);
 app.use(aiRoutes);
+app.use(pushRoutes);
 
 app.use((err, req, res, _next) => {
   if (err?.message === 'Blocked by CORS policy') return res.status(403).json({ error: 'Origin not allowed.' });
