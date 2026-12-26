@@ -10,7 +10,7 @@ import {
   maskPhone,
 } from '../config.js';
 import { orderLimiter, pushAuditLog } from '../store.js';
-import { resolveVerifiedAmount, requireStaffAuth, requireAdminAuth } from '../middleware.js';
+import { resolveVerifiedAmount, requireStaffAuth, requireAdminSession } from '../middleware.js';
 
 const router = express.Router();
 const smallJson = express.json({ limit: '64kb' });
@@ -328,7 +328,7 @@ router.get('/api/staff/tabs', requireStaffAuth, async (req, res) => {
 });
 
 // 6. Admin-only: void or force-close a tab (prevents staff collusion / unlogged voids)
-router.patch('/api/admin/tabs/:id/status', requireAdminAuth, smallJson, async (req, res) => {
+router.patch('/api/admin/tabs/:id/status', requireAdminSession, smallJson, async (req, res) => {
   if (!ensureSupabase(res)) return;
   const id = String(req.params.id || '').trim();
   const nextStatus = String(req.body?.status || '').trim().toLowerCase();

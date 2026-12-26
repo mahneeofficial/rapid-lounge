@@ -1,5 +1,4 @@
-import React, { useEffect, useState } from 'react';
-import { supabase } from '../../supabaseClient';
+import React, { useEffect, useState, useCallback } from 'react';
 
 interface AiFeedbackRow {
   id: number;
@@ -8,6 +7,8 @@ interface AiFeedbackRow {
   source: string;
   created_at: string;
 }
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
 
 const formatCreatedAt = (iso: string): string => {
   try {
@@ -29,26 +30,29 @@ export const AiFeedbackTab: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadFeedback = async () => {
+  const loadFeedback = useCallback(async () => {
     setLoading(true);
     setError(null);
-    const { data, error: sbErr } = await supabase
-      .from('ai_feedback')
-      .select('id, rating, comment, source, created_at')
-      .order('created_at', { ascending: false })
-      .limit(100);
-
-    if (sbErr) {
-      setError('Could not load AI feedback (check admin permissions / RLS).');
-    } else {
-      setRows((data || []) as AiFeedbackRow[]);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/admin/ai-feedback`, {
+        credentials: 'include',
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(json?.error || 'Could not load AI feedback.');
+      } else {
+        setRows(Array.isArray(json?.data) ? json.data : []);
+      }
+    } catch {
+      setError('Server offline while loading AI feedback.');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
-  };
+  }, []);
 
   useEffect(() => {
     loadFeedback();
-  }, []);
+  }, [loadFeedback]);
 
   const averageRating =
     rows.length > 0

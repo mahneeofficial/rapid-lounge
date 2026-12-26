@@ -8,6 +8,7 @@ import {
   sbHeaders,
 } from '../config.js';
 import { aiLimiter, pushAuditLog } from '../store.js';
+import { requireAdminSession } from '../middleware.js';
 
 const router = express.Router();
 const aiJson = express.json({ limit: '5mb' });
@@ -93,6 +94,23 @@ router.post('/api/ai-feedback', aiLimiter, feedbackJson, async (req, res) => {
   } catch (error) {
     console.error('AI Feedback Error:', error.response?.data || error.message);
     res.status(500).json({ error: 'Could not save feedback right now.' });
+  }
+});
+
+router.get('/api/admin/ai-feedback', requireAdminSession, async (req, res) => {
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    return res.status(503).json({ error: 'Database credentials missing on server.' });
+  }
+
+  try {
+    const { data } = await axios.get(
+      `${SUPABASE_URL}/rest/v1/ai_feedback?select=id,rating,comment,source,created_at&order=created_at.desc&limit=100`,
+      { headers: sbHeaders(), timeout: 8000 }
+    );
+    res.json({ data: Array.isArray(data) ? data : [] });
+  } catch (error) {
+    console.error('Admin AI Feedback Error:', error.response?.data || error.message);
+    res.status(500).json({ error: 'Could not load AI feedback.' });
   }
 });
 
