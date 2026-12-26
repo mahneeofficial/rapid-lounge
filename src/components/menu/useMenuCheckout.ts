@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CartItem } from './types';
+import { emitCustomerNotification } from '../notifications/notificationCatalog';
 
 export interface SubmittedOrder {
   ticketCode: string;
@@ -28,7 +29,7 @@ export const useMenuCheckout = (cart: CartItem[]) => {
   const pollTimerRef = useRef<number | null>(null);
   const inFlightRef = useRef(false);
 
-  const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+  const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
   const cartTotal = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
 
   const stopPolling = () => {
@@ -85,12 +86,18 @@ export const useMenuCheckout = (cart: CartItem[]) => {
           setSubmitError(data?.error || 'Could not dispatch cash order.');
           return;
         }
+        const finalCode = data.ticketCode || ticketCode;
+        const finalTotal = data.total || cartTotal;
         setOrderSubmitted({
-          ticketCode: data.ticketCode || ticketCode,
+          ticketCode: finalCode,
           method: 'cash',
-          total: data.total || cartTotal,
+          total: finalTotal,
           table: tableNumber.trim(),
         });
+        emitCustomerNotification(
+          'order_received',
+          `Cash order ${finalCode} sent to the bar for ${tableNumber.trim()}. Pay KES ${Number(finalTotal).toLocaleString()} on delivery.`
+        );
       } catch {
         inFlightRef.current = false;
         setSubmitting(false);
@@ -130,11 +137,16 @@ export const useMenuCheckout = (cart: CartItem[]) => {
         setSubmitError(reason);
         setStkStatusMsg(null);
         setSubmitting(false);
+        emitCustomerNotification('payment_failed', reason);
         return;
       }
 
       const checkoutReqId = data.CheckoutRequestID;
       setStkStatusMsg('Prompt sent! Enter your M-Pesa PIN on your phone to confirm payment...');
+      emitCustomerNotification(
+        'mpesa_stk_sent',
+        `Check ${phone.trim()} and enter your M-Pesa PIN for KES ${cartTotal.toLocaleString()}.`
+      );
       let attempts = 0;
 
       pollTimerRef.current = window.setInterval(async () => {
@@ -154,7 +166,9 @@ export const useMenuCheckout = (cart: CartItem[]) => {
               inFlightRef.current = false;
               setSubmitting(false);
               setStkStatusMsg(null);
-              setSubmitError('Payment timed out before M-Pesa PIN was entered.');
+              const timeoutMsg = 'Payment timed out before M-Pesa PIN was entered.';
+              setSubmitError(timeoutMsg);
+              emitCustomerNotification('payment_failed', timeoutMsg);
             }
             return;
           }
@@ -178,14 +192,22 @@ export const useMenuCheckout = (cart: CartItem[]) => {
             setSubmitting(false);
             setStkStatusMsg(null);
             if (confirmRes.ok) {
+              const finalCode = confirmData.ticketCode || ticketCode;
+              const finalTotal = confirmData.total || cartTotal;
               setOrderSubmitted({
-                ticketCode: confirmData.ticketCode || ticketCode,
+                ticketCode: finalCode,
                 method: 'mpesa',
-                total: confirmData.total || cartTotal,
+                total: finalTotal,
                 table: tableNumber.trim(),
               });
+              emitCustomerNotification(
+                'payment_verified',
+                `Payment received! Order ${finalCode} (KES ${Number(finalTotal).toLocaleString()}) sent to the bar for ${tableNumber.trim()}.`
+              );
             } else {
-              setSubmitError(confirmData?.error || 'Could not save verified order.');
+              const errMsg = confirmData?.error || 'Could not save verified order.';
+              setSubmitError(errMsg);
+              emitCustomerNotification('payment_failed', errMsg);
             }
             return;
           }
@@ -194,14 +216,18 @@ export const useMenuCheckout = (cart: CartItem[]) => {
           inFlightRef.current = false;
           setSubmitting(false);
           setStkStatusMsg(null);
-          setSubmitError(queryData.ResultDesc || 'Payment was cancelled or declined on M-Pesa.');
+          const failMsg = queryData.ResultDesc || 'Payment was cancelled or declined on M-Pesa.';
+          setSubmitError(failMsg);
+          emitCustomerNotification('payment_failed', failMsg);
         } catch {
           if (attempts >= 20) {
             stopPolling();
             inFlightRef.current = false;
             setSubmitting(false);
             setStkStatusMsg(null);
-            setSubmitError('Could not confirm M-Pesa payment status. Order was NOT dispatched.');
+            const netErr = 'Could not confirm M-Pesa payment status. Order was NOT dispatched.';
+            setSubmitError(netErr);
+            emitCustomerNotification('payment_failed', netErr);
           }
         }
       }, 3000);

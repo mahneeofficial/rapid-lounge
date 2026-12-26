@@ -1,4 +1,5 @@
 import { useRef, useState, useEffect } from 'react';
+import { emitCustomerNotification } from '../notifications/notificationCatalog';
 
 interface UseMpesaBookingParams {
   activeBookingUnit: any | null;
@@ -54,7 +55,7 @@ export const useMpesaBooking = ({
 
   const pollTimerRef = useRef<number | null>(null);
   const inFlightRef = useRef(false);
-  const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+  const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 
   const stopPolling = () => {
     if (pollTimerRef.current !== null) {
@@ -108,10 +109,15 @@ export const useMpesaBooking = ({
         inFlightRef.current = false;
         setErrorMessage(detailedReason);
         setPaymentStep('error');
+        emitCustomerNotification('payment_failed', detailedReason);
         return;
       }
 
       const checkoutReqId = data.CheckoutRequestID;
+      emitCustomerNotification(
+        'mpesa_stk_sent',
+        `Check ${activePhone} and enter your M-Pesa PIN for KES ${totalPayable.toLocaleString()}.`
+      );
       let attempts = 0;
 
       pollTimerRef.current = window.setInterval(async () => {
@@ -129,10 +135,11 @@ export const useMpesaBooking = ({
             if (attempts >= 20) {
               stopPolling();
               inFlightRef.current = false;
-              setErrorMessage(
-                'M-Pesa is still processing or timed out before PIN entry. Check your M-Pesa SMS before retrying.'
-              );
+              const timeoutMsg =
+                'M-Pesa is still processing or timed out before PIN entry. Check your M-Pesa SMS before retrying.';
+              setErrorMessage(timeoutMsg);
               setPaymentStep('error');
+              emitCustomerNotification('payment_failed', timeoutMsg);
             }
             return;
           }
@@ -160,25 +167,36 @@ export const useMpesaBooking = ({
             const confirmData = await confirmRes.json().catch(() => ({}));
             inFlightRef.current = false;
             if (!confirmRes.ok) {
-              setErrorMessage(confirmData?.error || 'Could not confirm reservation.');
+              const errMsg = confirmData?.error || 'Could not confirm reservation.';
+              setErrorMessage(errMsg);
               setPaymentStep('error');
+              emitCustomerNotification('payment_failed', errMsg);
               return;
             }
             setShowPaymentModal(false);
+            const isRoom = activeBookingUnit?.category === 'room';
+            emitCustomerNotification(
+              isRoom ? 'room_booking_confirmed' : 'vip_booth_confirmed',
+              `${activeBookingUnit?.name} confirmed for ${safeDate}. Ticket: ${confirmData.ticketCode}`
+            );
             onSuccess(confirmData.ticketCode);
             return;
           }
 
           stopPolling();
           inFlightRef.current = false;
-          setErrorMessage(queryData.ResultDesc || 'Payment cancelled or declined on M-Pesa.');
+          const failMsg = queryData.ResultDesc || 'Payment cancelled or declined on M-Pesa.';
+          setErrorMessage(failMsg);
           setPaymentStep('error');
+          emitCustomerNotification('payment_failed', failMsg);
         } catch {
           if (attempts >= 20) {
             stopPolling();
             inFlightRef.current = false;
-            setErrorMessage('Could not confirm M-Pesa payment status.');
+            const netMsg = 'Could not confirm M-Pesa payment status.';
+            setErrorMessage(netMsg);
             setPaymentStep('error');
+            emitCustomerNotification('payment_failed', netMsg);
           }
         }
       }, 3000);
