@@ -88,6 +88,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
             onCancelSetup={() => {
               s.setSetupStep('idle');
               s.setPendingSecret('');
+              s.setVerifyInput('');
               s.setTotpFeedback(null);
             }}
             onDisable2fa={s.handleDisable2fa}
