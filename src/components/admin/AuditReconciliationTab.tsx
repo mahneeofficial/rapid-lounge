@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../../supabaseClient';
 
-const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 
 interface WaiterShiftSummary {
   id: number;
@@ -27,7 +27,17 @@ interface AuditLogEntry {
 export const AuditReconciliationTab: React.FC = () => {
   const [view, setView] = useState<'shifts' | 'logs'>('shifts');
   const [shiftSummaries, setShiftSummaries] = useState<WaiterShiftSummary[]>([]);
-  const [closedIds, setClosedIds] = useState<number[]>([]);
+  const [closedIds, setClosedIds] = useState<number[]>(() => {
+    try {
+      const saved = localStorage.getItem('rl_closed_shifts_today');
+      const parsed = saved ? JSON.parse(saved) : null;
+      const today = new Date().toISOString().slice(0, 10);
+      return parsed?.date === today && Array.isArray(parsed.ids) ? parsed.ids : [];
+    } catch {
+      return [];
+    }
+  });
+  const [confirmTarget, setConfirmTarget] = useState<WaiterShiftSummary | null>(null);
   const [notice, setNotice] = useState<string>('');
   const [loading, setLoading] = useState(true);
 
@@ -35,6 +45,16 @@ export const AuditReconciliationTab: React.FC = () => {
   const [logsLoading, setLogsLoading] = useState(false);
   const [logsError, setLogsError] = useState('');
   const [logSearch, setLogSearch] = useState('');
+
+  const persistClosedIds = (nextIds: number[]) => {
+    setClosedIds(nextIds);
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      localStorage.setItem('rl_closed_shifts_today', JSON.stringify({ date: today, ids: nextIds }));
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   const calculateLiveShifts = useCallback(async () => {
     setLoading(true);
@@ -70,8 +90,14 @@ export const AuditReconciliationTab: React.FC = () => {
     setLogsError('');
     try {
       const res = await fetch(`${API_BASE}/api/audit-logs`, { credentials: 'include' });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || 'Could not load audit logs.');
+      const text = await res.text();
+      let json: any = {};
+      try {
+        json = JSON.parse(text);
+      } catch {
+        throw new Error('Backend did not return JSON. Verify VITE_API_BASE_URL and that your server is awake.');
+      }
+      if (!res.ok) throw new Error(json?.error || 'Could not load audit logs (log in again if session expired).');
       setLogs(Array.isArray(json.logs) ? json.logs : []);
     } catch (err: any) {
       setLogsError(err?.message || 'Audit log endpoint unavailable.');
@@ -88,25 +114,24 @@ export const AuditReconciliationTab: React.FC = () => {
     if (view === 'logs') fetchAuditLogs();
   }, [view, fetchAuditLogs]);
 
-  const handleCloseShift = async (shift: WaiterShiftSummary) => {
-    const today = new Date().toISOString().slice(0, 10);
-    await supabase
-      .from('shift_checklists')
-      .insert([
-        {
-          shift_date: today,
-          staff_name: shift.name,
-          notes: `Shift audited & closed. Orders: ${shift.deliveredCount}/${shift.claimedCount}, Total: KES ${shift.totalSettlements}`,
-          completed: true,
-        },
-      ])
-      .then(() => {}, () => {});
-
-    setClosedIds((prev) => (prev.includes(shift.id) ? prev : [...prev, shift.id]));
+  const handleConfirmCloseShift = () => {
+    if (!confirmTarget) return;
+    const nextIds = closedIds.includes(confirmTarget.id)
+      ? closedIds
+      : [...closedIds, confirmTarget.id];
+    persistClosedIds(nextIds);
     setNotice(
-      `Shift closed for ${shift.name} — KES ${shift.totalSettlements.toLocaleString()} reconciled (${shift.deliveredCount} delivered orders).`
+      `Shift closed for ${confirmTarget.name} — KES ${confirmTarget.totalSettlements.toLocaleString()} reconciled (${confirmTarget.deliveredCount} delivered).`
     );
+    setConfirmTarget(null);
     setTimeout(() => setNotice(''), 5000);
+  };
+
+  const handleReopenShift = (shift: WaiterShiftSummary) => {
+    const nextIds = closedIds.filter((id) => id !== shift.id);
+    persistClosedIds(nextIds);
+    setNotice(`Shift reopened for ${shift.name}.`);
+    setTimeout(() => setNotice(''), 4000);
   };
 
   const filteredLogs = logs.filter((entry) => {
@@ -215,18 +240,28 @@ export const AuditReconciliationTab: React.FC = () => {
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={isClosed}
-                    onClick={() => handleCloseShift(shift)}
-                    className={`w-full font-bold py-2.5 rounded-xl text-xs transition ${
-                      isClosed
-                        ? 'bg-zinc-900 text-zinc-500 border border-zinc-800 cursor-not-allowed'
-                        : 'bg-amber-500 hover:bg-amber-600 text-black'
-                    }`}
-                  >
-                    {isClosed ? '✓ Shift Reconciled' : '🔒 Audit & Close Shift'}
-                  </button>
+                  {isClosed ? (
+                    <div className="flex gap-2">
+                      <span className="flex-1 text-center bg-zinc-900 text-zinc-400 border border-zinc-800 font-bold py-2.5 rounded-xl text-xs">
+                        ✓ Reconciled
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleReopenShift(shift)}
+                        className="px-3.5 py-2.5 rounded-xl text-xs font-bold bg-zinc-800 hover:bg-zinc-700 text-amber-400 border border-zinc-700 transition"
+                      >
+                        Undo
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmTarget(shift)}
+                      className="w-full font-bold py-2.5 rounded-xl text-xs bg-amber-500 hover:bg-amber-600 text-black transition"
+                    >
+                      🔒 Audit &amp; Close Shift
+                    </button>
+                  )}
                 </div>
               );
             })}
@@ -293,6 +328,39 @@ export const AuditReconciliationTab: React.FC = () => {
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {confirmTarget && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-zinc-950 border border-zinc-800 rounded-2xl p-5 space-y-4 shadow-2xl">
+            <div>
+              <h5 className="text-sm font-bold text-white">
+                Close Shift — {confirmTarget.name}?
+              </h5>
+              <p className="text-[11px] text-zinc-400 mt-1">
+                Marks today&apos;s shift as reconciled (KES {confirmTarget.totalSettlements.toLocaleString()} across{' '}
+                {confirmTarget.deliveredCount} delivered orders). You can click <strong>Undo</strong> later if needed.
+                This does <strong>not</strong> block the worker from logging in.
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmTarget(null)}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmCloseShift}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-600 text-black"
+              >
+                Confirm Close
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
