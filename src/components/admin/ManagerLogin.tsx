@@ -15,7 +15,7 @@ export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) =>
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+  const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 
   const submitLogin = async (codeOverride?: string) => {
     setError('');
@@ -170,15 +170,7 @@ export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) =>
 
           {error && <p className="text-xs text-red-400 font-semibold">{error}</p>}
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-black font-bold py-3.5 rounded-xl text-xs transition"
-          >
-            {loading ? 'Verifying...' : 'Verify 6-Digit Code'}
-          </button>
-
-          <div className="flex justify-end pt-1 text-[11px]">
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => {
@@ -186,9 +178,16 @@ export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) =>
                 setTotpCode('');
                 setError('');
               }}
-              className="text-zinc-400 hover:text-white font-semibold"
+              className="w-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-bold py-3.5 rounded-xl text-xs transition"
             >
-              ← Back
+              ← Cancel &amp; Back
+            </button>
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-black font-bold py-3.5 rounded-xl text-xs transition"
+            >
+              {loading ? 'Verifying...' : 'Verify 6-Digit Code'}
             </button>
           </div>
         </form>
