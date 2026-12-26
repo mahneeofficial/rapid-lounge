@@ -1,10 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import logoImg from '../assets/logo.png';
 import { supabase } from '../supabaseClient';
 import {
   LIVE_LINKS_STORAGE_KEY,
   type StoredLiveConfig,
 } from './admin/LiveSettingsTab';
+import { NotificationBell } from './notifications/NotificationBell';
+import { emitCustomerNotification } from './notifications/notificationCatalog';
 
 interface NavbarProps {
   activeTab: string;
@@ -47,6 +49,9 @@ export const Navbar: React.FC<NavbarProps> = ({
     }
   });
 
+  const prevLiveRef = useRef<boolean | null>(null);
+  const prevVibeRef = useRef<string | null>(null);
+
   const [language, setLanguage] = useState<AppLanguage>(() => {
     try {
       const saved = localStorage.getItem(LANG_KEY);
@@ -80,6 +85,10 @@ export const Navbar: React.FC<NavbarProps> = ({
         .maybeSingle()
         .then(({ data }) => {
           if (data?.status_text) {
+            if (prevVibeRef.current && prevVibeRef.current !== data.status_text) {
+              emitCustomerNotification('vibe_banner_updated', data.status_text);
+            }
+            prevVibeRef.current = data.status_text;
             setSyncedVibe(data.status_text);
             try {
               localStorage.setItem(VIBE_STORAGE_KEY, data.status_text);
@@ -95,7 +104,14 @@ export const Navbar: React.FC<NavbarProps> = ({
         .eq('setting_key', 'is_live_active')
         .maybeSingle()
         .then(({ data }) => {
-          if (data) setIsLive(data.setting_value === 'true');
+          if (data) {
+            const nextLive = data.setting_value === 'true';
+            if (prevLiveRef.current === false && nextLive) {
+              emitCustomerNotification('lounge_went_live', 'Live stream just started! Tap Watch Live.');
+            }
+            prevLiveRef.current = nextLive;
+            setIsLive(nextLive);
+          }
         });
     };
 
@@ -115,20 +131,36 @@ export const Navbar: React.FC<NavbarProps> = ({
     const onLiveEvent = (e: Event) => {
       const custom = e as CustomEvent<StoredLiveConfig>;
       if (custom.detail) {
-        if (typeof custom.detail.isLive === 'boolean') setIsLive(custom.detail.isLive);
+        if (typeof custom.detail.isLive === 'boolean') {
+          if (prevLiveRef.current === false && custom.detail.isLive) {
+            emitCustomerNotification('lounge_went_live', custom.detail.bannerText || 'Rapid Lounge is live now!');
+          }
+          prevLiveRef.current = custom.detail.isLive;
+          setIsLive(custom.detail.isLive);
+        }
         if (custom.detail.bannerText) setLiveBannerText(custom.detail.bannerText);
       }
     };
     const onVibeEvent = (e: Event) => {
       const custom = e as CustomEvent<string>;
-      if (custom.detail) setSyncedVibe(custom.detail);
+      if (custom.detail) {
+        setSyncedVibe(custom.detail);
+        try {
+          localStorage.setItem(VIBE_STORAGE_KEY, custom.detail);
+        } catch {
+          // Ignore storage errors
+        }
+      }
     };
+
     window.addEventListener('rl-live-status-change', onLiveEvent);
     window.addEventListener('rl-vibe-status-change', onVibeEvent);
+    window.addEventListener('rl-vibe-change', onVibeEvent);
     return () => {
       clearInterval(poll);
       window.removeEventListener('rl-live-status-change', onLiveEvent);
       window.removeEventListener('rl-vibe-status-change', onVibeEvent);
+      window.removeEventListener('rl-vibe-change', onVibeEvent);
     };
   }, []);
 
@@ -270,6 +302,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               {isLive ? 'LIVE NOW • Watch' : displayVibe}
             </span>
           </button>
+
+          <NotificationBell />
 
           {cartCount > 0 && (
             <button
