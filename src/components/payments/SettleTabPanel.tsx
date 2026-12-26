@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { emitCustomerNotification } from '../notifications/notificationCatalog';
 
 interface TabItem {
   id?: number | string;
@@ -23,7 +24,7 @@ interface SettleTabPanelProps {
   onSettled?: (receiptSummary: string) => void;
 }
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 
 export const SettleTabPanel: React.FC<SettleTabPanelProps> = ({
   defaultTableCode = '',
@@ -66,7 +67,14 @@ export const SettleTabPanel: React.FC<SettleTabPanelProps> = ({
       if (!res.ok || !data.ok || !data.tab) {
         setStatusMsg({ type: 'err', text: data?.error || 'No open tab found for that table.' });
       } else {
-        setTab(data.tab as TableTabData);
+        const loaded = data.tab as TableTabData;
+        setTab(loaded);
+        if (Number(loaded.subtotal || 0) >= 5000) {
+          emitCustomerNotification(
+            'tab_over_limit',
+            `Your tab at ${loaded.table_code} is KES ${Number(loaded.subtotal).toLocaleString()}. A waiter may briefly confirm your tab.`
+          );
+        }
       }
     } catch {
       setStatusMsg({ type: 'err', text: 'Server offline. Could not load your table tab.' });
@@ -111,12 +119,18 @@ export const SettleTabPanel: React.FC<SettleTabPanelProps> = ({
       const data = await res.json().catch(() => ({}));
       if (!res.ok || String(data.ResponseCode) !== '0' || !data.CheckoutRequestID) {
         setPaying(false);
-        setStatusMsg({ type: 'err', text: data?.error || 'Could not start M-Pesa payment.' });
+        const errMsg = data?.error || 'Could not start M-Pesa payment.';
+        setStatusMsg({ type: 'err', text: errMsg });
+        emitCustomerNotification('payment_failed', errMsg);
         return;
       }
 
       const cid = data.CheckoutRequestID;
       setStatusMsg({ type: 'info', text: 'Enter your M-Pesa PIN on your phone to settle the tab...' });
+      emitCustomerNotification(
+        'mpesa_stk_sent',
+        `Check ${phone.trim()} and enter your M-Pesa PIN to settle Tab ${tab.table_code} (KES ${Number(tab.subtotal).toLocaleString()}).`
+      );
 
       let attempts = 0;
       pollRef.current = window.setInterval(async () => {
@@ -134,7 +148,9 @@ export const SettleTabPanel: React.FC<SettleTabPanelProps> = ({
             if (attempts >= 20) {
               stopPoll();
               setPaying(false);
-              setStatusMsg({ type: 'err', text: 'Payment prompt timed out before PIN entry.' });
+              const timeoutMsg = 'Payment prompt timed out before PIN entry.';
+              setStatusMsg({ type: 'err', text: timeoutMsg });
+              emitCustomerNotification('payment_failed', timeoutMsg);
             }
             return;
           }
@@ -146,16 +162,21 @@ export const SettleTabPanel: React.FC<SettleTabPanelProps> = ({
             const receipt = qData.MpesaReceiptNumber || 'PAID';
             const summary = `Tab ${tab.table_code} settled — KES ${Number(tab.subtotal).toLocaleString()} [${receipt}].`;
             setStatusMsg({ type: 'ok', text: summary });
+            emitCustomerNotification('tab_settled', summary);
             setTab(null);
             onSettled?.(summary);
           } else {
-            setStatusMsg({ type: 'err', text: qData.ResultDesc || 'Payment cancelled or declined.' });
+            const failMsg = qData.ResultDesc || 'Payment cancelled or declined.';
+            setStatusMsg({ type: 'err', text: failMsg });
+            emitCustomerNotification('payment_failed', failMsg);
           }
         } catch {
           if (attempts >= 20) {
             stopPoll();
             setPaying(false);
-            setStatusMsg({ type: 'err', text: 'Could not verify M-Pesa payment status.' });
+            const netMsg = 'Could not verify M-Pesa payment status.';
+            setStatusMsg({ type: 'err', text: netMsg });
+            emitCustomerNotification('payment_failed', netMsg);
           }
         }
       }, 3000);
