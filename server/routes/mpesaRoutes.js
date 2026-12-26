@@ -27,6 +27,33 @@ const ALLOWED_CALLBACK_IPS = (process.env.MPESA_ALLOWED_IPS || '')
   .map((ip) => ip.trim())
   .filter(Boolean);
 
+async function claimVerifiedStkReceipt(receiptNumber, checkoutRequestId, paidAmount) {
+  if (!receiptNumber || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return;
+  const cleanCode = String(receiptNumber).trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!cleanCode) return;
+
+  try {
+    await axios.post(
+      `${SUPABASE_URL}/rest/v1/used_mpesa_receipts`,
+      {
+        receipt_code: cleanCode,
+        ticket_code: `STK-${String(checkoutRequestId).slice(-10)}`,
+        expected_amount: Math.round(Number(paidAmount || 0)),
+        source: 'stk_push',
+        status: 'verified',
+        verified_by: 'mpesa_callback',
+        verified_at: new Date().toISOString(),
+      },
+      { headers: sbHeaders(), timeout: 5000 }
+    );
+  } catch (err) {
+    // 409 / 23505 means it is already safely locked in used_mpesa_receipts
+    if (err.response?.status !== 409 && err.response?.data?.code !== '23505') {
+      console.error('STK Receipt Lock Error:', err.response?.data || err.message);
+    }
+  }
+}
+
 async function persistTransaction(cid, record) {
   setCallbackResult(cid, record);
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return;
@@ -177,6 +204,9 @@ router.post('/api/stk-query', queryLimiter, smallJson, getAccessToken, async (re
       receiptNumber: cached?.receiptNumber || null,
       updatedAt: new Date().toISOString(),
     });
+    if (code === '0' && cached?.receiptNumber) {
+      await claimVerifiedStkReceipt(cached.receiptNumber, checkoutRequestId, cached.paidAmount || cached.expectedAmount);
+    }
     res.json(response.data);
   } catch (error) {
     if (error.response?.data?.errorCode === '500.001.1001') {
@@ -237,6 +267,11 @@ router.post('/api/callback', smallJson, async (req, res) => {
         paidAmount,
         updatedAt: new Date().toISOString(),
       });
+
+      if (resultCode === 0 && receiptNumber) {
+        await claimVerifiedStkReceipt(receiptNumber, cid, paidAmount);
+      }
+
       pushAuditLog({ event: 'STK_CALLBACK', resultCode, paidAmount, receiptNumber, checkoutRequestId: cid, timestamp: new Date().toISOString() });
     }
   }
