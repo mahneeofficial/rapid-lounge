@@ -19,7 +19,10 @@ export const AiMessageList: React.FC<AiMessageListProps> = ({
   onQuickPrompt,
 }) => (
   <>
-    <div ref={scrollRef} className="flex-1 overflow-y-auto p-3 space-y-2.5">
+    <div
+      ref={scrollRef}
+      className="flex-1 overflow-y-auto overflow-x-hidden p-3 space-y-2.5 min-w-0"
+    >
       {messages.map((m, idx) => {
         const prev = messages[idx - 1];
         const dateLabel = formatDateDivider(m.createdAt);
@@ -33,9 +36,9 @@ export const AiMessageList: React.FC<AiMessageListProps> = ({
                 </span>
               </div>
             )}
-            <div className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+            <div className={`flex min-w-0 ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
               <div
-                className={`max-w-[85%] rounded-2xl px-3 py-2 text-xs space-y-1 ${
+                className={`max-w-[85%] min-w-0 rounded-2xl px-3 py-2 text-xs space-y-1 overflow-hidden ${
                   m.role === 'user'
                     ? 'bg-amber-500 text-black rounded-br-sm'
                     : 'bg-zinc-900 border border-zinc-800 text-zinc-100 rounded-bl-sm'
@@ -45,10 +48,12 @@ export const AiMessageList: React.FC<AiMessageListProps> = ({
                   <img
                     src={m.imagePreview}
                     alt="Uploaded"
-                    className="rounded-lg max-h-36 object-cover mb-1"
+                    className="rounded-lg max-h-36 w-full object-cover mb-1"
                   />
                 )}
-                <p className="whitespace-pre-wrap leading-relaxed">{m.text}</p>
+                <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">
+                  {m.text}
+                </p>
                 <div
                   className={`flex items-center justify-end gap-2 text-[9px] font-mono ${
                     m.role === 'user' ? 'text-black/70' : 'text-zinc-500'

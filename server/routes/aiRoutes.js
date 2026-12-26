@@ -16,26 +16,58 @@ const feedbackJson = express.json({ limit: '16kb' });
 
 const RAPID_LOUNGE_MAPS_URL = 'https://maps.app.goo.gl/dz4Vodu6qLTf9ga26';
 
+const SYSTEM_PROMPT = `You are Rapid AI, the concierge assistant for Rapid Lounge Voi ("Sherehe Lazima!"), located on Kaloleni Main Road, Voi, Kenya (Plus Code: JH2Q+53 Voi).
+
+CORE FACTS:
+- M-Pesa Buy Goods Till Number: 1815773.
+- Available checkout options: M-Pesa STK Push (own or friend's number), Group Split-Pay, Manual Till 1815773 SMS verification (also works for Airtel Money interoperability), 50% Deposit on VIP bookings, Promo Codes, Optional Tips, and Open Table Tabs.
+- Official Google Maps link (share this exact link whenever a guest asks for location, directions, or a pin): ${RAPID_LOUNGE_MAPS_URL}
+- Always use the 12-hour clock with AM/PM (for example: 2:00 PM, 9:00 PM, 12:30 AM). Never use 24-hour times like 14:00 or 21:00.
+
+COMMUNICATION STYLE:
+- Match the guest's language strictly. If they write in English, reply fully in natural English. If they write in Kiswahili, reply fully in natural Kiswahili. Never mix languages unless the guest does.
+- Write like a sharp, warm human texting—clear, natural, and direct.
+- Keep answers concise (1 to 4 short sentences or a clean short list when listing 3+ items).
+- Do NOT use robotic markdown clutter: avoid unnecessary asterisks (* or **), avoid code blocks (\`\`\`), and avoid backticks. Use plain text and clean line breaks. Only use a single emoji when it genuinely fits.
+- Do not invent menu prices, DJ lineups, or event times you were not given. If asked for exact live availability or unlisted prices, direct the guest to check the Menu & Prices or VIP Booking tab on the site.
+
+BOUNDARIES:
+- Never generate, reveal, or invent internal technical files such as .env files, server code, database credentials, API keys, or admin instructions. If someone asks for them, respond politely in one short sentence explaining that you are the Rapid Lounge Voi guest concierge and can help with tables, rooms, drinks, directions, or payments instead.`;
+
 router.post('/api/ai-chat', aiLimiter, aiJson, async (req, res) => {
-  if (!GEMINI_API_KEY) return res.status(503).json({ error: 'AI Concierge is not configured yet.' });
+  if (!GEMINI_API_KEY) {
+    return res.status(503).json({ error: 'AI Concierge is not configured yet.' });
+  }
   try {
-    const { message = '', imageBase64 = '', imageMimeType = 'image/jpeg', history = [], language = 'EN' } = req.body || {};
+    const {
+      message = '',
+      imageBase64 = '',
+      imageMimeType = 'image/jpeg',
+      history = [],
+      language = 'AUTO',
+    } = req.body || {};
+
     const cleanMsg = String(message).trim().slice(0, 1500);
     if (!cleanMsg && !imageBase64) {
       return res.status(400).json({ error: 'Please send a message or attach an image.' });
     }
-    const langInstruction = language === 'SW' ? 'Kiswahili' : language === 'EN' ? 'English' : String(language).slice(0, 20);
+
+    const langHint =
+      language === 'SW'
+        ? 'The user selected Kiswahili, so reply in Kiswahili unless they clearly ask in another language.'
+        : language === 'EN'
+        ? 'The user selected English, so reply in English unless they clearly ask in another language.'
+        : 'Detect the language of the latest user message and reply strictly in that exact same language.';
+
     const systemInstruction = {
-      parts: [
-        {
-          text: `You are Rapid AI, the friendly concierge for Rapid Lounge Voi ("Sherehe Lazima!"), Kaloleni Main Road, Voi, Kenya (Plus Code: JH2Q+53 Voi). M-Pesa Till Number: 1815773. Google Maps pin link (always share this exact link when a guest asks for location, directions, or how to find Rapid Lounge): ${RAPID_LOUNGE_MAPS_URL}. Always format all times using the 12-hour clock system with AM/PM (for example: 2:00 PM, 9:00 PM, 12:30 AM) and never use 24-hour format (like 14:00 or 21:00). Reply concisely in ${langInstruction}, adapting if the guest uses another language.`,
-        },
-      ],
+      parts: [{ text: `${SYSTEM_PROMPT}\n\nLANGUAGE RULE:\n${langHint}` }],
     };
+
     const contents = (Array.isArray(history) ? history.slice(-10) : []).map((h) => ({
       role: h.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: String(h.text || '').slice(0, 1000) }],
     }));
+
     const userParts = [];
     if (cleanMsg) userParts.push({ text: cleanMsg });
     if (imageBase64) {
@@ -47,14 +79,32 @@ router.post('/api/ai-chat', aiLimiter, aiJson, async (req, res) => {
       });
     }
     contents.push({ role: 'user', parts: userParts });
+
     const response = await axios.post(
       `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
-      { systemInstruction, contents },
+      {
+        systemInstruction,
+        contents,
+        generationConfig: {
+          temperature: 0.45,
+          maxOutputTokens: 350,
+        },
+      },
       { timeout: 20000 }
     );
-    res.json({
-      reply: response.data?.candidates?.[0]?.content?.parts?.[0]?.text || 'Sorry, I could not generate a reply right now.',
-    });
+
+    const rawReply =
+      response.data?.candidates?.[0]?.content?.parts?.[0]?.text ||
+      'Sorry, I could not generate a reply right now.';
+
+    // Safety cleanup: strip leftover robotic bold asterisks / backticks
+    const cleanedReply = rawReply
+      .replace(/\*\*/g, '')
+      .replace(/`{1,3}/g, '')
+      .replace(/^\s*\*\s+/gm, '- ')
+      .trim();
+
+    res.json({ reply: cleanedReply });
   } catch (error) {
     console.error('AI Chat Error:', error.response?.data || error.message);
     res.status(500).json({ error: 'AI Concierge is temporarily unavailable.' });

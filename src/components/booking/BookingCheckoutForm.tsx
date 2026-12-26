@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 
 interface BookingCheckoutFormProps {
   selectedUnit: any | null;
@@ -33,12 +33,10 @@ export const BookingCheckoutForm: React.FC<BookingCheckoutFormProps> = ({
   totalPayable,
   onSubmit,
 }) => {
-  const [paymentOption, setPaymentOption] = useState<'stk' | 'till'>('stk');
-
   return (
     <div className="bg-zinc-900 border border-zinc-800 p-6 rounded-3xl space-y-5 shadow-xl h-fit sticky top-24">
       <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider">
-        2. Reservation &amp; Payment
+        2. Reservation &amp; Details
       </h4>
 
       {selectedUnit ? (
@@ -144,38 +142,13 @@ export const BookingCheckoutForm: React.FC<BookingCheckoutFormProps> = ({
           />
         </div>
 
-        {/* Payment Method Selector */}
-        <div className="space-y-1.5 pt-1">
-          <span className="text-zinc-400 font-medium block">Payment Option:</span>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => setPaymentOption('stk')}
-              className={`py-2 rounded-xl text-[10px] font-bold border transition ${
-                paymentOption === 'stk'
-                  ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/50'
-                  : 'bg-zinc-950 border-zinc-800 text-zinc-400'
-              }`}
-            >
-              📲 M-Pesa STK Push
-            </button>
-            <button
-              type="button"
-              onClick={() => setPaymentOption('till')}
-              className={`py-2 rounded-xl text-[10px] font-bold border transition ${
-                paymentOption === 'till'
-                  ? 'bg-amber-500/20 text-amber-400 border-amber-500/50'
-                  : 'bg-zinc-950 border-zinc-800 text-zinc-400'
-              }`}
-            >
-              💳 Manual Till 1815773
-            </button>
-          </div>
-          {paymentOption === 'till' && (
-            <div className="p-2.5 rounded-xl bg-zinc-950 border border-amber-500/30 text-[10px] text-zinc-300 font-mono">
-              Lipa na M-Pesa → Buy Goods → Till <strong className="text-amber-400">1815773</strong> → Amount KES {totalPayable.toLocaleString()}.
-            </div>
-          )}
+        <div className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800/80 text-[10px] text-zinc-400 space-y-1">
+          <p className="font-mono font-bold text-amber-400 uppercase tracking-wide">
+            Next Step — Choose Payment Option:
+          </p>
+          <p>
+            M-Pesa STK Push (own or friend&apos;s number) • Split Bill • 50% Deposit • Promo Code • Tip • Manual Till 1815773 (incl. Airtel Money)
+          </p>
         </div>
 
         <p className="text-[10px] text-zinc-500 italic">
@@ -194,7 +167,7 @@ export const BookingCheckoutForm: React.FC<BookingCheckoutFormProps> = ({
           disabled={!selectedUnit || selectedUnit.is_full}
           className="w-full bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-black font-bold py-3.5 rounded-xl text-xs transition shadow-lg shadow-amber-500/10 mt-2"
         >
-          Pay KES {totalPayable.toLocaleString()} via M-Pesa (Till 1815773)
+          Continue to Payment — KES {totalPayable.toLocaleString()}
         </button>
       </form>
     </div>
