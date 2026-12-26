@@ -4,6 +4,7 @@ import { WaiterLogin } from './WaiterLogin';
 import { WaiterHeader } from './WaiterHeader';
 import { PassVerifier } from './PassVerifier';
 import { WaiterOrderFeed } from './WaiterOrderFeed';
+import { OpenTabsPanel } from './OpenTabsPanel';
 import { KitchenBarDisplayTab } from '../admin/KitchenBarDisplayTab';
 import { KitchenInventoryTab } from '../admin/KitchenInventoryTab';
 import { CashierCounterTab } from '../admin/CashierCounterTab';
@@ -274,9 +275,25 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
         )
       ) : (
         <div className="max-w-5xl mx-auto w-full my-5 space-y-6 flex-1">
+          {/* Anti-Fraud Bar SOP Banner */}
+          {session.role !== 'housekeeping' && (
+            <div className="bg-amber-500/10 border border-amber-500/40 rounded-2xl px-4 py-3 text-[11px] text-amber-200 font-medium flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="font-mono font-bold uppercase text-amber-400">
+                ⚠ Security Rule:
+              </span>
+              <span>
+                Serve <strong>ONLY</strong> orders listed in this portal — never from a guest&apos;s phone screenshot. For Manual Till <strong>1815773</strong> codes, confirm the real SMS &amp; exact amount on the lounge phone before serving. Confirm cash orders above <strong>KES 3,000</strong> at the table.
+              </span>
+            </div>
+          )}
+
           {session.role === 'waiter' && (
             <>
               <PassVerifier />
+              <OpenTabsPanel
+                sessionToken={session.sessionToken}
+                onAuthExpired={clearLocalSession}
+              />
               <WaiterOrderFeed
                 orders={orders}
                 session={session}
@@ -285,9 +302,25 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
               />
             </>
           )}
-          {session.role === 'bartender' && <KitchenBarDisplayTab />}
+          {session.role === 'bartender' && (
+            <>
+              <OpenTabsPanel
+                sessionToken={session.sessionToken}
+                onAuthExpired={clearLocalSession}
+              />
+              <KitchenBarDisplayTab />
+            </>
+          )}
           {session.role === 'chef' && <KitchenInventoryTab />}
-          {session.role === 'cashier' && <CashierCounterTab />}
+          {session.role === 'cashier' && (
+            <>
+              <OpenTabsPanel
+                sessionToken={session.sessionToken}
+                onAuthExpired={clearLocalSession}
+              />
+              <CashierCounterTab />
+            </>
+          )}
           {session.role === 'housekeeping' && (
             <RoomInspectionsSection
               todayStr={todayStr}
