@@ -23,6 +23,16 @@ const createIdempotencyKey = () => {
   return `rl-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
 };
 
+const isStillProcessingResponse = (data: any): boolean => {
+  const code = String(data?.ResultCode ?? data?.errorCode ?? '').trim().toUpperCase();
+  const desc = String(data?.ResultDesc ?? data?.errorMessage ?? data?.error ?? '').toLowerCase();
+  if (code === 'PENDING' || code === '' || code === '500.001.1001') return true;
+  if (desc.includes('still under processing') || desc.includes('under processing') || desc.includes('processing on handset')) {
+    return true;
+  }
+  return false;
+};
+
 export const useMpesaBooking = ({
   activeBookingUnit,
   roomModalUnit,
@@ -112,14 +122,16 @@ export const useMpesaBooking = ({
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ checkoutRequestId: checkoutReqId }),
           });
-          const queryData = await queryRes.json();
+          const queryData = await queryRes.json().catch(() => ({}));
           const resultCode = String(queryData.ResultCode ?? '').trim();
 
-          if (resultCode === 'PENDING' || resultCode === '') {
+          if (isStillProcessingResponse(queryData)) {
             if (attempts >= 20) {
               stopPolling();
               inFlightRef.current = false;
-              setErrorMessage('M-Pesa payment prompt timed out before PIN was entered.');
+              setErrorMessage(
+                'M-Pesa is still processing or timed out before PIN entry. Check your M-Pesa SMS before retrying.'
+              );
               setPaymentStep('error');
             }
             return;

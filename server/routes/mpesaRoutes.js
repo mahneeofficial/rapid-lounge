@@ -27,6 +27,19 @@ const ALLOWED_CALLBACK_IPS = (process.env.MPESA_ALLOWED_IPS || '')
   .map((ip) => ip.trim())
   .filter(Boolean);
 
+const isStillProcessing = (code, desc) => {
+  const c = String(code ?? '').trim().toUpperCase();
+  const d = String(desc ?? '').toLowerCase();
+  return (
+    c === 'PENDING' ||
+    c === '' ||
+    c === '500.001.1001' ||
+    d.includes('still under processing') ||
+    d.includes('under processing') ||
+    d.includes('processing on handset')
+  );
+};
+
 async function claimVerifiedStkReceipt(receiptNumber, checkoutRequestId, paidAmount) {
   if (!receiptNumber || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return;
   const cleanCode = String(receiptNumber).trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -166,7 +179,7 @@ router.post('/api/stk-push', stkLimiter, smallJson, getAccessToken, async (req, 
     res.json(response.data);
   } catch (error) {
     const errData = error.response?.data;
-    if (errData?.errorCode === '500.001.1001' || String(errData?.errorMessage || '').toLowerCase().includes('still under processing')) {
+    if (isStillProcessing(errData?.errorCode, errData?.errorMessage)) {
       return res.status(409).json({ error: 'A payment prompt is already pending on that phone. Wait 30 seconds and retry.' });
     }
     res.status(400).json({ error: errData?.errorMessage || error.message || 'Failed to initiate STK Push' });
@@ -195,12 +208,19 @@ router.post('/api/stk-query', queryLimiter, smallJson, getAccessToken, async (re
       { BusinessShortCode: SHORTCODE, Password: password, Timestamp: timestamp, CheckoutRequestID: checkoutRequestId },
       { headers: { Authorization: `Bearer ${req.accessToken}` }, timeout: 15000 }
     );
-    const code = String(response.data.ResultCode);
+    const code = String(response.data?.ResultCode ?? '').trim();
+    const desc = String(response.data?.ResultDesc ?? '');
+
+    if (isStillProcessing(code, desc)) {
+      return res.json({ ResultCode: 'PENDING', ResultDesc: 'Processing on handset.' });
+    }
+
     await persistTransaction(checkoutRequestId, {
       ...cached,
+      expectedAmount: cached?.expectedAmount || 0,
       status: code === '0' ? 'paid' : 'failed',
       resultCode: code,
-      resultDesc: response.data.ResultDesc,
+      resultDesc: desc,
       receiptNumber: cached?.receiptNumber || null,
       updatedAt: new Date().toISOString(),
     });
@@ -209,7 +229,8 @@ router.post('/api/stk-query', queryLimiter, smallJson, getAccessToken, async (re
     }
     res.json(response.data);
   } catch (error) {
-    if (error.response?.data?.errorCode === '500.001.1001') {
+    const errData = error.response?.data;
+    if (isStillProcessing(errData?.errorCode, errData?.errorMessage)) {
       return res.json({ ResultCode: 'PENDING', ResultDesc: 'Processing on handset.' });
     }
     res.status(500).json({ error: 'Failed to query STK status' });
