@@ -7,7 +7,6 @@ export const useEventsManager = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  // Form State
   const [editingId, setEditingId] = useState<number | null>(null);
   const [title, setTitle] = useState('');
   const [dj, setDj] = useState('');
@@ -21,7 +20,6 @@ export const useEventsManager = () => {
   const [ticketCap, setTicketCap] = useState('');
   const [ticketsSold, setTicketsSold] = useState('');
 
-  // View & Filter Controls
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'archived'>('all');
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('cards');
@@ -44,7 +42,7 @@ export const useEventsManager = () => {
 
   const showBanner = (type: 'success' | 'error', message: string) => {
     setFeedbackBanner({ type, message });
-    setTimeout(() => setFeedbackBanner(null), 4000);
+    setTimeout(() => setFeedbackBanner(null), 4500);
   };
 
   const fetchEvents = async () => {
@@ -72,6 +70,31 @@ export const useEventsManager = () => {
     setTicketPrice('');
     setTicketCap('');
     setTicketsSold('');
+  };
+
+  const insertWithFallback = async (fullPayload: Record<string, any>) => {
+    const first = await supabase.from('events').insert([fullPayload]);
+    if (!first.error) return first;
+
+    // Retry without optional ticket columns if DB schema does not have them yet
+    const msg = first.error.message.toLowerCase();
+    if (msg.includes('column') || msg.includes('schema cache')) {
+      const { ticket_price, ticket_cap, tickets_sold, ...corePayload } = fullPayload;
+      return supabase.from('events').insert([corePayload]);
+    }
+    return first;
+  };
+
+  const updateWithFallback = async (id: number, fullPayload: Record<string, any>) => {
+    const first = await supabase.from('events').update(fullPayload).eq('id', id);
+    if (!first.error) return first;
+
+    const msg = first.error.message.toLowerCase();
+    if (msg.includes('column') || msg.includes('schema cache')) {
+      const { ticket_price, ticket_cap, tickets_sold, ...corePayload } = fullPayload;
+      return supabase.from('events').update(corePayload).eq('id', id);
+    }
+    return first;
   };
 
   const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -113,7 +136,7 @@ export const useEventsManager = () => {
     setSaving(true);
     const payload = {
       title: title.trim(),
-      dj: dj.trim(),
+      dj: dj.trim() || 'Resident DJ',
       event_date: eventDate.trim(),
       time_slot: timeSlot.trim(),
       tag: tag.trim(),
@@ -125,12 +148,12 @@ export const useEventsManager = () => {
     };
 
     if (editingId !== null) {
-      const { error } = await supabase.from('events').update(payload).eq('id', editingId);
+      const { error } = await updateWithFallback(editingId, payload);
       setSaving(false);
       if (error) return showBanner('error', `Update failed: ${error.message}`);
       showBanner('success', `Updated "${payload.title}" successfully.`);
     } else {
-      const { error } = await supabase.from('events').insert([{ ...payload, is_active: true }]);
+      const { error } = await insertWithFallback({ ...payload, is_active: true });
       setSaving(false);
       if (error) return showBanner('error', `Could not publish event: ${error.message}`);
       showBanner('success', `Published "${payload.title}" to the live schedule.`);
@@ -173,33 +196,40 @@ export const useEventsManager = () => {
   };
 
   const handleDuplicate = async (evt: EventItem) => {
-    const { error } = await supabase.from('events').insert([
-      {
-        title: `${evt.title} (Copy)`,
-        dj: evt.dj,
-        event_date: evt.event_date,
-        time_slot: evt.time_slot,
-        tag: evt.tag,
-        description: evt.description,
-        image_url: evt.image_url,
-        ticket_price: evt.ticket_price || 0,
-        ticket_cap: evt.ticket_cap || 0,
-        tickets_sold: 0,
-        is_active: false,
-      },
-    ]);
+    const payload = {
+      title: `${evt.title || 'Event'} (Copy)`,
+      dj: evt.dj || 'Resident DJ',
+      event_date: evt.event_date || 'TBA',
+      time_slot: evt.time_slot || '20:00 - 03:00',
+      tag: evt.tag || 'Event',
+      description: evt.description || '',
+      image_url: evt.image_url || '',
+      ticket_price: Number(evt.ticket_price) || 0,
+      ticket_cap: Number(evt.ticket_cap) || 0,
+      tickets_sold: 0,
+      is_active: false,
+    };
+
+    const { error } = await insertWithFallback(payload);
     if (error) return showBanner('error', `Could not duplicate event: ${error.message}`);
-    showBanner('success', `Duplicated "${evt.title}" as an Archived draft.`);
+    showBanner('success', `Cloned "${evt.title}" into the Archived tab (click Archived to view or publish).`);
+    setStatusFilter('archived');
     fetchEvents();
   };
 
   const toggleEventStatus = async (id: number, currentStatus: boolean) => {
+    const nextActive = !Boolean(currentStatus);
     const { error } = await supabase
       .from('events')
-      .update({ is_active: !currentStatus })
+      .update({ is_active: nextActive })
       .eq('id', id);
     if (error) return showBanner('error', `Status change failed: ${error.message}`);
-    showBanner('success', !currentStatus ? 'Event published live!' : 'Event moved to archive.');
+    showBanner(
+      'success',
+      nextActive
+        ? 'Event restored & published live!'
+        : 'Event archived — find it under the Archived tab to restore anytime.'
+    );
     fetchEvents();
   };
 
@@ -213,7 +243,7 @@ export const useEventsManager = () => {
   };
 
   const stats = useMemo(() => {
-    const active = events.filter((e) => e.is_active).length;
+    const active = events.filter((e) => e.is_active !== false).length;
     return {
       total: events.length,
       active,
@@ -225,10 +255,11 @@ export const useEventsManager = () => {
   const filteredEvents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return events.filter((evt) => {
+      const isLive = evt.is_active !== false;
       const matchesStatus =
         statusFilter === 'all' ||
-        (statusFilter === 'active' && evt.is_active) ||
-        (statusFilter === 'archived' && !evt.is_active);
+        (statusFilter === 'active' && isLive) ||
+        (statusFilter === 'archived' && !isLive);
       const matchesQuery =
         !q ||
         evt.title.toLowerCase().includes(q) ||

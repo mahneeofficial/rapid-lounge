@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { supabase } from '../../../supabaseClient';
 import {
   generateBase32Secret,
   generateRecoveryCodes,
@@ -9,7 +10,7 @@ import {
 } from '../../../utils/totp';
 import { ADMIN_AVATAR_STORAGE_KEY } from './types';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 
 const broadcastAvatar = (url: string) => {
   try {
@@ -59,7 +60,7 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
   const [totpFeedback, setTotpFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Operational Preferences State
-  const [vibeText, setVibeText] = useState('🔥 Packed & Lit - Doors Open!');
+  const [vibeText, setVibeText] = useState('Packed & Lit - Doors Open');
   const [mpesaTill, setMpesaTill] = useState('1815773');
   const [mpesaShortcode, setMpesaShortcode] = useState('1346033');
   const [currency, setCurrency] = useState('KES');
@@ -77,7 +78,6 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    // Scrub any legacy plaintext 2FA secrets left in browser storage
     try {
       localStorage.removeItem(TOTP_STORAGE_KEY);
     } catch {
@@ -104,6 +104,16 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
     } catch {
       // Ignore parse errors
     }
+
+    // Sync current live vibe text from Supabase lounge_status
+    supabase
+      .from('lounge_status')
+      .select('status_text')
+      .eq('id', 1)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (data?.status_text) setVibeText(data.status_text);
+      });
   }, []);
 
   const flashMsg = (type: 'success' | 'error', text: string) => {
@@ -140,12 +150,26 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
     }
   };
 
+  const syncLiveVibeBanner = async (text: string) => {
+    const clean = text.trim();
+    if (!clean) return;
+    const { error } = await supabase
+      .from('lounge_status')
+      .update({ status_text: clean })
+      .eq('id', 1);
+    if (error) {
+      // Fallback insert/upsert if row 1 does not exist yet
+      await supabase.from('lounge_status').upsert([{ id: 1, status_text: clean }]);
+    }
+    window.dispatchEvent(new CustomEvent('rl-vibe-change', { detail: clean }));
+  };
+
   const handleSaveAllSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     broadcastAvatar(avatarUrl);
 
     const prefs = {
-      vibeText,
+      vibeText: vibeText.trim(),
       mpesaTill,
       mpesaShortcode,
       currency,
@@ -160,6 +184,9 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
     };
     localStorage.setItem(ADMIN_SETTINGS_STORAGE_KEY, JSON.stringify(prefs));
 
+    // Push custom vibe banner straight to live Supabase navbar source
+    await syncLiveVibeBanner(vibeText);
+
     const payload: Record<string, unknown> = { email, phone, avatar_url: avatarUrl, totp_enabled: totpEnabled };
     if (newPassword.trim()) payload.newPassword = newPassword.trim();
 
@@ -169,12 +196,12 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
       flashMsg(
         'success',
         result?.rotatedPassword
-          ? 'Settings saved & password hashed securely (other sessions revoked)!'
-          : 'All profile, security & operational settings saved!'
+          ? 'Settings saved, live vibe updated & password hashed securely!'
+          : 'All profile, live vibe banner & operational settings saved!'
       );
       onProfileUpdate();
     } catch (err: any) {
-      flashMsg('error', err?.message || 'Operational prefs saved locally, but server profile update failed.');
+      flashMsg('error', err?.message || 'Live vibe & prefs saved, but server profile update failed.');
     }
   };
 

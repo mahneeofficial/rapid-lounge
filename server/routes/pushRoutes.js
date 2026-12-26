@@ -1,20 +1,20 @@
 import express from 'express';
 import webpush from 'web-push';
+import { requireAdminSession } from '../middleware.js';
 
 const router = express.Router();
 router.use(express.json({ limit: '64kb' }));
 
 const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || '';
 const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || '';
-const VAPID_SUBJECT = process.env.VAPID_SUBJECT || 'mailto:manager@rapidlounge.co.ke';
-const ADMIN_KEY = process.env.ADMIN_API_KEY || process.env.VITE_ADMIN_KEY || '';
+const VAPID_SUBJECT = process.env.VAPID_SUBJECT || 'https://rapid-lounge.vercel.app';
 
 const pushConfigured = Boolean(VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY);
 if (pushConfigured) {
   webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
 }
 
-// In-memory store keyed by subscription endpoint (swap/sync with Supabase push_subscriptions table later)
+// In-memory store keyed by subscription endpoint
 const subscriptions = new Map();
 
 router.get('/api/push/public-key', (req, res) => {
@@ -47,15 +47,11 @@ router.post('/api/push/unsubscribe', (req, res) => {
   res.json({ ok: true });
 });
 
-router.post('/api/push/send', async (req, res) => {
+router.post('/api/push/send', requireAdminSession, async (req, res) => {
   if (!pushConfigured) {
     return res.status(503).json({
       error: 'Web Push VAPID keys are not configured on the server yet.',
     });
-  }
-
-  if (ADMIN_KEY && req.headers['x-admin-key'] !== ADMIN_KEY) {
-    return res.status(401).json({ error: 'Unauthorized push broadcast.' });
   }
 
   const { title, body, url = '/', tag = 'rapid-lounge-general', targetPhone, targetTable } = req.body || {};
