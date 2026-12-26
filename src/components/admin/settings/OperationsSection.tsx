@@ -1,5 +1,13 @@
 import React from 'react';
 
+const VIBE_PRESETS = [
+  'Packed & Lit - Doors Open',
+  'Happy Hour Live - Deals On',
+  'DJ Set Starting Soon',
+  'Private Event Tonight',
+  'Chill Lounge Mode',
+];
+
 interface OperationsSectionProps {
   vibeText: string;
   setVibeText: (val: string) => void;
@@ -44,15 +52,35 @@ export const OperationsSection: React.FC<OperationsSectionProps> = ({
       </h4>
 
       <div className="grid grid-cols-2 gap-2.5 sm:gap-4">
-        <div className="col-span-2 sm:col-span-1">
-          <label className="text-[10px] sm:text-xs text-zinc-400">Live Top Vibe Banner:</label>
+        <div className="col-span-2 space-y-1.5">
+          <label className="text-[10px] sm:text-xs text-zinc-400 block">
+            Live Top Vibe Banner (type anything custom or pick a preset):
+          </label>
           <input
             type="text"
             value={vibeText}
             onChange={(e) => setVibeText(e.target.value)}
-            className="w-full bg-zinc-900 border border-zinc-800 rounded-lg sm:rounded-xl px-2.5 sm:px-3 py-1.5 sm:py-2.5 text-[11px] sm:text-xs text-white mt-0.5 sm:mt-1"
+            placeholder="e.g. 🔥 Rhumba Night Live — Free Entry before 10PM"
+            className="w-full bg-zinc-900 border border-zinc-800 rounded-lg sm:rounded-xl px-2.5 sm:px-3 py-1.5 sm:py-2.5 text-[11px] sm:text-xs text-white focus:outline-none focus:border-amber-500"
           />
+          <div className="flex flex-wrap gap-1.5 pt-0.5">
+            {VIBE_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setVibeText(preset)}
+                className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition ${
+                  vibeText === preset
+                    ? 'bg-amber-500/20 text-amber-400 border-amber-500/50'
+                    : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-white'
+                }`}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
         </div>
+
         <div className="col-span-2 sm:col-span-1">
           <label className="text-[10px] sm:text-xs text-zinc-400">Default Currency:</label>
           <select

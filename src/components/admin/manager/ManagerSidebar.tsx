@@ -60,11 +60,7 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
       <aside
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
-        className={`fixed lg:static inset-y-0 left-0 z-50 h-[100dvh] max-h-[100dvh] lg:h-full overflow-hidden bg-zinc-950 border-r border-zinc-800/80 flex flex-col transition-all duration-300 ease-out ${
-          sidebarOpen
-            ? 'translate-x-0 w-64 max-w-[82vw]'
-            : '-translate-x-full lg:translate-x-0'
-        } ${desktopCollapsed ? 'lg:w-20' : 'lg:w-64'}`}
+        className={`fixed lg:sticky lg:top-0 inset-y-0 left-0 z-50 h-[100dvh] max-h-[100dvh] overflow-hidden bg-zinc-950 border-r border-zinc-800/80 flex flex-col shrink-0 transition-all duration-300 ease-out ${ sidebarOpen ? 'translate-x-0 w-64 max-w-[82vw]' : '-translate-x-full lg:translate-x-0' } ${desktopCollapsed ? 'lg:w-20' : 'lg:w-64'}`}
       >
         <div className="h-14 px-3 border-b border-zinc-800/80 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -109,7 +105,7 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
           </button>
         </div>
 
-        <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2 space-y-3">
+        <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2 space-y-2.5">
           {NAV_GROUPS.map((group) => (
             <div key={group.group} className="space-y-0.5">
               {!desktopCollapsed && (
@@ -126,11 +122,7 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
                     type="button"
                     onClick={() => onSelectTab(item.id)}
                     title={desktopCollapsed ? item.label : undefined}
-                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-[11px] font-bold transition ${
-                      isActive
-                        ? 'bg-amber-500 text-black shadow-lg shadow-amber-500/20'
-                        : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
-                    } ${desktopCollapsed ? 'justify-center' : ''}`}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition ${ isActive ? 'bg-amber-500 text-black shadow-lg shadow-amber-500/20' : 'text-zinc-400 hover:text-white hover:bg-zinc-900' } ${desktopCollapsed ? 'justify-center' : ''}`}
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
                       <span className="text-sm leading-none">{item.icon}</span>
@@ -170,9 +162,7 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
           <button
             type="button"
             onClick={onExit}
-            className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-zinc-900 hover:bg-red-500/20 text-zinc-400 hover:text-red-400 border border-zinc-800 transition ${
-              desktopCollapsed ? 'justify-center' : 'justify-center'
-            }`}
+            className="w-full flex items-center justify-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-zinc-900 hover:bg-red-500/20 text-zinc-400 hover:text-red-400 border border-zinc-800 transition"
           >
             <span>🚪</span>
             {!desktopCollapsed && <span>Exit Command Center</span>}

@@ -3,7 +3,10 @@ import { AI_STORAGE_KEY, type AiMessage, type AiThread } from './types';
 
 export type AiLanguage = 'AUTO' | 'EN' | 'SW' | 'SHENG' | 'FR' | 'DE' | 'ES' | 'AR' | 'ZH';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
+const IS_LOCALHOST =
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
 
 const makeWelcomeMessage = (): AiMessage => ({
   id: `msg-${Date.now()}`,
@@ -81,6 +84,9 @@ export const useRapidAi = () => {
     imageMimeType?: string
   ) => {
     setLoading(true);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 65000);
+
     try {
       const langParam =
         chatLang === 'AUTO'
@@ -92,6 +98,7 @@ export const useRapidAi = () => {
       const res = await fetch(`${API_BASE_URL}/api/ai-chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           message: text,
           imageBase64: imageBase64 || '',
@@ -100,7 +107,15 @@ export const useRapidAi = () => {
           history: historyMsgs.slice(-10).map((m) => ({ role: m.role, text: m.text })),
         }),
       });
-      const data = await res.json();
+
+      const raw = await res.text();
+      let data: any = {};
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        data = {};
+      }
+
       const replyText =
         res.ok && data.reply
           ? data.reply
@@ -115,17 +130,25 @@ export const useRapidAi = () => {
           createdAt: new Date().toISOString(),
         },
       ]);
-    } catch {
+    } catch (err: any) {
+      const isTimeout = err?.name === 'AbortError';
+      const fallback = isTimeout
+        ? 'Rapid AI is waking up (this can take up to 50s on idle). Please send your message again, or tap WhatsApp Help.'
+        : IS_LOCALHOST
+        ? 'Could not reach the Rapid AI server right now. Run `node server.js` in a second terminal, or tap WhatsApp Help.'
+        : 'Rapid AI is temporarily unreachable. Please retry in a few seconds or tap WhatsApp Help for instant assistance.';
+
       updateActiveMessages((prev) => [
         ...prev,
         {
           id: `msg-${Date.now() + 1}`,
           role: 'assistant',
-          text: 'Could not reach the Rapid AI server right now. Run `node server.js` in a second terminal, or tap WhatsApp Help.',
+          text: fallback,
           createdAt: new Date().toISOString(),
         },
       ]);
     } finally {
+      clearTimeout(timeoutId);
       setLoading(false);
     }
   };
