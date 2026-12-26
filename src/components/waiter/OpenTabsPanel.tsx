@@ -24,7 +24,7 @@ interface OpenTabsPanelProps {
   onAuthExpired?: () => void;
 }
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 const HIGH_VALUE_TAB_THRESHOLD = 5000;
 
 const maskPhone = (raw?: string): string => {
