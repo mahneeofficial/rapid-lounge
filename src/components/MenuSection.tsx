@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { MENU_CATEGORIES, type CartItem } from './menu/types';
 import { useMenuData } from './menu/useMenuData';
 import { MenuOrderSidebar } from './menu/MenuOrderSidebar';
+import { useAppLanguage } from '../utils/i18n';
 
 interface MenuSectionProps {
   cart: CartItem[];
@@ -10,9 +11,9 @@ interface MenuSectionProps {
 }
 
 export const MenuSection: React.FC<MenuSectionProps> = ({ cart, addToCart, removeFromCart }) => {
+  const { t } = useAppLanguage();
   const { items, loading, promo, promoCountdown, promoActiveNow, formatPrice, getEffectivePrice } =
     useMenuData();
-
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'default' | 'price-asc' | 'price-desc' | 'name' | 'stock'>(
@@ -39,47 +40,41 @@ export const MenuSection: React.FC<MenuSectionProps> = ({ cart, addToCart, remov
 
   return (
     <div className="py-8 space-y-6 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-      {/* Happy Hour / Promo Countdown Banner */}
       {promoActiveNow && promo && (
         <div className="bg-gradient-to-r from-amber-500/20 via-amber-500/10 to-zinc-900 border border-amber-500/40 rounded-2xl p-4 flex flex-col sm:flex-row justify-between items-center gap-3 shadow-lg">
           <div className="text-center sm:text-left">
             <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-amber-400">
-              🔥 Live Happy Hour Special
+              {t('menuLivePromo')}
             </span>
             <h3 className="text-sm sm:text-base font-black text-white">
-              {promo.title} — {promo.discountPercent}% OFF ({promo.category})
+              {promo.title} {promo.discountPercent}% {t('menuOff')} ({promo.category})
             </h3>
           </div>
           <div className="bg-zinc-950 border border-amber-500/40 rounded-xl px-4 py-2 font-mono text-xs font-black text-amber-400">
-            Ends in {promoCountdown}
+            {t('menuEndsIn')} {promoCountdown}
           </div>
         </div>
       )}
 
-      {/* Header Section */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-zinc-800/80 pb-6">
         <div>
           <span className="text-[10px] text-amber-400 font-mono font-bold tracking-widest uppercase">
-            Direct Table Service
+            {t('menuTagline')}
           </span>
           <h2 className="text-2xl sm:text-3xl font-serif font-black text-white tracking-tight mt-1">
-            DIGITAL WAITER &amp; LOUNGE MENU
+            {t('menuHeading')}
           </h2>
-          <p className="text-xs text-zinc-400 mt-1 max-w-xl">
-            Order premium spirits, signature cocktails, and nyama choma directly to your table with verified M-Pesa STK Push or Cash-on-Delivery.
-          </p>
+          <p className="text-xs text-zinc-400 mt-1 max-w-xl">{t('menuSubtitle')}</p>
         </div>
-
         <input
           type="text"
-          placeholder="Search Hennessy, Chrome, beers..."
+          placeholder={t('menuSearchPlaceholder')}
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           className="max-w-xs w-full bg-zinc-900 border border-zinc-800/90 rounded-2xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500 transition"
         />
       </div>
 
-      {/* Filter Toolbar */}
       <div className="bg-zinc-950/80 border border-zinc-800/80 p-3.5 sm:p-4 rounded-3xl shadow-xl backdrop-blur-md">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-2">
@@ -97,7 +92,6 @@ export const MenuSection: React.FC<MenuSectionProps> = ({ cart, addToCart, remov
               </button>
             ))}
           </div>
-
           <div className="flex items-center gap-3">
             <label className="flex items-center gap-2 text-xs text-zinc-400 cursor-pointer select-none">
               <input
@@ -106,37 +100,33 @@ export const MenuSection: React.FC<MenuSectionProps> = ({ cart, addToCart, remov
                 onChange={(e) => setInStockOnly(e.target.checked)}
                 className="w-4 h-4 rounded border-zinc-700 text-amber-500 focus:ring-amber-500 bg-zinc-900"
               />
-              <span className="font-mono text-[11px]">In Stock Only</span>
+              <span className="font-mono text-[11px]">{t('menuInStockOnly')}</span>
             </label>
-
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as any)}
               className="bg-zinc-900 border border-zinc-800 text-xs text-white rounded-xl px-3 py-2 focus:outline-none focus:border-amber-500 font-mono font-bold"
             >
-              <option value="default">Sort: Newest</option>
-              <option value="price-asc">Price: Low to High</option>
-              <option value="price-desc">Price: High to Low</option>
-              <option value="name">Name: A - Z</option>
-              <option value="stock">Stock Level</option>
+              <option value="default">{t('menuSortNewest')}</option>
+              <option value="price-asc">{t('menuSortPriceAsc')}</option>
+              <option value="price-desc">{t('menuSortPriceDesc')}</option>
+              <option value="name">{t('menuSortName')}</option>
+              <option value="stock">{t('menuSortStock')}</option>
             </select>
           </div>
         </div>
       </div>
 
-      {/* Main Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 sm:gap-8">
         <div className="lg:col-span-2 space-y-4">
           {loading ? (
             <p className="text-xs text-zinc-500 font-mono text-center py-16">
-              Fetching live menu inventory from Supabase...
+              {t('menuLoading')}
             </p>
           ) : filteredAndSortedItems.length === 0 ? (
             <div className="p-12 bg-zinc-950/80 border border-zinc-800/80 rounded-3xl text-center space-y-2">
-              <p className="text-sm font-bold text-zinc-300">No menu items match your criteria.</p>
-              <p className="text-xs text-zinc-500">
-                Menu is being updated. Please check back shortly or ask our waiter.
-              </p>
+              <p className="text-sm font-bold text-zinc-300">{t('menuEmptyTitle')}</p>
+              <p className="text-xs text-zinc-500">{t('menuEmptySub')}</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -146,7 +136,6 @@ export const MenuSection: React.FC<MenuSectionProps> = ({ cart, addToCart, remov
                 const cartMatch = cart.find((c) => c.name === item.name);
                 const finalPrice = getEffectivePrice(item);
                 const isDiscounted = finalPrice < item.price;
-
                 return (
                   <div
                     key={item.id}
@@ -159,26 +148,29 @@ export const MenuSection: React.FC<MenuSectionProps> = ({ cart, addToCart, remov
                     <div className="space-y-3">
                       <div className="w-full h-36 sm:h-40 rounded-2xl bg-zinc-950 border border-zinc-800/80 overflow-hidden relative flex items-center justify-center">
                         {item.image_url ? (
-                          <img src={item.image_url} alt={item.name} className="w-full h-full object-cover" />
+                          <img
+                            src={item.image_url}
+                            alt={item.name}
+                            className="w-full h-full object-cover"
+                          />
                         ) : (
-                          <span className="text-3xl opacity-50">🍹</span>
+                          <span className="text-3xl opacity-50">🍸</span>
                         )}
                         {isDiscounted && promo && (
                           <span className="absolute top-2.5 left-2.5 text-[9px] px-2.5 py-0.5 rounded-full font-bold uppercase font-mono bg-amber-500 text-black">
-                            -{promo.discountPercent}% OFF
+                            -{promo.discountPercent}% {t('menuOff')}
                           </span>
                         )}
                         <span
-                          className={`absolute top-2.5 right-2.5 text-[9px] px-2.5 py-0.5 rounded-full font-bold uppercase font-mono ${
+                          className={`absolute top-2.5 right-2.5 text-[9px] px-2.5 py-0.5 rounded-full font-mono font-bold uppercase ${
                             !isOut
                               ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
                               : 'bg-red-500/20 text-red-400 border border-red-500/40'
                           }`}
                         >
-                          {!isOut ? `In Stock (${stock})` : 'Out of Stock'}
+                          {!isOut ? `${t('menuInStock')} (${stock})` : t('menuOutOfStock')}
                         </span>
                       </div>
-
                       <div>
                         <span className="text-[10px] text-amber-400 font-mono uppercase font-bold tracking-wider">
                           {item.category}
@@ -191,7 +183,6 @@ export const MenuSection: React.FC<MenuSectionProps> = ({ cart, addToCart, remov
                         )}
                       </div>
                     </div>
-
                     <div className="flex justify-between items-center pt-3 border-t border-zinc-800/80 gap-2">
                       <div>
                         {isDiscounted && (
@@ -203,7 +194,6 @@ export const MenuSection: React.FC<MenuSectionProps> = ({ cart, addToCart, remov
                           {formatPrice(finalPrice)}
                         </span>
                       </div>
-
                       {!isOut ? (
                         <div className="flex items-center gap-2 shrink-0">
                           {cartMatch && (
@@ -218,12 +208,12 @@ export const MenuSection: React.FC<MenuSectionProps> = ({ cart, addToCart, remov
                             onClick={() => addToCart(item.name, finalPrice, item.image_url, item.id)}
                             className="bg-amber-500 hover:bg-amber-600 text-black font-extrabold px-4 py-2 rounded-xl text-xs transition"
                           >
-                            {cartMatch ? `${cartMatch.qty} in Cart` : '+ Add'}
+                            {cartMatch ? `${cartMatch.qty} ${t('menuInCart')}` : t('menuAddBtn')}
                           </button>
                         </div>
                       ) : (
                         <span className="text-[10px] text-red-400 font-bold uppercase font-mono">
-                          Unavailable
+                          {t('menuUnavailable')}
                         </span>
                       )}
                     </div>
@@ -233,12 +223,7 @@ export const MenuSection: React.FC<MenuSectionProps> = ({ cart, addToCart, remov
             </div>
           )}
         </div>
-
-        <MenuOrderSidebar
-          cart={cart}
-          removeFromCart={removeFromCart}
-          formatPrice={formatPrice}
-        />
+        <MenuOrderSidebar cart={cart} removeFromCart={removeFromCart} formatPrice={formatPrice} />
       </div>
     </div>
   );

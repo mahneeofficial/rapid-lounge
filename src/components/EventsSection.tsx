@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../supabaseClient';
+import { useAppLanguage } from '../utils/i18n';
 
 interface EventItem {
   id: number;
@@ -21,6 +22,7 @@ interface EventsSectionProps {
 }
 
 export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSelectEvent }) => {
+  const { t } = useAppLanguage();
   const [events, setEvents] = useState<EventItem[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -56,21 +58,17 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
     <div className="max-w-6xl mx-auto py-8 space-y-8">
       <div className="text-center space-y-2">
         <h2 className="text-3xl font-serif font-extrabold text-white tracking-wider">
-          WEEKLY ENTERTAINMENT SCHEDULE
+          {t('eventsHeading')}
         </h2>
-        <p className="text-xs text-zinc-400 max-w-lg mx-auto">
-          Reserve your table or VIP booth pre-configured with exact event dates and time slots.
-        </p>
+        <p className="text-xs text-zinc-400 max-w-lg mx-auto">{t('eventsSubtitle')}</p>
       </div>
 
       {loading ? (
         <div className="p-12 text-center text-zinc-500 font-mono text-xs animate-pulse">
-          Loading live events schedule from database...
+          {t('eventsLoading')}
         </div>
       ) : events.length === 0 ? (
-        <div className="p-12 text-center text-zinc-500 text-xs">
-          No events posted yet. Check back soon or follow @rapidloungevoi for tonight's lineup!
-        </div>
+        <div className="p-12 text-center text-zinc-500 text-xs">{t('eventsEmpty')}</div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           {events.map((evt) => {
@@ -101,7 +99,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
                   )}
                   {isSoldOut ? (
                     <span className="absolute bottom-3 left-3 bg-red-600 text-white text-[10px] font-mono font-black px-3 py-1 rounded-full uppercase tracking-wider shadow-lg">
-                      SOLD OUT
+                      {t('eventsSoldOut')}
                     </span>
                   ) : left !== null ? (
                     <span
@@ -111,7 +109,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
                           : 'bg-black/80 text-emerald-400 border border-emerald-500/40'
                       }`}
                     >
-                      {left} {left === 1 ? 'ticket' : 'tickets'} left!
+                      {left} {left === 1 ? t('eventsTicket') : t('eventsTickets')} {t('eventsLeft')}
                     </span>
                   ) : null}
                 </div>
@@ -125,13 +123,15 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
                     <h3 className="text-lg font-bold text-white">{evt.title}</h3>
                     <div className="flex items-center gap-2">
                       <span className="text-[10px] font-mono font-bold px-2.5 py-0.5 rounded-full bg-zinc-950 border border-zinc-800 text-zinc-200">
-                        {price > 0 ? `Entry: KES ${price.toLocaleString()}` : 'FREE ENTRY'}
+                        {price > 0
+                          ? `${t('eventsEntry')} ${price.toLocaleString()}`
+                          : t('eventsFreeEntry')}
                       </span>
                     </div>
                     <p className="text-xs text-zinc-400">{evt.description}</p>
                     {evt.dj && (
                       <p className="text-[11px] text-zinc-500 font-semibold">
-                        🎧 Deejay: {evt.dj}
+                        🎧 {t('eventsDj')} {evt.dj}
                       </p>
                     )}
                   </div>
@@ -145,7 +145,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
                         : 'bg-amber-500 hover:bg-amber-400 text-black shadow-amber-500/10'
                     }`}
                   >
-                    {isSoldOut ? 'Event Sold Out' : 'Reserve Table for This Event'}
+                    {isSoldOut ? t('eventsSoldOutBtn') : t('eventsReserveBtn')}
                   </button>
                 </div>
               </div>
