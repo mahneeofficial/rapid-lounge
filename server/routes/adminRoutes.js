@@ -215,6 +215,7 @@ router.patch('/api/admin/table/:table', requireAdminSession, smallJson, async (r
 router.delete('/api/admin/table/:table', requireAdminSession, smallJson, async (req, res) => {
   const table = String(req.params.table);
   const id = req.body?.id;
+  const reason = cleanStr(req.body?.reason, 200);
   if (!ADMIN_WRITABLE_TABLES.has(table)) return res.status(403).json({ error: 'Table not allowed.' });
   if (id === undefined || id === null) return res.status(400).json({ error: 'Record id is required.' });
   try {
@@ -222,7 +223,14 @@ router.delete('/api/admin/table/:table', requireAdminSession, smallJson, async (
       headers: sbHeaders(),
       timeout: 10000,
     });
-    pushAuditLog({ event: `ADMIN_DELETE_${table.toUpperCase()}`, name: req.admin.username, role: 'admin', id, timestamp: new Date().toISOString() });
+    pushAuditLog({
+      event: `ADMIN_DELETE_${table.toUpperCase()}`,
+      name: req.admin.username,
+      role: 'admin',
+      id,
+      ...(reason ? { reason } : {}),
+      timestamp: new Date().toISOString(),
+    });
     res.json({ success: true });
   } catch (error) {
     res.status(500).json({ error: error.response?.data?.message || 'Delete failed.' });
