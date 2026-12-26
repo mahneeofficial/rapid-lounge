@@ -11,6 +11,14 @@ interface Waiter {
   is_blocked: boolean;
 }
 
+const KITCHEN_KEYWORDS = [
+  'nyama', 'choma', 'chicken', 'beef', 'pork', 'mutton', 'goat', 'fish', 'tilapia',
+  'fries', 'chips', 'ugali', 'rice', 'pilau', 'biryani', 'burger', 'pizza', 'wings',
+  'sausage', 'smokie', 'mutura', 'samosa', 'kebab', 'steak', 'platter', 'food',
+  'salad', 'soup', 'mbuzi', 'kuku', 'samaki', 'chapati', 'naan', 'sandwich', 'wrap',
+  'breakfast', 'egg', 'omelette', 'pancake', 'snack', 'biting', 'bite', 'grill',
+];
+
 const parseUnitBooked = (unitBooked: string = '') => {
   const match = unitBooked.match(/^(.*?)\s*\[(.*)\]$/);
   if (match) return { table: match[1].trim(), items: match[2].trim() };
@@ -19,11 +27,88 @@ const parseUnitBooked = (unitBooked: string = '') => {
 
 const isCashOrder = (status: string = '') => status.toUpperCase().includes('CASH');
 
+const splitOrderItems = (itemsText: string) => {
+  const rawParts = itemsText
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  const kitchen: string[] = [];
+  const bar: string[] = [];
+
+  rawParts.forEach((part) => {
+    const lower = part.toLowerCase();
+    const isKitchen = KITCHEN_KEYWORDS.some((kw) => lower.includes(kw));
+    if (isKitchen) kitchen.push(part);
+    else bar.push(part);
+  });
+
+  return { kitchen, bar };
+};
+
+const printThermalKot = (order: any, station: 'ALL' | 'BAR' | 'KITCHEN') => {
+  const { table, items } = parseUnitBooked(order.unit_booked);
+  const { kitchen, bar } = splitOrderItems(items);
+  const cash = isCashOrder(order.status);
+  const amount = Number(order.total_amount || 0).toLocaleString();
+
+  const chosenItems =
+    station === 'BAR' ? bar : station === 'KITCHEN' ? kitchen : [...kitchen, ...bar];
+  const displayItems = chosenItems.length > 0 ? chosenItems : [items || table];
+
+  const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>KOT ${order.ticket_code}</title>
+  <style>
+    @page { size: 80mm auto; margin: 4mm; }
+    body { font-family: monospace; width: 72mm; margin: 0 auto; color: #000; font-size: 12px; }
+    .center { text-align: center; }
+    .bold { font-weight: bold; }
+    .lg { font-size: 16px; }
+    .line { border-top: 1px dashed #000; margin: 8px 0; }
+    ul { padding-left: 16px; margin: 6px 0; }
+    li { margin: 4px 0; font-size: 13px; font-weight: bold; }
+    .box { border: 2px solid #000; padding: 6px; text-align: center; font-weight: bold; margin: 8px 0; }
+  </style>
+</head>
+<body>
+  <div class="center bold lg">RAPID LOUNGE VOI</div>
+  <div class="center bold">${station === 'ALL' ? 'ORDER TICKET (KOT)' : `${station} STATION KOT`}</div>
+  <div class="line"></div>
+  <div><strong>Ticket:</strong> ${order.ticket_code || '-'}</div>
+  <div><strong>Table:</strong> ${table}</div>
+  <div><strong>Guest:</strong> ${order.customer_name || 'Walk-in'}</div>
+  <div><strong>Time:</strong> ${new Date().toLocaleString()}</div>
+  ${order.claimed_by ? `<div><strong>Waiter:</strong> ${order.claimed_by}</div>` : ''}
+  <div class="line"></div>
+  <div class="bold">ITEMS:</div>
+  <ul>${displayItems.map((i) => `<li>${i}</li>`).join('')}</ul>
+  <div class="line"></div>
+  <div class="box">${cash ? `CASH ON DELIVERY - COLLECT KES ${amount}` : `PAID M-PESA - KES ${amount}`}</div>
+  <div class="center" style="margin-top:10px;font-size:10px;">--- END OF TICKET ---</div>
+</body>
+</html>`;
+
+  const win = window.open('', '_blank', 'width=360,height=600');
+  if (!win) return;
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
+  win.focus();
+  setTimeout(() => {
+    win.print();
+    win.close();
+  }, 250);
+};
+
 export const KitchenBarDisplayTab: React.FC = () => {
   const [orders, setOrders] = useState<any[]>([]);
   const [waiters, setWaiters] = useState<Waiter[]>([]);
   const [selectedWaiters, setSelectedWaiters] = useState<Record<number, string>>({});
   const [filter, setFilter] = useState<'all' | 'unassigned' | 'cash' | 'completed'>('all');
+  const [station, setStation] = useState<'all' | 'bar' | 'kitchen'>('all');
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -114,9 +199,17 @@ export const KitchenBarDisplayTab: React.FC = () => {
   const filteredOrders = orders.filter((order) => {
     const isCompleted = order.status === 'Delivered & Completed';
     const isCash = isCashOrder(order.status);
-    if (filter === 'unassigned') return !order.claimed_by && !isCompleted;
-    if (filter === 'cash') return isCash && !isCompleted;
-    if (filter === 'completed') return isCompleted;
+    if (filter === 'unassigned' && (order.claimed_by || isCompleted)) return false;
+    if (filter === 'cash' && (!isCash || isCompleted)) return false;
+    if (filter === 'completed' && !isCompleted) return false;
+
+    if (station !== 'all') {
+      const { items } = parseUnitBooked(order.unit_booked);
+      const { kitchen, bar } = splitOrderItems(items);
+      if (station === 'kitchen' && kitchen.length === 0) return false;
+      if (station === 'bar' && bar.length === 0 && kitchen.length > 0) return false;
+    }
+
     return true;
   });
 
@@ -129,10 +222,10 @@ export const KitchenBarDisplayTab: React.FC = () => {
       <div className="bg-zinc-950 border border-zinc-800 p-6 rounded-2xl flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div className="space-y-1">
           <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider">
-            🍹 BARTENDER &amp; BAR DISPATCH COMMAND (KDS)
+            🍹 BARTENDER &amp; KITCHEN DISPATCH COMMAND (KDS)
           </h4>
           <p className="text-xs text-zinc-400">
-            See paid M-Pesa and Cash-on-Delivery orders live, dispatch waiters, or void test/accidental orders.
+            Split orders by Bar vs. Kitchen station, print 80mm thermal KOT tickets, dispatch waiters, or void test orders.
           </p>
         </div>
 
@@ -161,25 +254,48 @@ export const KitchenBarDisplayTab: React.FC = () => {
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2">
-        {[
-          { key: 'all', label: `All Orders (${orders.length})` },
-          { key: 'unassigned', label: `Needs Waiter (${unassignedCount})` },
-          { key: 'cash', label: `💵 Cash to Collect (${cashPendingCount})` },
-          { key: 'completed', label: 'Delivered & Completed' },
-        ].map((tab) => (
-          <button
-            key={tab.key}
-            onClick={() => setFilter(tab.key as any)}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition ${
-              filter === tab.key
-                ? 'bg-amber-500 text-black'
-                : 'bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-white'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
+        <div className="flex flex-wrap gap-2">
+          {[
+            { key: 'all', label: `All Orders (${orders.length})` },
+            { key: 'unassigned', label: `Needs Waiter (${unassignedCount})` },
+            { key: 'cash', label: `💵 Cash to Collect (${cashPendingCount})` },
+            { key: 'completed', label: 'Delivered & Completed' },
+          ].map((tab) => (
+            <button
+              key={tab.key}
+              onClick={() => setFilter(tab.key as any)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition ${
+                filter === tab.key
+                  ? 'bg-amber-500 text-black'
+                  : 'bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-white'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap gap-1.5 bg-zinc-950 border border-zinc-800 p-1 rounded-xl">
+          {[
+            { key: 'all', label: 'All Stations' },
+            { key: 'bar', label: '🍹 Bar / Drinks' },
+            { key: 'kitchen', label: '🍳 Kitchen / Food' },
+          ].map((s) => (
+            <button
+              key={s.key}
+              type="button"
+              onClick={() => setStation(s.key as any)}
+              className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition ${
+                station === s.key
+                  ? 'bg-zinc-800 text-amber-400 border border-amber-500/30'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {loading ? (
@@ -194,6 +310,7 @@ export const KitchenBarDisplayTab: React.FC = () => {
             const isCompleted = order.status === 'Delivered & Completed';
             const cash = isCashOrder(order.status);
             const { table, items } = parseUnitBooked(order.unit_booked);
+            const { kitchen, bar } = splitOrderItems(items);
             const amount = Number(order.total_amount || 0).toLocaleString();
 
             return (
@@ -225,6 +342,14 @@ export const KitchenBarDisplayTab: React.FC = () => {
                       </span>
                       <button
                         type="button"
+                        onClick={() => printThermalKot(order, station === 'all' ? 'ALL' : station.toUpperCase() as 'BAR' | 'KITCHEN')}
+                        className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-zinc-900 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 transition"
+                        title="Print 80mm thermal KOT ticket"
+                      >
+                        🖨️ KOT
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => {
                           setVoidTarget(order);
                           setVoidReason('');
@@ -243,9 +368,25 @@ export const KitchenBarDisplayTab: React.FC = () => {
                   </div>
 
                   {items && (
-                    <div className="bg-zinc-900 border border-zinc-800 p-3 rounded-xl text-xs space-y-1">
-                      <p className="text-[10px] text-amber-400 font-mono uppercase font-bold">Order Items</p>
-                      <p className="text-zinc-200 font-semibold leading-relaxed">{items}</p>
+                    <div className="space-y-2">
+                      {kitchen.length > 0 && (station === 'all' || station === 'kitchen') && (
+                        <div className="bg-orange-500/10 border border-orange-500/30 p-2.5 rounded-xl text-xs space-y-1">
+                          <p className="text-[10px] text-orange-400 font-mono uppercase font-bold">🍳 Kitchen Items</p>
+                          <p className="text-zinc-200 font-semibold leading-relaxed">{kitchen.join(', ')}</p>
+                        </div>
+                      )}
+                      {bar.length > 0 && (station === 'all' || station === 'bar') && (
+                        <div className="bg-blue-500/10 border border-blue-500/30 p-2.5 rounded-xl text-xs space-y-1">
+                          <p className="text-[10px] text-blue-400 font-mono uppercase font-bold">🍹 Bar / Drinks</p>
+                          <p className="text-zinc-200 font-semibold leading-relaxed">{bar.join(', ')}</p>
+                        </div>
+                      )}
+                      {kitchen.length === 0 && bar.length === 0 && (
+                        <div className="bg-zinc-900 border border-zinc-800 p-3 rounded-xl text-xs space-y-1">
+                          <p className="text-[10px] text-amber-400 font-mono uppercase font-bold">Order Items</p>
+                          <p className="text-zinc-200 font-semibold leading-relaxed">{items}</p>
+                        </div>
+                      )}
                     </div>
                   )}
 
