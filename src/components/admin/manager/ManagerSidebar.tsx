@@ -60,7 +60,11 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
       <aside
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
-        className={`fixed lg:sticky lg:top-0 inset-y-0 left-0 z-50 h-[100dvh] max-h-[100dvh] overflow-hidden bg-zinc-950 border-r border-zinc-800/80 flex flex-col shrink-0 transition-all duration-300 ease-out ${ sidebarOpen ? 'translate-x-0 w-64 max-w-[82vw]' : '-translate-x-full lg:translate-x-0' } ${desktopCollapsed ? 'lg:w-20' : 'lg:w-64'}`}
+        className={`fixed lg:sticky lg:top-0 inset-y-0 left-0 z-50 h-[100dvh] max-h-[100dvh] overflow-hidden bg-zinc-950 border-r border-zinc-800/80 flex flex-col shrink-0 transition-all duration-300 ease-out ${
+          sidebarOpen
+            ? 'translate-x-0 w-64 max-w-[82vw]'
+            : '-translate-x-full lg:translate-x-0'
+        } ${desktopCollapsed ? 'lg:w-20' : 'lg:w-64'}`}
       >
         <div className="h-14 px-3 border-b border-zinc-800/80 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -105,7 +109,49 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
           </button>
         </div>
 
-        <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2 space-y-2.5">
+        {/* Raised Action Bar — Always visible right below header on laptop & mobile */}
+        <div className="p-2 border-b border-zinc-800/80 bg-zinc-950 shrink-0">
+          {desktopCollapsed ? (
+            <div className="flex flex-col gap-1.5">
+              <button
+                type="button"
+                onClick={onCopyStaffLink}
+                title="Copy Staff Portal Link"
+                className="w-full flex items-center justify-center py-1.5 rounded-lg text-xs font-bold bg-zinc-900 hover:bg-zinc-800 text-amber-400 border border-amber-500/30 transition"
+              >
+                {copiedLink ? '✓' : '🔗'}
+              </button>
+              <button
+                type="button"
+                onClick={onExit}
+                title="Exit Command Center"
+                className="w-full flex items-center justify-center py-1.5 rounded-lg text-xs font-bold bg-zinc-900 hover:bg-red-500/20 text-zinc-400 hover:text-red-400 border border-zinc-800 transition"
+              >
+                🚪
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={onCopyStaffLink}
+                className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[10px] font-bold bg-zinc-900 hover:bg-zinc-800 text-amber-400 border border-amber-500/30 transition truncate"
+              >
+                <span className="truncate">{copiedLink ? '✓ Copied!' : '🔗 Staff Link'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onExit}
+                className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[10px] font-bold bg-zinc-900 hover:bg-red-500/20 text-zinc-300 hover:text-red-400 border border-zinc-800 transition truncate"
+              >
+                <span>🚪</span>
+                <span className="truncate">Exit Admin</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-2.5">
           {NAV_GROUPS.map((group) => (
             <div key={group.group} className="space-y-0.5">
               {!desktopCollapsed && (
@@ -122,7 +168,11 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
                     type="button"
                     onClick={() => onSelectTab(item.id)}
                     title={desktopCollapsed ? item.label : undefined}
-                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition ${ isActive ? 'bg-amber-500 text-black shadow-lg shadow-amber-500/20' : 'text-zinc-400 hover:text-white hover:bg-zinc-900' } ${desktopCollapsed ? 'justify-center' : ''}`}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition ${
+                      isActive
+                        ? 'bg-amber-500 text-black shadow-lg shadow-amber-500/20'
+                        : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+                    } ${desktopCollapsed ? 'justify-center' : ''}`}
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
                       <span className="text-sm leading-none">{item.icon}</span>
@@ -147,27 +197,6 @@ export const ManagerSidebar: React.FC<ManagerSidebarProps> = ({
             </div>
           ))}
         </nav>
-
-        <div className="p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] border-t border-zinc-800/80 space-y-1.5 shrink-0 bg-zinc-950">
-          {!desktopCollapsed && (
-            <button
-              type="button"
-              onClick={onCopyStaffLink}
-              className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[10px] font-bold bg-zinc-900 hover:bg-zinc-800 text-amber-400 border border-amber-500/30 transition"
-            >
-              <span>{copiedLink ? '✓ Copied Staff Link!' : '🔗 Copy Staff Portal Link'}</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onExit}
-            className="w-full flex items-center justify-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-zinc-900 hover:bg-red-500/20 text-zinc-400 hover:text-red-400 border border-zinc-800 transition"
-          >
-            <span>🚪</span>
-            {!desktopCollapsed && <span>Exit Command Center</span>}
-          </button>
-        </div>
       </aside>
     </>
   );
