@@ -327,7 +327,22 @@ router.get('/api/staff/tabs', requireStaffAuth, async (req, res) => {
   }
 });
 
-// 6. Admin-only: void or force-close a tab (prevents staff collusion / unlogged voids)
+// 6. Admin: list all table tabs (open + recent closed/paid/voided)
+router.get('/api/admin/tabs', requireAdminSession, async (req, res) => {
+  if (!ensureSupabase(res)) return;
+  try {
+    const { data } = await axios.get(
+      `${SUPABASE_URL}/rest/v1/table_tabs?order=updated_at.desc&limit=100`,
+      { headers: sbHeaders(), timeout: 8000 }
+    );
+    res.json({ data: Array.isArray(data) ? data : [] });
+  } catch (error) {
+    console.error('Admin Tabs Error:', error.response?.data || error.message);
+    res.status(500).json({ error: 'Could not load table tabs.' });
+  }
+});
+
+// 7. Admin-only: void or force-close a tab (prevents staff collusion / unlogged voids)
 router.patch('/api/admin/tabs/:id/status', requireAdminSession, smallJson, async (req, res) => {
   if (!ensureSupabase(res)) return;
   const id = String(req.params.id || '').trim();

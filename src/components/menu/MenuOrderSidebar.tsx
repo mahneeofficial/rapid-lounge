@@ -4,6 +4,7 @@ import { useMenuCheckout } from './useMenuCheckout';
 import { OrderSuccessCard } from './OrderSuccessCard';
 import { GroupSplitPay, type GroupPayState } from '../payments/GroupSplitPay';
 import { CheckoutExtrasPanel } from '../payments/CheckoutExtrasPanel';
+import { SettleTabPanel } from '../payments/SettleTabPanel';
 
 interface MenuOrderSidebarProps {
   cart: CartItem[];
@@ -134,7 +135,7 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div className="bg-zinc-900/90 border border-zinc-800/80 p-5 sm:p-6 rounded-3xl space-y-5 shadow-2xl backdrop-blur-md sticky top-24">
         <div className="flex justify-between items-center border-b border-zinc-800 pb-3">
           <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider font-mono">
@@ -156,9 +157,12 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
             }}
           />
         ) : cart.length === 0 ? (
-          <div className="p-8 bg-zinc-950/60 border border-zinc-800/80 rounded-2xl text-center text-xs text-zinc-500 space-y-1">
-            <p className="font-semibold text-zinc-400">Your order list is empty.</p>
-            <p className="text-[10px] text-zinc-600">Select drinks or food items from the menu.</p>
+          <div className="space-y-4">
+            <div className="p-6 bg-zinc-950/60 border border-zinc-800/80 rounded-2xl text-center text-xs text-zinc-500 space-y-1">
+              <p className="font-semibold text-zinc-400">Your order list is empty.</p>
+              <p className="text-[10px] text-zinc-600">Select drinks/food or settle an open tab below.</p>
+            </div>
+            <SettleTabPanel defaultTableCode={c.tableNumber} defaultPhone={c.phone} />
           </div>
         ) : (
           <form onSubmit={c.handleCheckout} className="space-y-4">
@@ -222,56 +226,31 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
                   Payment Method
                 </label>
                 <div className="grid grid-cols-4 gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode('single');
-                      c.setPaymentMethod('mpesa');
-                    }}
-                    className={`py-2 rounded-xl text-[10px] font-bold border transition ${
-                      mode === 'single' && c.paymentMethod === 'mpesa'
-                        ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/50'
-                        : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    M-Pesa
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMode('group')}
-                    className={`py-2 rounded-xl text-[10px] font-bold border transition ${
-                      mode === 'group'
-                        ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/50'
-                        : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    Group
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMode('tab')}
-                    className={`py-2 rounded-xl text-[10px] font-bold border transition ${
-                      mode === 'tab'
-                        ? 'bg-amber-500/20 text-amber-400 border-amber-500/50'
-                        : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    Tab
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode('single');
-                      c.setPaymentMethod('cash');
-                    }}
-                    className={`py-2 rounded-xl text-[10px] font-bold border transition ${
-                      mode === 'single' && c.paymentMethod === 'cash'
-                        ? 'bg-amber-500/20 text-amber-400 border-amber-500/50'
-                        : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    Cash
-                  </button>
+                  {(['mpesa', 'group', 'tab', 'cash'] as const).map((opt) => {
+                    const active =
+                      opt === 'group' ? mode === 'group' : opt === 'tab' ? mode === 'tab' : mode === 'single' && c.paymentMethod === opt;
+                    const label = opt === 'mpesa' ? 'M-Pesa' : opt === 'group' ? 'Group' : opt === 'tab' ? 'Tab' : 'Cash';
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => {
+                          if (opt === 'group' || opt === 'tab') setMode(opt);
+                          else {
+                            setMode('single');
+                            c.setPaymentMethod(opt);
+                          }
+                        }}
+                        className={`py-2 rounded-xl text-[10px] font-bold border transition ${
+                          active
+                            ? 'bg-amber-500/20 text-amber-400 border-amber-500/50'
+                            : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -325,6 +304,7 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
                   >
                     {tabLoading ? 'Adding to Tab...' : `Add KES ${c.cartTotal.toLocaleString()} to Table Tab`}
                   </button>
+                  <SettleTabPanel defaultTableCode={c.tableNumber} defaultPhone={c.phone} />
                 </div>
               ) : (
                 <>

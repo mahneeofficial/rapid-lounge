@@ -1,5 +1,6 @@
 export type AdminTab =
   | 'bar'
+  | 'tabs'
   | 'ops'
   | 'pro'
   | 'backoffice'
@@ -32,6 +33,7 @@ export const NAV_GROUPS: NavGroup[] = [
     group: 'Live Operations',
     items: [
       { id: 'bar', icon: '🍹', label: 'Bar Dispatch KDS' },
+      { id: 'tabs', icon: '🧾', label: 'Open Table Tabs' },
       { id: 'ops', icon: '⚡', label: 'Ops & Z-Report' },
       { id: 'kitchen', icon: '🍳', label: 'Kitchen & Waste' },
       { id: 'cashier', icon: '💵', label: 'Cashier / Counter' },

@@ -16,6 +16,7 @@ import { ManagerOpsSuiteTab } from './admin/ManagerOpsSuiteTab';
 import { LoungeProToolsTab } from './admin/LoungeProToolsTab';
 import { BackOfficeSuiteTab } from './admin/BackOfficeSuiteTab';
 import { AiFeedbackTab } from './admin/AiFeedbackTab';
+import { OpenTabsAdminTab } from './admin/OpenTabsAdminTab';
 import { ALL_TABS, type AdminTab } from './admin/manager/navConfig';
 import { useManagerData } from './admin/manager/useManagerData';
 import { ManagerSidebar } from './admin/manager/ManagerSidebar';
@@ -83,6 +84,7 @@ export const ManagerModal: React.FC<ManagerModalProps> = ({
             <main className="flex-1 overflow-y-auto p-2 sm:p-5 lg:p-8 pb-6 sm:pb-8">
               <div className="max-w-6xl mx-auto">
                 {activeTab === 'bar' && <KitchenBarDisplayTab />}
+                {activeTab === 'tabs' && <OpenTabsAdminTab />}
                 {activeTab === 'ops' && <ManagerOpsSuiteTab />}
                 {activeTab === 'pro' && <LoungeProToolsTab />}
                 {activeTab === 'backoffice' && <BackOfficeSuiteTab />}
