@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../supabaseClient';
 
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+
 interface Waiter {
   id: number;
   name: string;
@@ -11,9 +13,7 @@ interface Waiter {
 
 const parseUnitBooked = (unitBooked: string = '') => {
   const match = unitBooked.match(/^(.*?)\s*\[(.*)\]$/);
-  if (match) {
-    return { table: match[1].trim(), items: match[2].trim() };
-  }
+  if (match) return { table: match[1].trim(), items: match[2].trim() };
   return { table: unitBooked || 'Counter / Walk-in', items: '' };
 };
 
@@ -25,32 +25,41 @@ export const KitchenBarDisplayTab: React.FC = () => {
   const [selectedWaiters, setSelectedWaiters] = useState<Record<number, string>>({});
   const [filter, setFilter] = useState<'all' | 'unassigned' | 'cash' | 'completed'>('all');
   const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const [voidTarget, setVoidTarget] = useState<any | null>(null);
+  const [voidReason, setVoidReason] = useState('');
+  const [voidSaving, setVoidSaving] = useState(false);
 
   useEffect(() => {
     fetchData();
-    const interval = setInterval(fetchData, 4000); // Live polling every 4 seconds
+    const interval = setInterval(fetchData, 4000);
     return () => clearInterval(interval);
   }, []);
+
+  const flash = (type: 'ok' | 'err', text: string) => {
+    setNotice({ type, text });
+    setTimeout(() => setNotice(null), 4000);
+  };
 
   const fetchData = async () => {
     const [{ data: orderData }, { data: waiterData }] = await Promise.all([
       supabase.from('orders').select('*').order('id', { ascending: false }),
-      supabase.from('waiters').select('id, name, badge, is_online, is_blocked').order('is_online', { ascending: false }),
+      supabase
+        .from('waiters')
+        .select('id, name, badge, is_online, is_blocked')
+        .order('is_online', { ascending: false }),
     ]);
 
-    if (orderData) {
-      setOrders(orderData);
-    }
-    if (waiterData) {
-      setWaiters((waiterData as Waiter[]).filter((w) => !w.is_blocked));
-    }
+    if (orderData) setOrders(orderData);
+    if (waiterData) setWaiters((waiterData as Waiter[]).filter((w) => !w.is_blocked));
     setLoading(false);
   };
 
   const assignWaiterToOrder = async (order: any) => {
     const waiterName = selectedWaiters[order.id];
     if (!waiterName) {
-      alert('Please select a waiter to dispatch this order.');
+      flash('err', 'Please select a waiter to dispatch this order.');
       return;
     }
 
@@ -62,25 +71,44 @@ export const KitchenBarDisplayTab: React.FC = () => {
 
     await supabase
       .from('orders')
-      .update({
-        claimed_by: waiterName,
-        status: newStatus,
-      })
+      .update({ claimed_by: waiterName, status: newStatus })
       .eq('id', order.id);
 
+    flash('ok', `Dispatched ${order.ticket_code} to ${waiterName}.`);
     fetchData();
   };
 
   const markOrderReady = async (order: any) => {
     const cash = isCashOrder(order.status);
     const newStatus = cash ? 'CASH ON DELIVERY - Ready at Bar' : 'PAID (M-Pesa) - Ready at Bar';
-
-    await supabase
-      .from('orders')
-      .update({ status: newStatus })
-      .eq('id', order.id);
-
+    await supabase.from('orders').update({ status: newStatus }).eq('id', order.id);
     fetchData();
+  };
+
+  const handleConfirmVoid = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!voidTarget || !voidReason.trim()) return;
+    setVoidSaving(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/table/orders`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ id: voidTarget.id, reason: voidReason.trim() }),
+      });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json?.error || 'Could not void order.');
+      }
+      flash('ok', `Voided order ${voidTarget.ticket_code} (logged to Audit Logs).`);
+      setVoidTarget(null);
+      setVoidReason('');
+      fetchData();
+    } catch (err: any) {
+      flash('err', err?.message || 'Failed to void order.');
+    } finally {
+      setVoidSaving(false);
+    }
   };
 
   const filteredOrders = orders.filter((order) => {
@@ -101,10 +129,10 @@ export const KitchenBarDisplayTab: React.FC = () => {
       <div className="bg-zinc-950 border border-zinc-800 p-6 rounded-2xl flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div className="space-y-1">
           <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider">
-            🍹 BARTENDER & BAR DISPATCH COMMAND (KDS)
+            🍹 BARTENDER &amp; BAR DISPATCH COMMAND (KDS)
           </h4>
           <p className="text-xs text-zinc-400">
-            See paid M-Pesa and Cash-on-Delivery orders live, prepare items, and assign the closest waiter to deliver (and collect cash when needed).
+            See paid M-Pesa and Cash-on-Delivery orders live, dispatch waiters, or void test/accidental orders.
           </p>
         </div>
 
@@ -121,7 +149,18 @@ export const KitchenBarDisplayTab: React.FC = () => {
         </div>
       </div>
 
-      {/* Filter Pills */}
+      {notice && (
+        <div
+          className={`text-xs font-semibold px-4 py-3 rounded-xl border ${
+            notice.type === 'ok'
+              ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-300'
+              : 'bg-red-500/10 border-red-500/40 text-red-300'
+          }`}
+        >
+          {notice.text}
+        </div>
+      )}
+
       <div className="flex flex-wrap gap-2">
         {[
           { key: 'all', label: `All Orders (${orders.length})` },
@@ -162,37 +201,47 @@ export const KitchenBarDisplayTab: React.FC = () => {
                 key={order.id}
                 className={`p-5 rounded-2xl border space-y-4 transition flex flex-col justify-between ${
                   isCompleted
-                    ? 'bg-zinc-950/60 border-zinc-800 opacity-65'
+                    ? 'bg-zinc-950/60 border-zinc-800 opacity-75'
                     : cash
                     ? 'bg-zinc-950 border-red-500/50 shadow-lg shadow-red-500/5 ring-1 ring-red-500/20'
                     : 'bg-zinc-950 border-emerald-500/40 shadow-lg shadow-emerald-500/5 ring-1 ring-emerald-500/20'
                 }`}
               >
                 <div className="space-y-3">
-                  {/* Top row: Ticket + Payment badge */}
                   <div className="flex justify-between items-start gap-2">
                     <span className="text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/30 px-2 py-0.5 rounded font-mono font-bold">
                       {order.ticket_code}
                     </span>
 
-                    <span
-                      className={`text-[10px] font-black uppercase font-mono px-2.5 py-0.5 rounded-lg border ${
-                        cash
-                          ? 'bg-red-500/20 text-red-400 border-red-500/40'
-                          : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
-                      }`}
-                    >
-                      {cash ? `💵 CASH — COLLECT KES ${amount}` : `✅ PAID — KES ${amount}`}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`text-[10px] font-black uppercase font-mono px-2 py-0.5 rounded-lg border ${
+                          cash
+                            ? 'bg-red-500/20 text-red-400 border-red-500/40'
+                            : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
+                        }`}
+                      >
+                        {cash ? `CASH ${amount}` : `PAID ${amount}`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVoidTarget(order);
+                          setVoidReason('');
+                        }}
+                        className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-zinc-900 hover:bg-red-500/20 text-zinc-400 hover:text-red-400 border border-zinc-800 transition"
+                        title="Void / delete test or accidental order"
+                      >
+                        Void
+                      </button>
+                    </div>
                   </div>
 
-                  {/* Table / Destination */}
                   <div>
                     <p className="text-[10px] text-zinc-500 font-mono uppercase">Deliver To Table / Section</p>
                     <h5 className="font-black text-white text-base">{table}</h5>
                   </div>
 
-                  {/* Ordered Items */}
                   {items && (
                     <div className="bg-zinc-900 border border-zinc-800 p-3 rounded-xl text-xs space-y-1">
                       <p className="text-[10px] text-amber-400 font-mono uppercase font-bold">Order Items</p>
@@ -200,13 +249,11 @@ export const KitchenBarDisplayTab: React.FC = () => {
                     </div>
                   )}
 
-                  {/* Customer Info */}
                   <div className="bg-zinc-900/60 p-3 rounded-xl border border-zinc-800/70 text-xs text-zinc-300 space-y-0.5">
                     <p className="font-semibold text-white">Customer: {order.customer_name}</p>
                     <p className="text-[11px] text-zinc-400 font-mono">Phone: {order.phone}</p>
                   </div>
 
-                  {/* Bartender Instruction Callout */}
                   {!isCompleted && (
                     <div
                       className={`p-2.5 rounded-xl text-[11px] font-bold border ${
@@ -216,13 +263,12 @@ export const KitchenBarDisplayTab: React.FC = () => {
                       }`}
                     >
                       {cash
-                        ? `Tell waiter: Take this to ${table} and COLLECT KES ${amount} cash from customer.`
-                        : `Tell waiter: Already PAID via M-Pesa. Just deliver to ${table}.`}
+                        ? `Tell waiter: Take this to ${table} and COLLECT KES ${amount} cash.`
+                        : `Tell waiter: Already PAID via M-Pesa. Deliver to ${table}.`}
                     </div>
                   )}
                 </div>
 
-                {/* Actions: Assign Waiter / Status */}
                 <div className="space-y-3 pt-3 border-t border-zinc-900">
                   <div className="flex justify-between items-center text-[10px] font-mono">
                     <span className="text-zinc-500">Status:</span>
@@ -280,6 +326,51 @@ export const KitchenBarDisplayTab: React.FC = () => {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {voidTarget && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleConfirmVoid}
+            className="w-full max-w-sm bg-zinc-950 border border-zinc-800 rounded-2xl p-5 space-y-4 shadow-2xl"
+          >
+            <div>
+              <h5 className="text-sm font-bold text-white">
+                Void Order — {voidTarget.ticket_code}
+              </h5>
+              <p className="text-[11px] text-zinc-400 mt-1">
+                This permanently deletes the order and logs the reason in Audit Logs.
+              </p>
+            </div>
+            <input
+              type="text"
+              autoFocus
+              placeholder="Reason (e.g. Test order, duplicate, cancelled)"
+              value={voidReason}
+              onChange={(e) => setVoidReason(e.target.value)}
+              className="w-full bg-zinc-900 border border-zinc-700 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-red-500"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setVoidTarget(null);
+                  setVoidReason('');
+                }}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={voidSaving || !voidReason.trim()}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-500 text-white disabled:opacity-40"
+              >
+                {voidSaving ? 'Voiding...' : 'Confirm Void'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
