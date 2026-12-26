@@ -11,6 +11,7 @@ export type AdminTab =
   | 'menu'
   | 'events'
   | 'dispatch'
+  | 'issues'
   | 'live'
   | 'audit'
   | 'analytics'
@@ -54,6 +55,7 @@ export const NAV_GROUPS: NavGroup[] = [
     group: 'Team & System',
     items: [
       { id: 'dispatch', icon: '👔', label: 'Staff Roster' },
+      { id: 'issues', icon: '🛠️', label: 'Staff Issues' },
       { id: 'backoffice', icon: '🗂️', label: 'Back-Office' },
       { id: 'audit', icon: '📑', label: 'Shift Closing' },
       { id: 'analytics', icon: '📊', label: 'Peak Heatmap' },

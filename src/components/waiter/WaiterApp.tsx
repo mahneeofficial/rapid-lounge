@@ -106,6 +106,16 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
         : 'unsupported'
   );
 
+  // Lock background body scroll so there is only one smooth scrollbar for all 5 worker roles
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isOpen]);
+
   const clearLocalSession = useCallback(() => {
     localStorage.removeItem('rl_active_waiter_session');
     setSession(null);
@@ -241,7 +251,7 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
   const currentMeta = session ? ROLE_META[session.role] : ROLE_META.waiter;
 
   return (
-    <div className="fixed inset-0 bg-zinc-950/98 backdrop-blur-md z-50 flex flex-col p-4 sm:p-6 overflow-y-auto">
+    <div className="fixed inset-0 h-[100dvh] bg-zinc-950/98 backdrop-blur-md z-50 flex flex-col p-4 sm:p-6 pb-28 sm:pb-32 overflow-y-auto overscroll-contain">
       <WaiterHeader
         icon={currentMeta.icon}
         title={currentMeta.title}

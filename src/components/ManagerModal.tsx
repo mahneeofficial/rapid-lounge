@@ -3,6 +3,7 @@ import { AdminGuard } from './admin/AdminGuard';
 import { ScannerTab } from './admin/ScannerTab';
 import { AnalyticsTab } from './admin/AnalyticsTab';
 import { WaiterDispatchTab } from './admin/WaiterDispatchTab';
+import { StaffIssuesTab } from './admin/StaffIssuesTab';
 import { AuditReconciliationTab } from './admin/AuditReconciliationTab';
 import { MenuManagerTab } from './admin/MenuManagerTab';
 import { InventoryUnitsTab } from './admin/InventoryUnitsTab';
@@ -107,6 +108,7 @@ export const ManagerModal: React.FC<ManagerModalProps> = ({
                 {activeTab === 'menu' && <MenuManagerTab />}
                 {activeTab === 'events' && <EventsManagerTab />}
                 {activeTab === 'dispatch' && <WaiterDispatchTab />}
+                {activeTab === 'issues' && <StaffIssuesTab />}
                 {activeTab === 'live' && <LiveSettingsTab />}
                 {activeTab === 'audit' && <AuditReconciliationTab />}
                 {activeTab === 'analytics' && <AnalyticsTab />}
