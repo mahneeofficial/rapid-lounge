@@ -3,6 +3,8 @@ import { supabase } from '../../../supabaseClient';
 import { ADMIN_AVATAR_STORAGE_KEY } from '../settings/types';
 import { VIBE_PRESETS } from './navConfig';
 
+const VIBE_STORAGE_KEY = 'rl_vibe_status';
+
 export function useManagerData(
   showManagerModal: boolean,
   setVibeStatus?: (status: string) => void
@@ -22,7 +24,13 @@ export function useManagerData(
   const [searchResult, setSearchResult] = useState<any | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const [currentVibe, setCurrentVibe] = useState(VIBE_PRESETS[0]);
+  const [currentVibe, setCurrentVibe] = useState<string>(() => {
+    try {
+      return localStorage.getItem(VIBE_STORAGE_KEY) || VIBE_PRESETS[0];
+    } catch {
+      return VIBE_PRESETS[0];
+    }
+  });
   const [copiedLink, setCopiedLink] = useState(false);
 
   useEffect(() => {
@@ -75,6 +83,21 @@ export function useManagerData(
     if (data) setReservations(data);
 
     try {
+      const { data: vibeRow } = await supabase
+        .from('lounge_status')
+        .select('status_text')
+        .eq('id', 1)
+        .maybeSingle();
+      if (vibeRow?.status_text) {
+        setCurrentVibe(vibeRow.status_text);
+        if (setVibeStatus) setVibeStatus(vibeRow.status_text);
+        localStorage.setItem(VIBE_STORAGE_KEY, vibeRow.status_text);
+      }
+    } catch {
+      // Ignore if lounge_status is blocked by RLS
+    }
+
+    try {
       const { data: adminRow } = await supabase
         .from('admin_users')
         .select('avatar_url')
@@ -97,6 +120,12 @@ export function useManagerData(
   const handleVibeChange = async (newVibe: string) => {
     setCurrentVibe(newVibe);
     if (setVibeStatus) setVibeStatus(newVibe);
+    try {
+      localStorage.setItem(VIBE_STORAGE_KEY, newVibe);
+      window.dispatchEvent(new CustomEvent('rl-vibe-status-change', { detail: newVibe }));
+    } catch {
+      // Ignore storage errors
+    }
     try {
       await supabase
         .from('lounge_status')

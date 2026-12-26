@@ -19,6 +19,7 @@ export type AppCurrency = 'KES' | 'USD' | 'EUR' | 'GBP';
 
 const LANG_KEY = 'rl_language';
 const CURRENCY_KEY = 'rl_currency';
+const VIBE_STORAGE_KEY = 'rl_vibe_status';
 
 const NAV_LABELS: Record<AppLanguage, Record<string, string>> = {
   EN: { home: 'Home', menu: 'Menu & Prices', events: 'Weekly Vibe', vip: 'VIP Booking' },
@@ -38,6 +39,13 @@ export const Navbar: React.FC<NavbarProps> = ({
   const [logoError, setLogoError] = useState(false);
   const [isLive, setIsLive] = useState(false);
   const [liveBannerText, setLiveBannerText] = useState('🔴 LIVE NOW — Watch Rapid Lounge Voi!');
+  const [syncedVibe, setSyncedVibe] = useState<string>(() => {
+    try {
+      return localStorage.getItem(VIBE_STORAGE_KEY) || vibeStatus;
+    } catch {
+      return vibeStatus;
+    }
+  });
 
   const [language, setLanguage] = useState<AppLanguage>(() => {
     try {
@@ -60,28 +68,49 @@ export const Navbar: React.FC<NavbarProps> = ({
   });
 
   useEffect(() => {
-    const syncLocal = () => {
-      try {
-        const saved: StoredLiveConfig = JSON.parse(
-          localStorage.getItem(LIVE_LINKS_STORAGE_KEY) || '{}'
-        );
-        if (typeof saved.isLive === 'boolean') setIsLive(saved.isLive);
-        if (saved.bannerText) setLiveBannerText(saved.bannerText);
-      } catch {
-        // Ignore parse errors
-      }
+    if (vibeStatus) setSyncedVibe(vibeStatus);
+  }, [vibeStatus]);
+
+  useEffect(() => {
+    const fetchVibeAndLive = () => {
+      supabase
+        .from('lounge_status')
+        .select('status_text')
+        .eq('id', 1)
+        .maybeSingle()
+        .then(({ data }) => {
+          if (data?.status_text) {
+            setSyncedVibe(data.status_text);
+            try {
+              localStorage.setItem(VIBE_STORAGE_KEY, data.status_text);
+            } catch {
+              // Ignore storage errors
+            }
+          }
+        });
+
+      supabase
+        .from('lounge_settings')
+        .select('setting_value')
+        .eq('setting_key', 'is_live_active')
+        .maybeSingle()
+        .then(({ data }) => {
+          if (data) setIsLive(data.setting_value === 'true');
+        });
     };
 
-    syncLocal();
+    try {
+      const saved: StoredLiveConfig = JSON.parse(
+        localStorage.getItem(LIVE_LINKS_STORAGE_KEY) || '{}'
+      );
+      if (typeof saved.isLive === 'boolean') setIsLive(saved.isLive);
+      if (saved.bannerText) setLiveBannerText(saved.bannerText);
+    } catch {
+      // Ignore parse errors
+    }
 
-    supabase
-      .from('lounge_settings')
-      .select('setting_value')
-      .eq('setting_key', 'is_live_active')
-      .maybeSingle()
-      .then(({ data }) => {
-        if (data) setIsLive(data.setting_value === 'true');
-      });
+    fetchVibeAndLive();
+    const poll = setInterval(fetchVibeAndLive, 10000);
 
     const onLiveEvent = (e: Event) => {
       const custom = e as CustomEvent<StoredLiveConfig>;
@@ -90,8 +119,17 @@ export const Navbar: React.FC<NavbarProps> = ({
         if (custom.detail.bannerText) setLiveBannerText(custom.detail.bannerText);
       }
     };
+    const onVibeEvent = (e: Event) => {
+      const custom = e as CustomEvent<string>;
+      if (custom.detail) setSyncedVibe(custom.detail);
+    };
     window.addEventListener('rl-live-status-change', onLiveEvent);
-    return () => window.removeEventListener('rl-live-status-change', onLiveEvent);
+    window.addEventListener('rl-vibe-status-change', onVibeEvent);
+    return () => {
+      clearInterval(poll);
+      window.removeEventListener('rl-live-status-change', onLiveEvent);
+      window.removeEventListener('rl-vibe-status-change', onVibeEvent);
+    };
   }, []);
 
   useEffect(() => {
@@ -121,9 +159,10 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'vip', label: labels.vip },
   ];
 
+  const displayVibe = syncedVibe || vibeStatus;
+
   return (
     <header className="sticky top-0 z-40 bg-zinc-950/90 backdrop-blur-xl border-b border-zinc-800/80 transition-all">
-      {/* Slim Top Announcement Bar — ONLY visible when Admin turns Live ON */}
       {isLive && (
         <button
           type="button"
@@ -137,7 +176,6 @@ export const Navbar: React.FC<NavbarProps> = ({
       )}
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-3">
-        {/* Brand Logo (Real logo.png) */}
         <div
           className="flex items-center gap-3 cursor-pointer shrink-0"
           onClick={() => setActiveTab('home')}
@@ -168,7 +206,6 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
         </div>
 
-        {/* Desktop Navigation Links */}
         <nav className="hidden md:flex items-center gap-1 bg-zinc-900/60 border border-zinc-800/80 p-1.5 rounded-2xl">
           {navLinks.map((link) => {
             const isActive = activeTab === link.id;
@@ -188,7 +225,6 @@ export const Navbar: React.FC<NavbarProps> = ({
           })}
         </nav>
 
-        {/* Controls: Language, Currency, Live Vibe, Cart & Mobile Toggle */}
         <div className="flex items-center gap-2 shrink-0">
           <div className="hidden xl:flex items-center gap-1.5">
             <select
@@ -230,8 +266,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                 isLive ? 'bg-red-500 animate-pulse' : 'bg-emerald-500'
               }`}
             />
-            <span className="max-w-[140px] truncate">
-              {isLive ? 'LIVE NOW • Watch' : vibeStatus}
+            <span className="max-w-[160px] truncate">
+              {isLive ? 'LIVE NOW • Watch' : displayVibe}
             </span>
           </button>
 
@@ -258,7 +294,6 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
       </div>
 
-      {/* Mobile Dropdown Drawer */}
       {mobileMenuOpen && (
         <div className="md:hidden bg-zinc-950 border-b border-zinc-800 p-4 space-y-2.5">
           <button
@@ -277,7 +312,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 isLive ? 'bg-red-500 animate-pulse' : 'bg-emerald-500'
               }`}
             />
-            <span>{isLive ? 'LIVE NOW • Watch Stream' : vibeStatus}</span>
+            <span>{isLive ? 'LIVE NOW • Watch Stream' : displayVibe}</span>
           </button>
 
           {navLinks.map((link) => (
