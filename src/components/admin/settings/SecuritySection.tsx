@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 
 interface SecuritySectionProps {
   totpEnabled: boolean;
@@ -20,6 +20,35 @@ interface SecuritySectionProps {
   onCopyRecoveryCodes: () => void;
 }
 
+const generateStrongPassword = (length = 20): string => {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '0123456789';
+  const symbols = "!@#$%^&*()-_=+[]{}|;:',.<>?";
+  const all = upper + lower + digits + symbols;
+
+  const pick = (charset: string) => {
+    const buf = new Uint32Array(1);
+    crypto.getRandomValues(buf);
+    return charset[buf[0] % charset.length];
+  };
+
+  // Guarantee at least one of each character class
+  const chars = [pick(upper), pick(lower), pick(digits), pick(symbols)];
+  while (chars.length < length) {
+    chars.push(pick(all));
+  }
+
+  // Fisher-Yates shuffle with crypto RNG
+  for (let i = chars.length - 1; i > 0; i--) {
+    const buf = new Uint32Array(1);
+    crypto.getRandomValues(buf);
+    const j = buf[0] % (i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
+};
+
 export const SecuritySection: React.FC<SecuritySectionProps> = ({
   totpEnabled,
   setupStep,
@@ -39,6 +68,27 @@ export const SecuritySection: React.FC<SecuritySectionProps> = ({
   onDisable2fa,
   onCopyRecoveryCodes,
 }) => {
+  const [showPassword, setShowPassword] = useState(false);
+  const [copiedPw, setCopiedPw] = useState(false);
+
+  const handleGenerate = () => {
+    const generated = generateStrongPassword(20);
+    setNewPassword(generated);
+    setShowPassword(true);
+    setCopiedPw(false);
+  };
+
+  const handleCopyPassword = async () => {
+    if (!newPassword) return;
+    try {
+      await navigator.clipboard.writeText(newPassword);
+      setCopiedPw(true);
+      setTimeout(() => setCopiedPw(false), 2500);
+    } catch {
+      // Clipboard fallback ignored
+    }
+  };
+
   return (
     <div className="bg-zinc-950 border border-zinc-800 p-3.5 sm:p-6 rounded-xl sm:rounded-2xl space-y-3 sm:space-y-5">
       <div className="flex justify-between items-start gap-2">
@@ -206,17 +256,49 @@ export const SecuritySection: React.FC<SecuritySectionProps> = ({
         </div>
       )}
 
-      <div className="pt-2.5 sm:pt-4 border-t border-zinc-900 space-y-1">
-        <label className="text-[10px] sm:text-xs text-zinc-400">
-          Change Manager Password (optional):
-        </label>
-        <input
-          type="password"
-          placeholder="Enter new strong password..."
-          value={newPassword}
-          onChange={(e) => setNewPassword(e.target.value)}
-          className="w-full bg-zinc-900 border border-zinc-800 rounded-lg sm:rounded-xl px-2.5 sm:px-3 py-1.5 sm:py-2.5 text-[11px] sm:text-xs text-white"
-        />
+      <div className="pt-2.5 sm:pt-4 border-t border-zinc-900 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="text-[10px] sm:text-xs text-zinc-400">
+            Change Manager Password (optional):
+          </label>
+          <button
+            type="button"
+            onClick={handleGenerate}
+            className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-400 text-[10px] sm:text-[11px] font-bold transition"
+          >
+            ⚡ Generate Strong Password
+          </button>
+        </div>
+
+        <div className="flex gap-1.5 sm:gap-2">
+          <input
+            type={showPassword ? 'text' : 'password'}
+            autoComplete="new-password"
+            placeholder="Enter or generate a strong password..."
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            className="flex-1 bg-zinc-900 border border-zinc-800 rounded-lg sm:rounded-xl px-2.5 sm:px-3 py-1.5 sm:py-2.5 text-[11px] sm:text-xs font-mono text-white focus:outline-none focus:border-amber-500"
+          />
+          <button
+            type="button"
+            onClick={() => setShowPassword((prev) => !prev)}
+            className="px-2.5 sm:px-3 rounded-lg sm:rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 text-[11px] font-bold shrink-0"
+            title={showPassword ? 'Hide password' : 'Show password'}
+          >
+            {showPassword ? 'Hide' : 'Show'}
+          </button>
+          <button
+            type="button"
+            disabled={!newPassword}
+            onClick={handleCopyPassword}
+            className="px-2.5 sm:px-3 rounded-lg sm:rounded-xl bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-white text-[10px] sm:text-[11px] font-bold shrink-0"
+          >
+            {copiedPw ? 'Copied!' : 'Copy'}
+          </button>
+        </div>
+        <p className="text-[10px] text-zinc-500">
+          Copy and save your new password in your browser or password manager before clicking Save.
+        </p>
       </div>
     </div>
   );
