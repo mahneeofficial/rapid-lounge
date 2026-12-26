@@ -15,10 +15,24 @@ import {
 
 const STORAGE_KEY = 'rl_guest_notifications_v1';
 const ENABLED_KEY = 'rl_guest_notify_enabled_v1';
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
+
+const urlBase64ToUint8Array = (base64String: string): Uint8Array<ArrayBuffer> => {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const buffer = new ArrayBuffer(rawData.length);
+  const outputArray = new Uint8Array(buffer);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+};
 
 export const NotificationBell: React.FC = () => {
   const [open, setOpen] = useState(false);
   const [toast, setToast] = useState<CustomerNotificationItem | null>(null);
+  const [pushStatus, setPushStatus] = useState<string>('');
   const [items, setItems] = useState<CustomerNotificationItem[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -121,10 +135,83 @@ export const NotificationBell: React.FC = () => {
     };
   }, []);
 
+  const subscribeToWebPush = async () => {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+      setPushStatus('Background push not supported in this browser.');
+      return;
+    }
+
+    try {
+      const keyRes = await fetch(`${API_BASE_URL}/api/push/public-key`);
+      const keyData = await keyRes.json().catch(() => ({}));
+      if (!keyRes.ok || !keyData.configured || !keyData.publicKey) {
+        setPushStatus('Server push keys not set yet.');
+        return;
+      }
+
+      const registration = await navigator.serviceWorker.register('/sw.js');
+      await navigator.serviceWorker.ready;
+
+      let subscription = await registration.pushManager.getSubscription();
+      if (!subscription) {
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(keyData.publicKey),
+        });
+      }
+
+      const subRes = await fetch(`${API_BASE_URL}/api/push/subscribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subscription }),
+      });
+
+      if (subRes.ok) {
+        setPushStatus('Background alerts active!');
+      } else {
+        setPushStatus('Could not save push subscription.');
+      }
+    } catch {
+      setPushStatus('Could not connect to push service.');
+    }
+  };
+
+  const unsubscribeFromWebPush = async () => {
+    if (!('serviceWorker' in navigator)) return;
+    try {
+      const registration = await navigator.serviceWorker.getRegistration('/sw.js');
+      const subscription = await registration?.pushManager.getSubscription();
+      if (subscription) {
+        await fetch(`${API_BASE_URL}/api/push/unsubscribe`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ endpoint: subscription.endpoint }),
+        }).catch(() => {});
+        await subscription.unsubscribe().catch(() => {});
+      }
+      setPushStatus('');
+    } catch {
+      // Ignore unsubscribe errors
+    }
+  };
+
+  const handleToggleAlerts = async () => {
+    const next = !alertsEnabled;
+    setAlertsEnabled(next);
+    if (!next) {
+      await unsubscribeFromWebPush();
+    } else if (permState === 'granted') {
+      await subscribeToWebPush();
+    }
+  };
+
   const requestBrowserPermission = async () => {
     if (!('Notification' in window)) return;
     const result = await Notification.requestPermission();
     setPermState(result);
+    if (result === 'granted') {
+      await subscribeToWebPush();
+    }
   };
 
   const unreadCount = items.filter((i) => !i.read).length;
@@ -175,7 +262,7 @@ export const NotificationBell: React.FC = () => {
             <div className="grid grid-cols-2 gap-1.5 text-[10px] font-bold">
               <button
                 type="button"
-                onClick={() => setAlertsEnabled((prev) => !prev)}
+                onClick={handleToggleAlerts}
                 className={`py-1.5 rounded-lg border transition ${
                   alertsEnabled
                     ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40'
@@ -234,6 +321,20 @@ export const NotificationBell: React.FC = () => {
               >
                 Allow Device Background Alerts
               </button>
+            )}
+
+            {permState === 'granted' && alertsEnabled && !pushStatus && (
+              <button
+                type="button"
+                onClick={subscribeToWebPush}
+                className="w-full py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-emerald-500/40 text-emerald-400 text-[10px] font-bold transition"
+              >
+                Enable Closed-Tab Push Sync
+              </button>
+            )}
+
+            {pushStatus && (
+              <p className="text-[10px] font-mono text-emerald-400 text-center">{pushStatus}</p>
             )}
           </div>
 

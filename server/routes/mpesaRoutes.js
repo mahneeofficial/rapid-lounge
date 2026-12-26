@@ -17,7 +17,7 @@ import {
   maskPhone,
 } from '../config.js';
 import { callbackResults, setCallbackResult, pushAuditLog, stkLimiter, queryLimiter } from '../store.js';
-import { getAccessToken, resolveVerifiedAmount } from '../middleware.js';
+import { getAccessToken, resolveVerifiedAmount, requireAdminSession } from '../middleware.js';
 
 const router = express.Router();
 const smallJson = express.json({ limit: '100kb' });
@@ -238,13 +238,11 @@ router.post('/api/stk-query', queryLimiter, smallJson, getAccessToken, async (re
 });
 
 router.post('/api/callback', smallJson, async (req, res) => {
-  // Optional IP allowlist (active only when MPESA_ALLOWED_IPS is set in Render)
   if (ALLOWED_CALLBACK_IPS.length > 0 && !ALLOWED_CALLBACK_IPS.includes(req.ip)) {
     pushAuditLog({ event: 'STK_CALLBACK_IP_BLOCKED', ip: req.ip, timestamp: new Date().toISOString() });
     return res.status(403).json({ ResultCode: 1, ResultDesc: 'Forbidden' });
   }
 
-  // Verify shared secret token when configured in Render
   if (MPESA_CALLBACK_SECRET) {
     const provided = String(req.query?.token || '');
     if (!verifySecret(provided, MPESA_CALLBACK_SECRET)) {
@@ -303,6 +301,54 @@ router.get('/api/payment-status/:checkoutRequestId', queryLimiter, async (req, r
   const record = await loadTransaction(req.params.checkoutRequestId);
   if (!record) return res.status(404).json({ status: 'unknown', message: 'Transaction not found.' });
   res.json(record);
+});
+
+router.get('/api/admin/mpesa-transactions', requireAdminSession, async (req, res) => {
+  try {
+    if (SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY) {
+      const { data } = await axios.get(
+        `${SUPABASE_URL}/rest/v1/mpesa_transactions?select=checkout_request_id,status,expected_amount,paid_amount,result_code,result_desc,receipt_number,order_saved,ticket_code,updated_at&order=updated_at.desc&limit=200`,
+        { headers: sbHeaders(), timeout: 8000 }
+      );
+      const rows = Array.isArray(data) ? data : [];
+      return res.json({
+        ok: true,
+        source: 'supabase',
+        transactions: rows.map((row) => ({
+          checkoutRequestId: row.checkout_request_id,
+          status: row.status || 'pending',
+          expectedAmount: Number(row.expected_amount || 0),
+          paidAmount: Number(row.paid_amount || 0),
+          resultCode: row.result_code ?? null,
+          resultDesc: row.result_desc ?? '',
+          receiptNumber: row.receipt_number ?? null,
+          orderSaved: Boolean(row.order_saved),
+          ticketCode: row.ticket_code ?? null,
+          updatedAt: row.updated_at,
+        })),
+      });
+    }
+
+    const fallback = Array.from(callbackResults.entries())
+      .map(([checkoutRequestId, rec]) => ({
+        checkoutRequestId,
+        status: rec.status || 'pending',
+        expectedAmount: Number(rec.expectedAmount || 0),
+        paidAmount: Number(rec.paidAmount || 0),
+        resultCode: rec.resultCode ?? null,
+        resultDesc: rec.resultDesc ?? '',
+        receiptNumber: rec.receiptNumber ?? null,
+        orderSaved: Boolean(rec.orderSaved),
+        ticketCode: rec.ticketCode ?? null,
+        updatedAt: rec.updatedAt || new Date().toISOString(),
+      }))
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+
+    return res.json({ ok: true, source: 'memory', transactions: fallback });
+  } catch (err) {
+    console.error('Admin M-Pesa Transactions Error:', err.response?.data || err.message);
+    return res.status(500).json({ error: 'Failed to load M-Pesa transactions.' });
+  }
 });
 
 export default router;
