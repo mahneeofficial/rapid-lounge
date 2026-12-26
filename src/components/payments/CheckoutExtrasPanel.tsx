@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { emitCustomerNotification } from '../notifications/notificationCatalog';
 
 interface CheckoutExtrasPanelProps {
   subtotal: number;
@@ -13,7 +14,7 @@ interface CheckoutExtrasPanelProps {
   onManualTillSubmit?: (receiptCode: string) => Promise<void> | void;
 }
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 
 export const CheckoutExtrasPanel: React.FC<CheckoutExtrasPanelProps> = ({
   subtotal,
@@ -101,8 +102,13 @@ export const CheckoutExtrasPanel: React.FC<CheckoutExtrasPanelProps> = ({
         return;
       }
       const nextPromo = { code: data.code, percent: Number(data.discountPercent) };
+      const savedAmount = Math.round((subtotal * nextPromo.percent) / 100);
       setAppliedPromo(nextPromo);
       setPromoMsg({ type: 'ok', text: `${nextPromo.code} applied (-${nextPromo.percent}%)` });
+      emitCustomerNotification(
+        'promo_code_applied',
+        `${nextPromo.code} applied (-${nextPromo.percent}%). You saved KES ${savedAmount.toLocaleString()}!`
+      );
       emit(tipMode, nextPromo, depositPercent);
     } catch {
       setPromoMsg({ type: 'err', text: 'Could not verify promo code right now.' });
@@ -110,10 +116,15 @@ export const CheckoutExtrasPanel: React.FC<CheckoutExtrasPanelProps> = ({
   };
 
   const handleTillSubmit = async () => {
-    if (!onManualTillSubmit || receiptCode.trim().length < 8) return;
+    const cleanCode = receiptCode.trim().toUpperCase();
+    if (!onManualTillSubmit || cleanCode.length < 8) return;
     setSubmittingTill(true);
     try {
-      await onManualTillSubmit(receiptCode.trim().toUpperCase());
+      await onManualTillSubmit(cleanCode);
+      emitCustomerNotification(
+        'manual_till_submitted',
+        `Receipt ${cleanCode} received — our staff will verify it shortly.`
+      );
       setReceiptCode('');
       setShowManualTill(false);
     } finally {
