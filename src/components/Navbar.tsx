@@ -128,10 +128,11 @@ export const Navbar: React.FC<NavbarProps> = ({
     }
 
     fetchVibeAndLive();
+    // Poll every 60s instead of 10s to cut Supabase requests & save guest data
     const poll = setInterval(() => {
       if (document.hidden) return;
       fetchVibeAndLive();
-    }, 10000);
+    }, 60000);
 
     const onVisibility = () => {
       if (!document.hidden) fetchVibeAndLive();

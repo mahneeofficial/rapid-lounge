@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Download, Share, X, Smartphone, ExternalLink } from 'lucide-react';
+import { Download, Share, X, Smartphone, ExternalLink, Check, Copy } from 'lucide-react';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -63,14 +63,14 @@ const getManualSteps = (os: 'ios' | 'android' | 'desktop', browser: BrowserName)
   if (browser === 'in-app') {
     return [
       'Tap the ⋮ or ••• menu in the top-right corner.',
-      `Choose "Open in ${os === 'ios' ? 'Safari' : 'Chrome / browser'}" to install the app.`,
+      `Choose "Open in ${os === 'ios' ? 'Safari' : 'Chrome / browser'}" (or tap Copy Link below).`,
     ];
   }
   if (os === 'ios') {
     if (browser === 'brave' || browser === 'firefox') {
       return [
-        `Copy this page link and open it in Safari or Chrome (${browser === 'brave' ? 'Brave' : 'Firefox'} on iOS does not support full app install).`,
-        'Then tap Share → Add to Home Screen → Add.',
+        `Open this link in Safari (${browser === 'brave' ? 'Brave' : 'Firefox'} on iOS does not support full app install).`,
+        'Tap Share → Add to Home Screen → Add.',
       ];
     }
     return [
@@ -90,6 +90,9 @@ const getManualSteps = (os: 'ios' | 'android' | 'desktop', browser: BrowserName)
 export const InstallAppBanner: React.FC = () => {
   const [visible, setVisible] = useState(false);
   const [showSteps, setShowSteps] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  const [installed, setInstalled] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [platform, setPlatform] = useState<{ os: 'ios' | 'android' | 'desktop'; browser: BrowserName }>({
     os: 'desktop',
     browser: 'browser',
@@ -107,7 +110,6 @@ export const InstallAppBanner: React.FC = () => {
     const detected = detectPlatform();
     setPlatform(detected);
 
-    // Real Brave check (Brave strips "Brave" from UA in some builds)
     const nav = window.navigator as { brave?: { isBrave?: () => Promise<boolean> } };
     if (nav.brave?.isBrave) {
       nav.brave
@@ -118,29 +120,48 @@ export const InstallAppBanner: React.FC = () => {
         .catch(() => {});
     }
 
-    if (detected.os === 'ios' || detected.browser === 'in-app' || detected.browser === 'firefox' || detected.browser === 'samsung') {
+    let promptReceived = false;
+
+    if (
+      detected.os === 'ios' ||
+      detected.browser === 'in-app' ||
+      detected.browser === 'firefox' ||
+      detected.browser === 'samsung'
+    ) {
       setVisible(true);
     }
 
+    // Fallback: if Chrome/Edge/Brave/Opera hasn't fired beforeinstallprompt after 3s,
+    // still show the banner with manual install steps so testers can always find it.
+    const fallbackTimer = window.setTimeout(() => {
+      if (!promptReceived && !isRunningStandalone()) {
+        setVisible(true);
+      }
+    }, 3000);
+
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
+      promptReceived = true;
       setDeferredPrompt(e as BeforeInstallPromptEvent);
       setVisible(true);
     };
 
     const handleAppInstalled = () => {
-      setVisible(false);
+      setInstalling(false);
+      setInstalled(true);
       setDeferredPrompt(null);
       try {
         localStorage.setItem(DISMISS_KEY, '1');
       } catch {
         // Ignore storage errors
       }
+      window.setTimeout(() => setVisible(false), 3500);
     };
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
     window.addEventListener('appinstalled', handleAppInstalled);
     return () => {
+      window.clearTimeout(fallbackTimer);
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
     };
@@ -155,13 +176,37 @@ export const InstallAppBanner: React.FC = () => {
     }
   };
 
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
+
   const handleAction = async () => {
-    // Always use native 1-tap prompt when browser supports it (even in DevTools mobile view)
     if (deferredPrompt) {
-      await deferredPrompt.prompt();
-      const { outcome } = await deferredPrompt.userChoice;
-      if (outcome === 'accepted') setVisible(false);
-      setDeferredPrompt(null);
+      setInstalling(true);
+      try {
+        await deferredPrompt.prompt();
+        const { outcome } = await deferredPrompt.userChoice;
+        if (outcome === 'accepted') {
+          setDeferredPrompt(null);
+          // Fallback auto-hide if browser doesn't fire appinstalled immediately
+          window.setTimeout(() => {
+            setInstalling(false);
+            setInstalled(true);
+            window.setTimeout(() => setVisible(false), 3000);
+          }, 2500);
+        } else {
+          setInstalling(false);
+        }
+      } catch {
+        setInstalling(false);
+        setShowSteps(true);
+      }
       return;
     }
     setShowSteps((prev) => !prev);
@@ -184,15 +229,25 @@ export const InstallAppBanner: React.FC = () => {
     >
       <div className="flex items-start gap-3">
         <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center shrink-0 text-amber-400">
-          <Smartphone className="w-5 h-5" />
+          {installed ? <Check className="w-5 h-5 text-emerald-400" /> : <Smartphone className="w-5 h-5" />}
         </div>
 
         <div className="flex-1 min-w-0">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <p className="text-xs font-bold text-white leading-tight">Install Rapid Lounge App</p>
+              <p className="text-xs font-bold text-white leading-tight">
+                {installed
+                  ? 'Rapid Lounge Installed!'
+                  : installing
+                  ? 'Installing Rapid Lounge...'
+                  : 'Install Rapid Lounge App'}
+              </p>
               <p className="text-[11px] text-zinc-400 mt-0.5 leading-snug">
-                {canOneTap
+                {installed
+                  ? 'Check your home screen to launch the app.'
+                  : installing
+                  ? 'Please wait a moment — adding icon to your home screen.'
+                  : canOneTap
                   ? `1-tap install on ${browserLabel} (~1 MB, instant updates).`
                   : `Detected ${browserLabel} • Fast ~1 MB app, zero Play Store download.`}
               </p>
@@ -207,47 +262,59 @@ export const InstallAppBanner: React.FC = () => {
             </button>
           </div>
 
-          {!canOneTap && showSteps && (
+          {!installed && !installing && !canOneTap && showSteps && (
             <div className="mt-2.5 rounded-xl bg-zinc-900 border border-zinc-800 p-2.5 text-[11px] text-zinc-300 space-y-1.5">
               {steps.map((step, i) => (
                 <p key={i} className="leading-snug">
                   <span className="font-bold text-amber-400">{i + 1}.</span> {step}
                 </p>
               ))}
+              {platform.browser === 'in-app' && (
+                <button
+                  type="button"
+                  onClick={handleCopyLink}
+                  className="mt-1.5 w-full flex items-center justify-center gap-1.5 bg-zinc-800 hover:bg-zinc-700 text-amber-400 font-bold py-1.5 rounded-lg text-[10px] transition"
+                >
+                  {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  {copied ? 'Link Copied!' : 'Copy Link for Chrome / Safari'}
+                </button>
+              )}
             </div>
           )}
 
-          <div className="flex items-center gap-2 mt-2.5">
-            <button
-              type="button"
-              onClick={handleAction}
-              className="flex-1 flex items-center justify-center gap-1.5 bg-amber-500 hover:bg-amber-600 text-black font-bold text-[11px] py-2 px-3 rounded-xl transition"
-            >
-              {canOneTap ? (
-                <>
-                  <Download className="w-3.5 h-3.5" />
-                  Install App
-                </>
-              ) : platform.browser === 'in-app' ? (
-                <>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  {showSteps ? 'Hide Steps' : 'How to Open'}
-                </>
-              ) : (
-                <>
-                  <Share className="w-3.5 h-3.5" />
-                  {showSteps ? 'Hide Steps' : 'How to Install'}
-                </>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={handleDismiss}
-              className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-semibold text-zinc-300 transition"
-            >
-              Not now
-            </button>
-          </div>
+          {!installed && !installing && (
+            <div className="flex items-center gap-2 mt-2.5">
+              <button
+                type="button"
+                onClick={handleAction}
+                className="flex-1 flex items-center justify-center gap-1.5 bg-amber-500 hover:bg-amber-600 text-black font-bold text-[11px] py-2 px-3 rounded-xl transition"
+              >
+                {canOneTap ? (
+                  <>
+                    <Download className="w-3.5 h-3.5" />
+                    Install App
+                  </>
+                ) : platform.browser === 'in-app' ? (
+                  <>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    {showSteps ? 'Hide Steps' : 'How to Open'}
+                  </>
+                ) : (
+                  <>
+                    <Share className="w-3.5 h-3.5" />
+                    {showSteps ? 'Hide Steps' : 'How to Install'}
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={handleDismiss}
+                className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-semibold text-zinc-300 transition"
+              >
+                Not now
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>
