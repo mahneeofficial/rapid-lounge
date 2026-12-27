@@ -221,9 +221,9 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
     }
   };
 
-  const handleActivate2fa = async () => {
+  const handleActivate2fa = async (codeOverride?: string) => {
     setTotpFeedback(null);
-    const cleanCode = verifyInput.replace(/\D/g, '');
+    const cleanCode = String(codeOverride ?? verifyInput).replace(/\D/g, '');
     if (cleanCode.length !== 6) {
       setTotpFeedback({
         type: 'error',

@@ -14,7 +14,7 @@ interface SecuritySectionProps {
   setNewPassword: (val: string) => void;
   onStart2fa: () => void;
   onCopySecret: () => void;
-  onActivate2fa: () => void;
+  onActivate2fa: (codeOverride?: string) => void;
   onCancelSetup: () => void;
   onDisable2fa: () => void;
   onCopyRecoveryCodes: () => void;
@@ -86,6 +86,14 @@ export const SecuritySection: React.FC<SecuritySectionProps> = ({
       setTimeout(() => setCopiedPw(false), 2500);
     } catch {
       // Clipboard fallback ignored
+    }
+  };
+
+  const handleVerifyChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const next = e.target.value.replace(/\D/g, '').slice(0, 6);
+    setVerifyInput(next);
+    if (next.length === 6) {
+      onActivate2fa(next);
     }
   };
 
@@ -174,7 +182,7 @@ export const SecuritySection: React.FC<SecuritySectionProps> = ({
 
               <div className="space-y-2 pt-1">
                 <p className="text-[10px] font-bold text-zinc-300 uppercase font-mono">
-                  Step 2: 6-digit code:
+                  Step 2: 6-digit code (auto-verifies):
                 </p>
                 <input
                   type="text"
@@ -183,7 +191,7 @@ export const SecuritySection: React.FC<SecuritySectionProps> = ({
                   maxLength={6}
                   placeholder="123456"
                   value={verifyInput}
-                  onChange={(e) => setVerifyInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  onChange={handleVerifyChange}
                   className="w-full bg-zinc-950 border border-zinc-700 rounded-lg sm:rounded-xl px-2.5 sm:px-3 py-2 sm:py-2.5 text-center font-mono text-sm sm:text-base tracking-[0.25em] sm:tracking-[0.35em] text-white focus:outline-none focus:border-amber-500"
                 />
                 <div className="grid grid-cols-2 gap-2">
@@ -196,7 +204,7 @@ export const SecuritySection: React.FC<SecuritySectionProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={onActivate2fa}
+                    onClick={() => onActivate2fa()}
                     className="bg-emerald-500 hover:bg-emerald-600 text-black font-bold px-3 sm:px-4 py-2 sm:py-2.5 rounded-lg sm:rounded-xl text-[11px] sm:text-xs transition whitespace-nowrap"
                   >
                     Verify &amp; Enable
