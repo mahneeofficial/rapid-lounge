@@ -7,6 +7,7 @@ import { VipBooking } from './components/VipBooking';
 import { CookieBanner } from './components/ui/CookieBanner';
 import { Footer } from './components/ui/Footer';
 import { WhatsAppHelpButton } from './components/ui/WhatsAppHelpButton';
+import { InstallAppBanner } from './components/ui/InstallAppBanner';
 import { RapidAiWidget } from './components/ai/RapidAiWidget';
 import type { CartItem } from './components/menu/types';
 
@@ -235,6 +236,9 @@ export default function App() {
 
       {/* Floating WhatsApp Quick-Order / Call Waiter Button (Test Number: 0788652156) */}
       <WhatsAppHelpButton venuePhone="254788652156" />
+
+      {/* Smart PWA Install Banner (Android / Desktop 1-Tap + iOS 2-Step Guide) */}
+      <InstallAppBanner />
 
       {/* Compliance Cookie Banner */}
       <CookieBanner />
