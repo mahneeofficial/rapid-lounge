@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { supabase } from '../../../supabaseClient';
+import { adminInsert, adminUpdate } from '../../../utils/adminApi';
 
 interface LostAndFoundSectionProps {
   todayStr: string;
@@ -23,37 +23,38 @@ export const LostAndFoundSection: React.FC<LostAndFoundSectionProps> = ({
   const handleAddLost = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!lfItem.trim() || !lfLocation.trim()) return;
-    const { error } = await supabase.from('lost_and_found').insert([
-      {
+    try {
+      await adminInsert('lost_and_found', {
         item_name: lfItem.trim(),
         location_found: lfLocation.trim(),
         date_found: todayStr,
         status: 'Stored',
-      },
-    ]);
-    if (!error) {
+      });
       setLfItem('');
       setLfLocation('');
       onRefresh();
       onFlash('Item logged in Lost & Found.');
+    } catch (err: any) {
+      onFlash(`Could not log item: ${err?.message || 'Server error.'}`);
     }
   };
 
   const handleClaimLost = async (id: number) => {
     if (!claimName.trim()) return;
-    await supabase
-      .from('lost_and_found')
-      .update({
+    try {
+      await adminUpdate('lost_and_found', id, {
         status: 'Claimed',
         claimed_by: claimName.trim(),
         claimed_phone: claimPhone.trim(),
-      })
-      .eq('id', id);
-    setClaimingId(null);
-    setClaimName('');
-    setClaimPhone('');
-    onRefresh();
-    onFlash('Marked as claimed.');
+      });
+      setClaimingId(null);
+      setClaimName('');
+      setClaimPhone('');
+      onRefresh();
+      onFlash('Marked as claimed.');
+    } catch (err: any) {
+      onFlash(`Could not update item: ${err?.message || 'Server error.'}`);
+    }
   };
 
   return (

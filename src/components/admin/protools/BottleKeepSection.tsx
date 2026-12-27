@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { supabase } from '../../../supabaseClient';
+import { adminInsert, adminUpdate } from '../../../utils/adminApi';
 
 interface BottleKeepSectionProps {
   bottleKeeps: any[];
@@ -21,29 +21,33 @@ export const BottleKeepSection: React.FC<BottleKeepSectionProps> = ({
   const handleAddBottle = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bkName.trim() || !bkPhone.trim() || !bkBottle.trim()) return;
-    const { error } = await supabase.from('bottle_keeps').insert([
-      {
+    try {
+      await adminInsert('bottle_keeps', {
         customer_name: bkName.trim(),
         phone: bkPhone.trim(),
         bottle_name: bkBottle.trim(),
         level_remaining: bkLevel,
         locker_id: bkLocker.trim() || 'Shelf-A1',
         status: 'Stored',
-      },
-    ]);
-    if (!error) {
+      });
       setBkName('');
       setBkPhone('');
       setBkBottle('');
       onRefresh();
       onFlash('Bottle logged in VIP Locker.');
+    } catch (err: any) {
+      onFlash(`Could not store bottle: ${err?.message || 'Server error.'}`);
     }
   };
 
   const handleToggleBottle = async (row: any) => {
     const nextStatus = row.status === 'Stored' ? 'Collected' : 'Stored';
-    await supabase.from('bottle_keeps').update({ status: nextStatus }).eq('id', row.id);
-    onRefresh();
+    try {
+      await adminUpdate('bottle_keeps', row.id, { status: nextStatus });
+      onRefresh();
+    } catch (err: any) {
+      onFlash(`Could not update bottle status: ${err?.message || 'Server error.'}`);
+    }
   };
 
   return (

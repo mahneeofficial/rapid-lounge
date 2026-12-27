@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { supabase } from '../../../supabaseClient';
+import { adminInsert, adminUpdate } from '../../../utils/adminApi';
 
 interface DjQueueSectionProps {
   djRequests: any[];
@@ -20,28 +20,32 @@ export const DjQueueSection: React.FC<DjQueueSectionProps> = ({
   const handleAddDjRequest = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!djCustomer.trim() || !djSong.trim()) return;
-    const { error } = await supabase.from('dj_requests').insert([
-      {
+    try {
+      await adminInsert('dj_requests', {
         customer_name: djCustomer.trim(),
         table_name: djTable.trim(),
         song_or_shoutout: djSong.trim(),
         tip_amount: Number(djTip) || 0,
         status: 'Queued',
-      },
-    ]);
-    if (!error) {
+      });
       setDjCustomer('');
       setDjTable('');
       setDjSong('');
       setDjTip('');
       onRefresh();
       onFlash('Added to DJ Queue.');
+    } catch (err: any) {
+      onFlash(`Could not add DJ request: ${err?.message || 'Server error.'}`);
     }
   };
 
   const handleUpdateDjStatus = async (id: number, status: 'Played' | 'Skipped') => {
-    await supabase.from('dj_requests').update({ status }).eq('id', id);
-    onRefresh();
+    try {
+      await adminUpdate('dj_requests', id, { status });
+      onRefresh();
+    } catch (err: any) {
+      onFlash(`Could not update DJ request: ${err?.message || 'Server error.'}`);
+    }
   };
 
   return (
