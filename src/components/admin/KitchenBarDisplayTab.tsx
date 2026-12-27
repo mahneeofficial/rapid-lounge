@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../supabaseClient';
-
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
+import { adminUpdate, adminDelete } from '../../utils/adminApi';
 
 interface Waiter {
   id: number;
@@ -99,7 +98,7 @@ const printThermalKot = (
   <ul>${displayItems.map((i) => `<li>${i}</li>`).join('')}</ul>
   <div class="line"></div>
   <div class="box">${cash ? `CASH ON DELIVERY - COLLECT KES ${amount}` : `PAID M-PESA - KES ${amount}`}</div>
-  <div class="center" style="margin-top:10px;font-size:10px;">--- END OF TICKET ---</div>
+  <div class="center" style="margin-top: 10px; font-size: 10px;">--- END OF TICKET ---</div>
 </body>
 </html>`;
 
@@ -131,8 +130,17 @@ export const KitchenBarDisplayTab: React.FC = () => {
 
   useEffect(() => {
     fetchData();
-    const interval = setInterval(fetchData, 4000);
-    return () => clearInterval(interval);
+    const interval = setInterval(() => {
+      if (!document.hidden) fetchData();
+    }, 4000);
+    const onVisibility = () => {
+      if (!document.hidden) fetchData();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, []);
 
   const flash = (type: 'ok' | 'err', text: string) => {
@@ -177,20 +185,27 @@ export const KitchenBarDisplayTab: React.FC = () => {
       ? `CASH - Collect KES ${amount} (Dispatched)`
       : 'PAID (M-Pesa) - Dispatched to Waiter';
 
-    await supabase
-      .from('orders')
-      .update({ claimed_by: waiterName, status: newStatus })
-      .eq('id', order.id);
-
-    flash('ok', `Dispatched ${order.ticket_code} to ${waiterName}.`);
-    fetchData();
+    try {
+      await adminUpdate('orders', order.id, { claimed_by: waiterName, status: newStatus });
+      flash('ok', `Dispatched ${order.ticket_code} to ${waiterName}.`);
+      fetchData();
+    } catch (err: any) {
+      flash('err', err?.message || 'Could not dispatch order.');
+    }
   };
 
   const markOrderReady = async (order: any) => {
     const cash = isCashOrder(order.status);
-    const newStatus = cash ? 'CASH ON DELIVERY - Ready at Bar' : 'PAID (M-Pesa) - Ready at Bar';
-    await supabase.from('orders').update({ status: newStatus }).eq('id', order.id);
-    fetchData();
+    const newStatus = cash
+      ? 'CASH ON DELIVERY - Ready at Bar'
+      : 'PAID (M-Pesa) - Ready at Bar';
+
+    try {
+      await adminUpdate('orders', order.id, { status: newStatus });
+      fetchData();
+    } catch (err: any) {
+      flash('err', err?.message || 'Could not mark order ready.');
+    }
   };
 
   const handleConfirmVoid = async (e: React.FormEvent) => {
@@ -198,16 +213,7 @@ export const KitchenBarDisplayTab: React.FC = () => {
     if (!voidTarget || !voidReason.trim()) return;
     setVoidSaving(true);
     try {
-      const res = await fetch(`${API_BASE}/api/admin/table/orders`, {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ id: voidTarget.id, reason: voidReason.trim() }),
-      });
-      if (!res.ok) {
-        const json = await res.json().catch(() => ({}));
-        throw new Error(json?.error || 'Could not void order.');
-      }
+      await adminDelete('orders', voidTarget.id, voidReason.trim());
       flash('ok', `Voided order ${voidTarget.ticket_code} (logged to Audit Logs).`);
       setVoidTarget(null);
       setVoidReason('');
@@ -238,14 +244,16 @@ export const KitchenBarDisplayTab: React.FC = () => {
 
   const activeCount = orders.filter((o) => o.status !== 'Delivered & Completed').length;
   const unassignedCount = orders.filter((o) => !o.claimed_by && o.status !== 'Delivered & Completed').length;
-  const cashPendingCount = orders.filter((o) => isCashOrder(o.status) && o.status !== 'Delivered & Completed').length;
+  const cashPendingCount = orders.filter(
+    (o) => isCashOrder(o.status) && o.status !== 'Delivered & Completed'
+  ).length;
 
   return (
     <div className="space-y-6">
       <div className="bg-zinc-950 border border-zinc-800 p-6 rounded-2xl flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div className="space-y-1">
           <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider">
-            🍹 BARTENDER &amp; KITCHEN DISPATCH COMMAND (KDS)
+            BARTENDER &amp; KITCHEN DISPATCH COMMAND (KDS)
           </h4>
           <p className="text-xs text-zinc-400">
             Split orders by Bar vs. Kitchen station, print 80mm thermal KOT tickets, dispatch waiters, or void test orders.
@@ -282,7 +290,7 @@ export const KitchenBarDisplayTab: React.FC = () => {
           {[
             { key: 'all', label: `All Orders (${orders.length})` },
             { key: 'unassigned', label: `Needs Waiter (${unassignedCount})` },
-            { key: 'cash', label: `💵 Cash to Collect (${cashPendingCount})` },
+            { key: 'cash', label: `Cash to Collect (${cashPendingCount})` },
             { key: 'completed', label: 'Delivered & Completed' },
           ].map((tab) => (
             <button
@@ -302,8 +310,8 @@ export const KitchenBarDisplayTab: React.FC = () => {
         <div className="flex flex-wrap gap-1.5 bg-zinc-950 border border-zinc-800 p-1 rounded-xl">
           {[
             { key: 'all', label: 'All Stations' },
-            { key: 'bar', label: '🍹 Bar / Drinks' },
-            { key: 'kitchen', label: '🍳 Kitchen / Food' },
+            { key: 'bar', label: 'Bar / Drinks' },
+            { key: 'kitchen', label: 'Kitchen / Food' },
           ].map((s) => (
             <button
               key={s.key}
@@ -352,7 +360,6 @@ export const KitchenBarDisplayTab: React.FC = () => {
                     <span className="text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/30 px-2 py-0.5 rounded font-mono font-bold">
                       {order.ticket_code}
                     </span>
-
                     <div className="flex items-center gap-1.5">
                       <span
                         className={`text-[10px] font-black uppercase font-mono px-2 py-0.5 rounded-lg border ${
@@ -375,7 +382,7 @@ export const KitchenBarDisplayTab: React.FC = () => {
                         className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-zinc-900 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 transition"
                         title="Print 80mm thermal KOT ticket"
                       >
-                        🖨️ KOT
+                        KOT
                       </button>
                       <button
                         type="button"
@@ -400,13 +407,13 @@ export const KitchenBarDisplayTab: React.FC = () => {
                     <div className="space-y-2">
                       {kitchen.length > 0 && (station === 'all' || station === 'kitchen') && (
                         <div className="bg-orange-500/10 border border-orange-500/30 p-2.5 rounded-xl text-xs space-y-1">
-                          <p className="text-[10px] text-orange-400 font-mono uppercase font-bold">🍳 Kitchen Items</p>
+                          <p className="text-[10px] text-orange-400 font-mono uppercase font-bold">Kitchen</p>
                           <p className="text-zinc-200 font-semibold leading-relaxed">{kitchen.join(', ')}</p>
                         </div>
                       )}
                       {bar.length > 0 && (station === 'all' || station === 'bar') && (
                         <div className="bg-blue-500/10 border border-blue-500/30 p-2.5 rounded-xl text-xs space-y-1">
-                          <p className="text-[10px] text-blue-400 font-mono uppercase font-bold">🍹 Bar / Drinks</p>
+                          <p className="text-[10px] text-blue-400 font-mono uppercase font-bold">Bar / Drinks</p>
                           <p className="text-zinc-200 font-semibold leading-relaxed">{bar.join(', ')}</p>
                         </div>
                       )}
@@ -452,7 +459,7 @@ export const KitchenBarDisplayTab: React.FC = () => {
                       }`}
                     >
                       {order.claimed_by && !isCompleted
-                        ? `Assigned → ${order.claimed_by}`
+                        ? `Assigned ${order.claimed_by}`
                         : order.status || 'PREPARING'}
                     </span>
                   </div>
@@ -470,7 +477,7 @@ export const KitchenBarDisplayTab: React.FC = () => {
                           <option value="">Select closest waiter...</option>
                           {waiters.map((w) => (
                             <option key={w.id} value={w.name}>
-                              {w.is_online ? '🟢' : '⚪'} {w.name} ({w.badge})
+                              {w.is_online ? '🟢 ' : ''}{w.name} ({w.badge})
                             </option>
                           ))}
                         </select>
@@ -485,7 +492,7 @@ export const KitchenBarDisplayTab: React.FC = () => {
                       {!order.status?.includes('Ready at Bar') && !order.claimed_by && (
                         <button
                           onClick={() => markOrderReady(order)}
-                          className="w-full bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 font-bold py-1.5 rounded-xl text-[11px] transition"
+                          className="w-full bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 py-1.5 rounded-xl text-[11px] font-bold transition"
                         >
                           ✓ Mark Drinks/Food Ready at Bar
                         </button>
@@ -506,9 +513,7 @@ export const KitchenBarDisplayTab: React.FC = () => {
             className="w-full max-w-sm bg-zinc-950 border border-zinc-800 rounded-2xl p-5 space-y-4 shadow-2xl"
           >
             <div>
-              <h5 className="text-sm font-bold text-white">
-                Void Order — {voidTarget.ticket_code}
-              </h5>
+              <h5 className="text-sm font-bold text-white">Void Order {voidTarget.ticket_code}</h5>
               <p className="text-[11px] text-zinc-400 mt-1">
                 This permanently deletes the order and logs the reason in Audit Logs.
               </p>

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../supabaseClient';
+import { adminInsert, adminUpdate, adminDelete } from '../../utils/adminApi';
 import { CustomModal } from '../ui/CustomModal';
 import {
   PROMO_STORAGE_KEY,
@@ -105,8 +106,8 @@ export const MenuManagerTab: React.FC = () => {
       return;
     }
 
-    const { error } = await supabase.from('menu_items').insert([
-      {
+    try {
+      await adminInsert('menu_items', {
         name: name.trim(),
         description: description.trim(),
         price: parseFloat(price),
@@ -115,10 +116,8 @@ export const MenuManagerTab: React.FC = () => {
         stock_quantity: parseInt(stockQuantity, 10) || 50,
         is_available: true,
         image_url: imagePreview || null,
-      },
-    ]);
+      });
 
-    if (!error) {
       const addedName = name.trim();
       setName('');
       setDescription('');
@@ -131,11 +130,11 @@ export const MenuManagerTab: React.FC = () => {
         message: `${addedName} has been added to the live menu (${station.toUpperCase()} station).`,
         type: 'alert',
       });
-    } else {
+    } catch (err: any) {
       setModalConfig({
         isOpen: true,
         title: 'Save Failed',
-        message: error.message || 'Could not add menu item.',
+        message: err?.message || 'Could not add menu item.',
         type: 'alert',
       });
     }
@@ -143,19 +142,34 @@ export const MenuManagerTab: React.FC = () => {
 
   const handleQuickRestock = async (item: any, delta: number) => {
     const updated = Math.max(0, Number(item.stock_quantity ?? 50) + delta);
-    await supabase
-      .from('menu_items')
-      .update({ stock_quantity: updated, is_available: updated > 0 })
-      .eq('id', item.id);
-    fetchMenuItems();
+    try {
+      await adminUpdate('menu_items', item.id, {
+        stock_quantity: updated,
+        is_available: updated > 0,
+      });
+      fetchMenuItems();
+    } catch (err: any) {
+      setModalConfig({
+        isOpen: true,
+        title: 'Update Failed',
+        message: err?.message || 'Could not update stock quantity.',
+        type: 'alert',
+      });
+    }
   };
 
   const handleToggleAvailability = async (item: any) => {
-    await supabase
-      .from('menu_items')
-      .update({ is_available: !item.is_available })
-      .eq('id', item.id);
-    fetchMenuItems();
+    try {
+      await adminUpdate('menu_items', item.id, { is_available: !item.is_available });
+      fetchMenuItems();
+    } catch (err: any) {
+      setModalConfig({
+        isOpen: true,
+        title: 'Update Failed',
+        message: err?.message || 'Could not toggle item availability.',
+        type: 'alert',
+      });
+    }
   };
 
   const handleSaveInlinePrice = async (id: number) => {
@@ -164,10 +178,19 @@ export const MenuManagerTab: React.FC = () => {
       setEditingPriceId(null);
       return;
     }
-    await supabase.from('menu_items').update({ price: parsed }).eq('id', id);
-    setEditingPriceId(null);
-    setEditingPriceValue('');
-    fetchMenuItems();
+    try {
+      await adminUpdate('menu_items', id, { price: parsed });
+      setEditingPriceId(null);
+      setEditingPriceValue('');
+      fetchMenuItems();
+    } catch (err: any) {
+      setModalConfig({
+        isOpen: true,
+        title: 'Price Update Failed',
+        message: err?.message || 'Could not save new price.',
+        type: 'alert',
+      });
+    }
   };
 
   const handleStartPromo = (e: React.FormEvent) => {
@@ -211,10 +234,19 @@ export const MenuManagerTab: React.FC = () => {
 
   const executeBatchDelete = async () => {
     if (selectedIds.length === 0) return;
-    await supabase.from('menu_items').delete().in('id', selectedIds);
-    setSelectedIds([]);
-    fetchMenuItems();
-    setModalConfig({ isOpen: false, title: '', message: '', type: 'alert' });
+    try {
+      await Promise.all(selectedIds.map((id) => adminDelete('menu_items', id)));
+      setSelectedIds([]);
+      fetchMenuItems();
+      setModalConfig({ isOpen: false, title: '', message: '', type: 'alert' });
+    } catch (err: any) {
+      setModalConfig({
+        isOpen: true,
+        title: 'Delete Failed',
+        message: err?.message || 'Could not delete selected menu items.',
+        type: 'alert',
+      });
+    }
   };
 
   const confirmDeleteSelected = () => {

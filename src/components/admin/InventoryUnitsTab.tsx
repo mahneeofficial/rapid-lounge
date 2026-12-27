@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../supabaseClient';
+import { adminInsert, adminDelete } from '../../utils/adminApi';
 import { CustomModal } from '../ui/CustomModal';
 import { InventoryUnitForm } from './inventory/InventoryUnitForm';
 import { InventoryUnitList } from './inventory/InventoryUnitList';
@@ -96,9 +97,8 @@ export const InventoryUnitsTab: React.FC = () => {
       video_url: videoUrl.trim() || null,
     };
 
-    const { error } = await supabase.from('inventory_units').insert([newUnit]);
-
-    if (!error) {
+    try {
+      await adminInsert('inventory_units', newUnit);
       setName('');
       setUnitId('');
       setPrice('');
@@ -111,20 +111,29 @@ export const InventoryUnitsTab: React.FC = () => {
         message: `${addedName} has been published to the VIP booking platform.`,
         type: 'alert',
       });
-    } else {
+    } catch (err: any) {
       setModalConfig({
         isOpen: true,
         title: 'Database Error',
-        message: error.message,
+        message: err?.message || 'Could not add inventory unit.',
         type: 'alert',
       });
     }
   };
 
   const handleDelete = async (id: number) => {
-    await supabase.from('inventory_units').delete().eq('id', id);
-    fetchUnits();
-    setModalConfig({ isOpen: false, title: '', message: '', type: 'alert' });
+    try {
+      await adminDelete('inventory_units', id);
+      fetchUnits();
+      setModalConfig({ isOpen: false, title: '', message: '', type: 'alert' });
+    } catch (err: any) {
+      setModalConfig({
+        isOpen: true,
+        title: 'Delete Failed',
+        message: err?.message || 'Could not delete unit.',
+        type: 'alert',
+      });
+    }
   };
 
   const confirmDelete = (id: number, unitName: string) => {

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../../../supabaseClient';
+import { adminInsert, adminUpdate } from '../../../utils/adminApi';
 import { ADMIN_AVATAR_STORAGE_KEY } from '../settings/types';
 import { VIBE_PRESETS } from './navConfig';
 
@@ -45,8 +46,17 @@ export function useManagerData(
   useEffect(() => {
     if (!showManagerModal) return;
     fetchDashboardData();
-    const interval = setInterval(fetchLiveBadges, 15000);
-    return () => clearInterval(interval);
+    const interval = setInterval(() => {
+      if (!document.hidden) fetchLiveBadges();
+    }, 15000);
+    const onVisibility = () => {
+      if (!document.hidden) fetchLiveBadges();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [showManagerModal]);
 
   const fetchLiveBadges = async () => {
@@ -127,11 +137,16 @@ export function useManagerData(
       // Ignore storage errors
     }
     try {
-      await supabase
-        .from('lounge_status')
-        .upsert([{ id: 1, status_text: newVibe }], { onConflict: 'id' });
+      const updated = await adminUpdate('lounge_status', 1, { status_text: newVibe });
+      if (!Array.isArray(updated) || updated.length === 0) {
+        await adminInsert('lounge_status', { id: 1, status_text: newVibe });
+      }
     } catch {
-      // Keep UI state even if lounge_status schema differs
+      try {
+        await adminInsert('lounge_status', { id: 1, status_text: newVibe });
+      } catch {
+        // Keep UI state if lounge_status schema differs
+      }
     }
   };
 
@@ -161,10 +176,15 @@ export function useManagerData(
 
   const handleCheckIn = async (id: number, currentStatus: string) => {
     const nextStatus = currentStatus === 'Checked-In' ? 'Confirmed' : 'Checked-In';
-    await supabase.from('reservations').update({ status: nextStatus }).eq('id', id);
-    fetchDashboardData();
-    if (searchResult && searchResult.id === id) {
-      setSearchResult({ ...searchResult, status: nextStatus });
+    try {
+      await adminUpdate('reservations', id, { status: nextStatus });
+      fetchDashboardData();
+      if (searchResult && searchResult.id === id) {
+        setSearchResult({ ...searchResult, status: nextStatus });
+      }
+    } catch {
+      // Ignore or refresh state
+      fetchDashboardData();
     }
   };
 
