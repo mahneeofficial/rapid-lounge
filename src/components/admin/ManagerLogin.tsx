@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { TOTP_STORAGE_KEY } from '../../utils/totp';
+import { ForgotPasswordView } from './ForgotPasswordView';
 
 interface ManagerLoginProps {
   onLoginSuccess: (userProfile: any) => void;
@@ -12,6 +13,8 @@ export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) =>
   const [showPassword, setShowPassword] = useState(false);
   const [totpCode, setTotpCode] = useState('');
   const [mfaStep, setMfaStep] = useState(false);
+  const [forgotMode, setForgotMode] = useState(false);
+  const [successMsg, setSuccessMsg] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -19,6 +22,7 @@ export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) =>
 
   const submitLogin = async (codeOverride?: string) => {
     setError('');
+    setSuccessMsg('');
     const queryTerm = identifier.trim();
     const passTerm = password.trim();
     const cleanCode = (codeOverride ?? totpCode).replace(/\D/g, '');
@@ -62,7 +66,6 @@ export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) =>
         return;
       }
 
-      // Clean up any legacy browser-stored tokens or 2FA secrets
       try {
         sessionStorage.removeItem('rl_admin_session_token');
         sessionStorage.removeItem('rl_admin_token');
@@ -103,7 +106,23 @@ export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) =>
         🛡️
       </div>
 
-      {!mfaStep ? (
+      {forgotMode ? (
+        <ForgotPasswordView
+          apiBaseUrl={API_BASE_URL}
+          initialEmail={identifier}
+          onBack={() => {
+            setForgotMode(false);
+            setError('');
+          }}
+          onResetComplete={(resetEmail) => {
+            setForgotMode(false);
+            setIdentifier(resetEmail);
+            setPassword('');
+            setError('');
+            setSuccessMsg('Password updated! Sign in with your new password.');
+          }}
+        />
+      ) : !mfaStep ? (
         <form onSubmit={handlePasswordSubmit} className="space-y-4 text-left">
           <div className="text-center pb-1">
             <h4 className="text-lg font-bold text-white">Manager Command Login</h4>
@@ -111,6 +130,10 @@ export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) =>
               Sign in to manage bar, waiters, events, and revenue.
             </p>
           </div>
+
+          {successMsg && (
+            <p className="text-xs text-emerald-400 font-semibold text-center">{successMsg}</p>
+          )}
 
           <div className="space-y-1">
             <label className="text-xs text-zinc-400 font-semibold">Username or Email:</label>
@@ -125,7 +148,20 @@ export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) =>
           </div>
 
           <div className="space-y-1 relative">
-            <label className="text-xs text-zinc-400 font-semibold">Manager Password:</label>
+            <div className="flex items-center justify-between">
+              <label className="text-xs text-zinc-400 font-semibold">Manager Password:</label>
+              <button
+                type="button"
+                onClick={() => {
+                  setForgotMode(true);
+                  setError('');
+                  setSuccessMsg('');
+                }}
+                className="text-[11px] text-amber-400 hover:text-amber-300 font-semibold transition"
+              >
+                Forgot password?
+              </button>
+            </div>
             <div className="relative flex items-center">
               <input
                 type={showPassword ? 'text' : 'password'}

@@ -4,6 +4,7 @@ import express from 'express';
 import cors from 'cors';
 import { PORT, SHORTCODE, TILL_NUMBER, GEMINI_API_KEY, ALLOWED_ORIGINS } from './server/config.js';
 import adminRoutes from './server/routes/adminRoutes.js';
+import adminResetRoutes from './server/routes/adminResetRoutes.js';
 import staffRoutes from './server/routes/staffRoutes.js';
 import mpesaRoutes from './server/routes/mpesaRoutes.js';
 import orderRoutes from './server/routes/orderRoutes.js';
@@ -50,6 +51,7 @@ app.get('/', (req, res) =>
 app.get('/healthz', (req, res) => res.status(200).send('OK'));
 
 app.use(adminRoutes);
+app.use(adminResetRoutes);
 app.use(staffRoutes);
 app.use(mpesaRoutes);
 app.use(orderRoutes);
