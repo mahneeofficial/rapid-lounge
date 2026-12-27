@@ -10,6 +10,7 @@ interface WaiterOrderFeedProps {
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 
 const isCashOrder = (status: string = '') => status.toUpperCase().includes('CASH');
+const isNoShowOrder = (status: string = '') => status.toUpperCase().includes('NO-SHOW');
 
 const parseUnitBooked = (unitBooked: string = '') => {
   const cashChangeMatch = unitBooked.match(/\[CASH:[^\]]+\]/i);
@@ -108,8 +109,29 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
     if (ok) onRefresh();
   };
 
+  const handleMarkNoShow = async (order: any) => {
+    if (!isOnline) {
+      alert('Offline mode: Reconnect to mark a no-show.');
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Mark ${order.ticket_code} (${order.customer_name}) as NO-SHOW?\nThis cancels the active ticket and keeps it out of your Cash to Hand Over.`
+    );
+    if (!confirmed) return;
+
+    const ok = await patchOrder(order.id, {
+      status: `NO-SHOW (Guest not found at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`,
+      is_redeemed: false,
+    });
+    if (ok) onRefresh();
+  };
+
   const myActiveOrders = orders.filter(
-    (o) => o.claimed_by === session.username && o.status !== 'Delivered & Completed'
+    (o) =>
+      o.claimed_by === session.username &&
+      o.status !== 'Delivered & Completed' &&
+      !isNoShowOrder(String(o.status || ''))
   );
   const myCompletedOrders = orders.filter(
     (o) => o.claimed_by === session.username && o.status === 'Delivered & Completed'
@@ -117,11 +139,13 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
   const myCashCollected = myCompletedOrders
     .filter((o) => isCashOrder(String(o.payment_method || o.status || '')))
     .reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
-  const myMpesaDelivered = myCompletedOrders.length - myCompletedOrders.filter((o) => isCashOrder(String(o.payment_method || o.status || ''))).length;
+  const myMpesaDelivered =
+    myCompletedOrders.length -
+    myCompletedOrders.filter((o) => isCashOrder(String(o.payment_method || o.status || ''))).length;
 
   const visibleOrders =
     viewMode === 'mine'
-      ? orders.filter((o) => o.claimed_by === session.username && o.status !== 'Delivered & Completed')
+      ? myActiveOrders
       : viewMode === 'shift'
       ? myCompletedOrders
       : orders;
@@ -211,6 +235,7 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
             {visibleOrders.map((order) => {
               const isClaimedByMe = order.claimed_by === session.username;
               const isDelivered = order.status === 'Delivered & Completed';
+              const isNoShow = isNoShowOrder(String(order.status || ''));
               const cash = isCashOrder(order.status);
               const { table, items, cashChangeNote } = parseUnitBooked(order.unit_booked);
               const amount = Number(order.total_amount || 0).toLocaleString();
@@ -219,7 +244,9 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
                 <div
                   key={order.id}
                   className={`bg-zinc-950 border p-4 rounded-xl space-y-3 text-xs ${
-                    isDelivered
+                    isNoShow
+                      ? 'border-red-500/30 opacity-65'
+                      : isDelivered
                       ? 'border-zinc-800 opacity-75'
                       : isClaimedByMe
                       ? 'border-amber-500/60 ring-1 ring-amber-500/20'
@@ -232,9 +259,14 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
                         <span className="text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/30 px-2 py-0.5 rounded font-mono font-bold">
                           {order.ticket_code}
                         </span>
-                        {isClaimedByMe && !isDelivered && (
+                        {isClaimedByMe && !isDelivered && !isNoShow && (
                           <span className="text-[10px] bg-blue-500/20 text-blue-400 border border-blue-500/40 px-2 py-0.5 rounded font-mono font-bold">
                             ASSIGNED TO YOU
+                          </span>
+                        )}
+                        {isNoShow && (
+                          <span className="text-[10px] bg-red-500/15 text-red-400 border border-red-500/40 px-2 py-0.5 rounded font-mono font-bold">
+                            NO-SHOW
                           </span>
                         )}
                         {isDelivered && order.delivered_at && (
@@ -255,13 +287,13 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
                     </span>
                   </div>
 
-                  {!isDelivered && cashChangeNote && (
+                  {!isDelivered && !isNoShow && cashChangeNote && (
                     <div className="p-2.5 rounded-lg text-[11px] font-black font-mono bg-amber-500/15 text-amber-300 border border-amber-500/50">
                       💵 {cashChangeNote}
                     </div>
                   )}
 
-                  {!isDelivered && (
+                  {!isDelivered && !isNoShow && (
                     <div
                       className={`p-2.5 rounded-lg text-[11px] font-bold border ${
                         cash
@@ -270,12 +302,12 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
                       }`}
                     >
                       {cash
-                        ? `💵 COLLECT CASH: Take KES ${amount} from customer on delivery.`
+                        ? `💵 COLLECT CASH (KES ${amount}): Confirm the guest is seated before pouring expensive drinks.`
                         : '✅ ALREADY PAID (M-Pesa): Deliver order only — do NOT collect payment.'}
                     </div>
                   )}
 
-                  <div className="flex justify-between items-center pt-2 border-t border-zinc-900 text-[11px]">
+                  <div className="flex flex-wrap justify-between items-center gap-2 pt-2 border-t border-zinc-900 text-[11px]">
                     <span className="text-zinc-500 font-mono">
                       {order.claimed_by ? (
                         <>
@@ -289,8 +321,8 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
                       )}
                     </span>
 
-                    <div className="flex gap-2">
-                      {!order.claimed_by && !isDelivered && (
+                    <div className="flex flex-wrap gap-2">
+                      {!order.claimed_by && !isDelivered && !isNoShow && (
                         <button
                           onClick={() => handleClaimOrder(order)}
                           className="bg-amber-500 hover:bg-amber-600 text-black font-bold px-3 py-1.5 rounded-lg transition"
@@ -299,17 +331,29 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
                         </button>
                       )}
 
-                      {isClaimedByMe && !isDelivered && (
-                        <button
-                          onClick={() => handleDeliverOrder(order.id)}
-                          className="bg-emerald-500 hover:bg-emerald-600 text-black font-bold px-3 py-1.5 rounded-lg transition"
-                        >
-                          {cash ? 'Cash Collected & Delivered ✓' : 'Mark Delivered ✓'}
-                        </button>
+                      {isClaimedByMe && !isDelivered && !isNoShow && (
+                        <>
+                          <button
+                            onClick={() => handleMarkNoShow(order)}
+                            className="bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/40 font-bold px-3 py-1.5 rounded-lg transition"
+                          >
+                            Mark No-Show
+                          </button>
+                          <button
+                            onClick={() => handleDeliverOrder(order.id)}
+                            className="bg-emerald-500 hover:bg-emerald-600 text-black font-bold px-3 py-1.5 rounded-lg transition"
+                          >
+                            {cash ? 'Cash Collected & Delivered ✓' : 'Mark Delivered ✓'}
+                          </button>
+                        </>
                       )}
 
                       {isDelivered && (
                         <span className="text-emerald-400 font-bold font-mono">✓ Completed</span>
+                      )}
+
+                      {isNoShow && (
+                        <span className="text-red-400 font-bold font-mono">✕ Cancelled (No-Show)</span>
                       )}
                     </div>
                   </div>
