@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { supabase } from '../../../supabaseClient';
+import { adminInsert, adminDelete } from '../../../utils/adminApi';
 
 interface BlacklistSectionProps {
   blockedPhones: any[];
@@ -18,20 +18,27 @@ export const BlacklistSection: React.FC<BlacklistSectionProps> = ({
   const handleBlockPhone = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!blockPhone.trim() || !blockReason.trim()) return;
-    const { error } = await supabase.from('blocked_phones').insert([
-      { phone: blockPhone.trim(), reason: blockReason.trim() },
-    ]);
-    if (!error) {
+    try {
+      await adminInsert('blocked_phones', {
+        phone: blockPhone.trim(),
+        reason: blockReason.trim(),
+      });
       setBlockPhone('');
       setBlockReason('');
       onRefresh();
       onNotice('Phone number flagged & blocked.');
+    } catch (err: any) {
+      onNotice(`Could not flag phone: ${err?.message || 'Server error.'}`);
     }
   };
 
   const handleUnblockPhone = async (id: number) => {
-    await supabase.from('blocked_phones').delete().eq('id', id);
-    onRefresh();
+    try {
+      await adminDelete('blocked_phones', id);
+      onRefresh();
+    } catch (err: any) {
+      onNotice(`Could not unblock phone: ${err?.message || 'Server error.'}`);
+    }
   };
 
   return (

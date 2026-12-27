@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { supabase } from '../../../supabaseClient';
+import { adminInsert } from '../../../utils/adminApi';
 
 const DEFAULT_OPENING_ITEMS = [
   'Count cash float at reception/counter',
@@ -49,20 +49,20 @@ export const ChecklistSection: React.FC<ChecklistSectionProps> = ({
       label,
       done: checkedItems.includes(label),
     }));
-    const { error } = await supabase.from('shift_checklists').insert([
-      {
+    try {
+      await adminInsert('shift_checklists', {
         shift_date: todayStr,
         shift_type: shiftType,
         manager_name: managerName.trim() || 'Manager',
         items: payload,
         notes: shiftNotes.trim(),
-      },
-    ]);
-    if (!error) {
+      });
       setCheckedItems([]);
       setShiftNotes('');
       onRefresh();
       onNotice(`${shiftType.toUpperCase()} checklist saved & stamped.`);
+    } catch (err: any) {
+      onNotice(`Could not save checklist: ${err?.message || 'Server error.'}`);
     }
   };
 

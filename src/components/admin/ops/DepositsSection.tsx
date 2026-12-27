@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { supabase } from '../../../supabaseClient';
+import { adminInsert, adminUpdate } from '../../../utils/adminApi';
 
 interface DepositsSectionProps {
   todayStr: string;
@@ -27,8 +27,8 @@ export const DepositsSection: React.FC<DepositsSectionProps> = ({
     const paid = parseFloat(depPaid) || 0;
     if (!depName.trim() || !depPhone.trim() || total <= 0) return;
 
-    const { error } = await supabase.from('vip_deposits').insert([
-      {
+    try {
+      await adminInsert('vip_deposits', {
         customer_name: depName.trim(),
         phone: depPhone.trim(),
         table_or_event: depTable.trim() || 'VIP Booth',
@@ -36,9 +36,7 @@ export const DepositsSection: React.FC<DepositsSectionProps> = ({
         total_agreed: total,
         deposit_paid: paid,
         status: paid >= total ? 'Settled' : 'Partial',
-      },
-    ]);
-    if (!error) {
+      });
       setDepName('');
       setDepPhone('');
       setDepTable('');
@@ -46,15 +44,21 @@ export const DepositsSection: React.FC<DepositsSectionProps> = ({
       setDepPaid('');
       onRefresh();
       onNotice('VIP deposit recorded.');
+    } catch (err: any) {
+      onNotice(`Could not save deposit: ${err?.message || 'Server error.'}`);
     }
   };
 
   const handleSettleDeposit = async (row: any) => {
-    await supabase
-      .from('vip_deposits')
-      .update({ deposit_paid: row.total_agreed, status: 'Settled' })
-      .eq('id', row.id);
-    onRefresh();
+    try {
+      await adminUpdate('vip_deposits', row.id, {
+        deposit_paid: row.total_agreed,
+        status: 'Settled',
+      });
+      onRefresh();
+    } catch (err: any) {
+      onNotice(`Could not settle deposit: ${err?.message || 'Server error.'}`);
+    }
   };
 
   return (

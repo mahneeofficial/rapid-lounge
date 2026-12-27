@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../../../supabaseClient';
+import { adminInsert, adminUpdate, adminDelete } from '../../../utils/adminApi';
 import type { EventItem } from './types';
 
 export const useEventsManager = () => {
@@ -73,28 +74,31 @@ export const useEventsManager = () => {
   };
 
   const insertWithFallback = async (fullPayload: Record<string, any>) => {
-    const first = await supabase.from('events').insert([fullPayload]);
-    if (!first.error) return first;
-
-    // Retry without optional ticket columns if DB schema does not have them yet
-    const msg = first.error.message.toLowerCase();
-    if (msg.includes('column') || msg.includes('schema cache')) {
-      const { ticket_price, ticket_cap, tickets_sold, ...corePayload } = fullPayload;
-      return supabase.from('events').insert([corePayload]);
+    try {
+      await adminInsert('events', fullPayload);
+    } catch (err: any) {
+      const msg = String(err?.message || '').toLowerCase();
+      if (msg.includes('column') || msg.includes('schema cache')) {
+        const { ticket_price, ticket_cap, tickets_sold, ...corePayload } = fullPayload;
+        await adminInsert('events', corePayload);
+        return;
+      }
+      throw err;
     }
-    return first;
   };
 
   const updateWithFallback = async (id: number, fullPayload: Record<string, any>) => {
-    const first = await supabase.from('events').update(fullPayload).eq('id', id);
-    if (!first.error) return first;
-
-    const msg = first.error.message.toLowerCase();
-    if (msg.includes('column') || msg.includes('schema cache')) {
-      const { ticket_price, ticket_cap, tickets_sold, ...corePayload } = fullPayload;
-      return supabase.from('events').update(corePayload).eq('id', id);
+    try {
+      await adminUpdate('events', id, fullPayload);
+    } catch (err: any) {
+      const msg = String(err?.message || '').toLowerCase();
+      if (msg.includes('column') || msg.includes('schema cache')) {
+        const { ticket_price, ticket_cap, tickets_sold, ...corePayload } = fullPayload;
+        await adminUpdate('events', id, corePayload);
+        return;
+      }
+      throw err;
     }
-    return first;
   };
 
   const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -147,19 +151,26 @@ export const useEventsManager = () => {
       tickets_sold: Math.max(0, parseInt(ticketsSold, 10) || 0),
     };
 
-    if (editingId !== null) {
-      const { error } = await updateWithFallback(editingId, payload);
+    try {
+      if (editingId !== null) {
+        await updateWithFallback(editingId, payload);
+        showBanner('success', `Updated "${payload.title}" successfully.`);
+      } else {
+        await insertWithFallback({ ...payload, is_active: true });
+        showBanner('success', `Published "${payload.title}" to the live schedule.`);
+      }
+      resetForm();
+      fetchEvents();
+    } catch (err: any) {
+      showBanner(
+        'error',
+        editingId !== null
+          ? `Update failed: ${err?.message || 'Could not update event.'}`
+          : `Could not publish event: ${err?.message || 'Server error.'}`
+      );
+    } finally {
       setSaving(false);
-      if (error) return showBanner('error', `Update failed: ${error.message}`);
-      showBanner('success', `Updated "${payload.title}" successfully.`);
-    } else {
-      const { error } = await insertWithFallback({ ...payload, is_active: true });
-      setSaving(false);
-      if (error) return showBanner('error', `Could not publish event: ${error.message}`);
-      showBanner('success', `Published "${payload.title}" to the live schedule.`);
     }
-    resetForm();
-    fetchEvents();
   };
 
   const handleStartEdit = (evt: EventItem) => {
@@ -187,12 +198,12 @@ export const useEventsManager = () => {
     const current = Number(evt.tickets_sold || 0);
     const cap = Number(evt.ticket_cap || 0);
     if (cap > 0 && current >= cap) return;
-    const { error } = await supabase
-      .from('events')
-      .update({ tickets_sold: current + 1 })
-      .eq('id', evt.id);
-    if (error) return showBanner('error', `Could not update ticket count: ${error.message}`);
-    fetchEvents();
+    try {
+      await adminUpdate('events', evt.id, { tickets_sold: current + 1 });
+      fetchEvents();
+    } catch (err: any) {
+      showBanner('error', `Could not update ticket count: ${err?.message || 'Server error.'}`);
+    }
   };
 
   const handleDuplicate = async (evt: EventItem) => {
@@ -210,36 +221,43 @@ export const useEventsManager = () => {
       is_active: false,
     };
 
-    const { error } = await insertWithFallback(payload);
-    if (error) return showBanner('error', `Could not duplicate event: ${error.message}`);
-    showBanner('success', `Cloned "${evt.title}" into the Archived tab (click Archived to view or publish).`);
-    setStatusFilter('archived');
-    fetchEvents();
+    try {
+      await insertWithFallback(payload);
+      showBanner('success', `Cloned "${evt.title}" into the Archived tab (click Archived to view or publish).`);
+      setStatusFilter('archived');
+      fetchEvents();
+    } catch (err: any) {
+      showBanner('error', `Could not duplicate event: ${err?.message || 'Server error.'}`);
+    }
   };
 
   const toggleEventStatus = async (id: number, currentStatus: boolean) => {
     const nextActive = !Boolean(currentStatus);
-    const { error } = await supabase
-      .from('events')
-      .update({ is_active: nextActive })
-      .eq('id', id);
-    if (error) return showBanner('error', `Status change failed: ${error.message}`);
-    showBanner(
-      'success',
-      nextActive
-        ? 'Event restored & published live!'
-        : 'Event archived — find it under the Archived tab to restore anytime.'
-    );
-    fetchEvents();
+    try {
+      await adminUpdate('events', id, { is_active: nextActive });
+      showBanner(
+        'success',
+        nextActive
+          ? 'Event restored & published live!'
+          : 'Event archived — find it under the Archived tab to restore anytime.'
+      );
+      fetchEvents();
+    } catch (err: any) {
+      showBanner('error', `Status change failed: ${err?.message || 'Server error.'}`);
+    }
   };
 
   const deleteEvent = async (id: number) => {
-    const { error } = await supabase.from('events').delete().eq('id', id);
-    setModalConfig({ isOpen: false, title: '', message: '', type: 'alert' });
-    if (error) return showBanner('error', `Delete failed: ${error.message}`);
-    if (editingId === id) resetForm();
-    showBanner('success', 'Event deleted permanently.');
-    fetchEvents();
+    try {
+      await adminDelete('events', id);
+      setModalConfig({ isOpen: false, title: '', message: '', type: 'alert' });
+      if (editingId === id) resetForm();
+      showBanner('success', 'Event deleted permanently.');
+      fetchEvents();
+    } catch (err: any) {
+      setModalConfig({ isOpen: false, title: '', message: '', type: 'alert' });
+      showBanner('error', `Delete failed: ${err?.message || 'Server error.'}`);
+    }
   };
 
   const stats = useMemo(() => {

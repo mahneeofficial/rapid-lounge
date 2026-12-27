@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { supabase } from '../../../supabaseClient';
+import { adminInsert } from '../../../utils/adminApi';
 
 interface ExpensesSectionProps {
   reportDate: string;
@@ -23,21 +23,21 @@ export const ExpensesSection: React.FC<ExpensesSectionProps> = ({
     e.preventDefault();
     const amt = parseFloat(expAmount);
     if (!expDesc.trim() || !amt || amt <= 0) return;
-    const { error } = await supabase.from('expenses').insert([
-      {
+    try {
+      await adminInsert('expenses', {
         expense_date: reportDate,
         category: expCategory,
         description: expDesc.trim(),
         supplier: expSupplier.trim(),
         amount: amt,
-      },
-    ]);
-    if (!error) {
+      });
       setExpDesc('');
       setExpSupplier('');
       setExpAmount('');
       onRefresh();
       onNotice('Expense logged & subtracted from Net Profit.');
+    } catch (err: any) {
+      onNotice(`Could not log expense: ${err?.message || 'Server error.'}`);
     }
   };
 
