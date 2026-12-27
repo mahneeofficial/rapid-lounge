@@ -176,6 +176,44 @@ export function buildPasswordChangedEmailHtml({ brandName, logoUrl, ip, device, 
 </html>`;
 }
 
+export function buildLockoutAlertEmailHtml({ brandName, logoUrl, reason, ip, device, refId, portalUrl, timestamp }) {
+  const eatTime = formatEatTime(timestamp);
+  const displayIp = formatDisplayIp(ip);
+
+  return `<!doctype html>
+<html>
+  <body style="margin:0;padding:24px 12px;background:#09090b;font-family:Arial,Helvetica,sans-serif;color:#f4f4f5;">
+    <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">Multiple failed login attempts locked your admin account for 5 minutes (${displayIp}).</div>
+    <div style="max-width:480px;margin:0 auto;background:#18181b;border:1px solid #27272a;border-radius:18px;overflow:hidden;">
+      <div style="height:4px;background:linear-gradient(90deg,#dc2626,#f87171,#dc2626);"></div>
+      <div style="padding:28px 26px;text-align:center;">
+        <img src="${logoUrl}" alt="${brandName}" style="width:56px;height:56px;border-radius:12px;object-fit:contain;margin-bottom:10px;" />
+        <div>
+          <span style="display:inline-block;padding:3px 10px;border-radius:999px;background:#ef44441a;border:1px solid #ef444444;color:#f87171;font-size:10px;font-weight:bold;letter-spacing:1.2px;text-transform:uppercase;">
+            Security Lockout Alert
+          </span>
+        </div>
+        <h2 style="margin:12px 0 6px;color:#f87171;font-size:20px;">Account Temporarily Locked</h2>
+        <p style="margin:0 0 20px;color:#a1a1aa;font-size:13px;">Too many failed <strong>${reason}</strong> attempts. Login is blocked for <strong>5 minutes</strong>.</p>
+        <div style="background:#09090b;border:1px solid #27272a;border-radius:12px;padding:14px 16px;text-align:left;font-size:12px;color:#d4d4d8;margin-bottom:20px;">
+          <p style="margin:0 0 6px;"><span style="color:#71717a;">Time:</span> <strong>${eatTime}</strong></p>
+          <p style="margin:0 0 6px;"><span style="color:#71717a;">Device:</span> <strong>${device}</strong></p>
+          <p style="margin:0 0 6px;"><span style="color:#71717a;">IP Address:</span> <strong style="font-family:monospace;">${displayIp}</strong></p>
+          <p style="margin:0;"><span style="color:#71717a;">Reference:</span> <strong style="font-family:monospace;color:#fbbf24;">${refId}</strong></p>
+        </div>
+        <a href="${portalUrl}" style="display:inline-block;background:#f59e0b;color:#09090b;text-decoration:none;font-weight:bold;font-size:13px;padding:12px 24px;border-radius:10px;margin-bottom:14px;">
+          Open Admin Portal &rarr;
+        </a>
+        <p style="margin:0;color:#a1a1aa;font-size:11px;">If this wasn&apos;t you, review your Audit Logs once unlocked and rotate your password.</p>
+      </div>
+      <div style="background:#111113;padding:12px 20px;text-align:center;font-size:10px;color:#52525b;">
+        ${brandName} • Automated Security System
+      </div>
+    </div>
+  </body>
+</html>`;
+}
+
 export function buildCancelResetPageHtml({ ok, brandName, message, portalUrl }) {
   const accent = ok ? '#34d399' : '#f59e0b';
   const heading = ok ? 'Reset Code Cancelled' : 'Link Expired or Invalid';

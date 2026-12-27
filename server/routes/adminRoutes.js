@@ -1,4 +1,5 @@
 import express from 'express';
+import crypto from 'crypto';
 import axios from 'axios';
 import { hashSecret, verifySecret, signSessionToken } from '../../security.js';
 import { verifyTotp } from '../totp.js';
@@ -6,6 +7,7 @@ import { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, ADMIN_WRITABLE_TABLES, sbHeade
 import { auditLogs, pushAuditLog, loginLimiter, checkLockout, recordFail, clearLockout } from '../store.js';
 import { requireAdminKey, requireAdminSession } from '../middleware.js';
 import { cleanStr, cleanEmail, cleanPhone, isSafeUrlOrDataImage } from '../validate.js';
+import { buildLockoutAlertEmailHtml, parseDeviceLabel } from '../utils/resetEmailTemplates.js';
 
 const router = express.Router();
 const smallJson = express.json({ limit: '100kb' });
@@ -13,6 +15,60 @@ const profileJson = express.json({ limit: '3mb' });
 
 const SENSITIVE_AUDIT_TABLES = new Set(['waiters', 'menu_items', 'orders', 'reservations']);
 const COOKIE_OPTS = 'HttpOnly; Secure; SameSite=None; Path=/';
+
+const RESEND_API_KEY = process.env.RESEND_API_KEY || '';
+const RESET_FROM_EMAIL = process.env.RESET_FROM_EMAIL || 'Rapid Lounge <onboarding@resend.dev>';
+const BRAND_NAME = process.env.BRAND_NAME || 'Rapid Lounge Voi';
+const RESET_LOGO_URL = process.env.RESET_LOGO_URL || 'https://rapid-lounge.vercel.app/logo.png';
+const FRONTEND_URL = (process.env.FRONTEND_URL || 'https://rapid-lounge.vercel.app').replace(/\/+$/, '');
+
+const sendLockoutAlertIfLocked = (lockKey, admin, reason, req) => {
+  if (!admin?.email || !RESEND_API_KEY || !checkLockout(lockKey).locked) return;
+  const refId = `RL-SEC-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+  const device = parseDeviceLabel(req.headers['user-agent']);
+  const timestamp = new Date().toISOString();
+  const portalUrl = `${FRONTEND_URL}/#rl-portal-v829`;
+
+  pushAuditLog({
+    event: 'ADMIN_LOCKOUT_ALERT_SENT',
+    name: admin.username,
+    role: 'admin',
+    reason,
+    refId,
+    device,
+    ip: req.ip,
+    timestamp,
+  });
+
+  axios
+    .post(
+      'https://api.resend.com/emails',
+      {
+        from: RESET_FROM_EMAIL,
+        to: [admin.email],
+        subject: `${BRAND_NAME} — Admin Account Locked (${refId})`,
+        text: `Too many failed ${reason} attempts locked your ${BRAND_NAME} admin account for 5 minutes. Device: ${device}, IP: ${req.ip || 'Unknown'}, Ref: ${refId}.`,
+        html: buildLockoutAlertEmailHtml({
+          brandName: BRAND_NAME,
+          logoUrl: RESET_LOGO_URL,
+          reason,
+          ip: req.ip,
+          device,
+          refId,
+          portalUrl,
+          timestamp,
+        }),
+      },
+      {
+        headers: {
+          Authorization: `Bearer ${RESEND_API_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        timeout: 8000,
+      }
+    )
+    .catch((err) => console.error('Lockout Alert Email Error:', err.response?.data || err.message));
+};
 
 router.get('/api/admin/me', requireAdminSession, (req, res) => {
   res.json({ authenticated: true, admin: { id: req.admin.id, username: req.admin.username, role: 'admin' } });
@@ -50,7 +106,9 @@ router.post('/api/admin/login', loginLimiter, smallJson, async (req, res) => {
     const admin = Array.isArray(rows) ? rows[0] : null;
     if (!admin || !verifySecret(password, admin.password_hash)) {
       pushAuditLog({ event: 'ADMIN_LOGIN_FAIL', name: identifier, role: 'admin', ip: req.ip, timestamp: new Date().toISOString() });
-      return res.status(401).json({ error: recordFail(lockKey, state.lock) });
+      const failMsg = recordFail(lockKey, state.lock);
+      sendLockoutAlertIfLocked(lockKey, admin, 'password', req);
+      return res.status(401).json({ error: failMsg });
     }
 
     if (admin.totp_enabled && admin.totp_secret) {
@@ -59,7 +117,9 @@ router.post('/api/admin/login', loginLimiter, smallJson, async (req, res) => {
       }
       if (!verifyTotp(totpCode, admin.totp_secret)) {
         pushAuditLog({ event: 'ADMIN_2FA_FAIL', name: admin.username, role: 'admin', ip: req.ip, timestamp: new Date().toISOString() });
-        return res.status(401).json({ requireTotp: true, error: recordFail(lockKey, state.lock) });
+        const failMsg = recordFail(lockKey, state.lock);
+        sendLockoutAlertIfLocked(lockKey, admin, '2FA code', req);
+        return res.status(401).json({ requireTotp: true, error: failMsg });
       }
     }
 
