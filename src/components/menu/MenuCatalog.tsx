@@ -1,4 +1,5 @@
 import React from 'react';
+import { useAppLanguage } from '../../utils/i18n';
 
 interface MenuCatalogProps {
   menuItems: any[];
@@ -26,6 +27,7 @@ export const MenuCatalog: React.FC<MenuCatalogProps> = ({
   convertPrice,
   currencySymbol,
 }) => {
+  const { t } = useAppLanguage();
   const categories = ['All', ...Array.from(new Set(menuItems.map((i) => i.category)))];
 
   const filtered = menuItems.filter(
@@ -64,20 +66,22 @@ export const MenuCatalog: React.FC<MenuCatalogProps> = ({
             onChange={(e) => setSortBy(e.target.value)}
             className="bg-zinc-950 border border-zinc-800 text-white text-xs font-bold px-3 py-1.5 rounded-xl focus:outline-none focus:border-amber-500"
           >
-            <option value="default">Featured</option>
-            <option value="aToZ">Name: A to Z</option>
-            <option value="lowToHigh">Price: Low to High</option>
-            <option value="highToLow">Price: High to Low</option>
+            <option value="default">{t('menuSortNewest', 'Featured')}</option>
+            <option value="aToZ">{t('menuSortName', 'Name: A to Z')}</option>
+            <option value="lowToHigh">{t('menuSortPriceAsc', 'Price: Low to High')}</option>
+            <option value="highToLow">{t('menuSortPriceDesc', 'Price: High to Low')}</option>
           </select>
         </div>
       </div>
 
       {loading ? (
         <div className="p-12 text-center text-zinc-500 font-mono text-xs animate-pulse">
-          Loading menu...
+          {t('menuLoading', 'Loading menu...')}
         </div>
       ) : sorted.length === 0 ? (
-        <div className="p-12 text-center text-zinc-500 text-xs">No items found.</div>
+        <div className="p-12 text-center text-zinc-500 text-xs">
+          {t('menuEmptyTitle', 'No items found.')}
+        </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {sorted.map((item) => (
@@ -116,7 +120,7 @@ export const MenuCatalog: React.FC<MenuCatalogProps> = ({
                     onClick={() => onAddToCart(item.name, item.price)}
                     className="bg-amber-500 hover:bg-amber-600 text-black px-5 py-2.5 rounded-xl text-xs font-extrabold transition shadow-md"
                   >
-                    + Add to Order
+                    {t('menuAddBtn', '+ Add')}
                   </button>
                 </div>
               </div>

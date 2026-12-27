@@ -6,6 +6,7 @@ import { GroupSplitPay, type GroupPayState } from '../payments/GroupSplitPay';
 import { CheckoutExtrasPanel } from '../payments/CheckoutExtrasPanel';
 import { SettleTabPanel } from '../payments/SettleTabPanel';
 import { MpesaWaitingAnimation } from '../ui/MpesaWaitingAnimation';
+import { useAppLanguage } from '../../utils/i18n';
 
 interface MenuOrderSidebarProps {
   cart: CartItem[];
@@ -20,6 +21,7 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
   removeFromCart,
   formatPrice,
 }) => {
+  const { t } = useAppLanguage();
   const c = useMenuCheckout(cart);
   const [mode, setMode] = useState<'single' | 'group' | 'tab'>('single');
   const [qrTableDetected, setQrTableDetected] = useState<string | null>(null);
@@ -204,7 +206,7 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
       <div className="bg-zinc-900/90 border border-zinc-800/80 p-5 sm:p-6 rounded-3xl space-y-5 shadow-2xl backdrop-blur-md sticky top-24">
         <div className="flex justify-between items-center border-b border-zinc-800 pb-3">
           <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider font-mono">
-            Digital Waiter Order
+            {t('digitalWaiterOrder', 'Digital Waiter Order')}
           </h4>
           <span className="text-xs font-mono font-bold text-zinc-400">
             {cart.reduce((s, item) => s + item.qty, 0)} items
@@ -261,8 +263,12 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
         ) : cart.length === 0 ? (
           <div className="space-y-4">
             <div className="p-6 bg-zinc-950/60 border border-zinc-800/80 rounded-2xl text-center text-xs text-zinc-500 space-y-1">
-              <p className="font-semibold text-zinc-400">Your order list is empty.</p>
-              <p className="text-[10px] text-zinc-600">Select drinks/food or settle an open tab below.</p>
+              <p className="font-semibold text-zinc-400">
+                {t('emptyOrderList', 'Your order list is empty.')}
+              </p>
+              <p className="text-[10px] text-zinc-600">
+                {t('selectMenuItems', 'Select drinks/food or settle an open tab below.')}
+              </p>
             </div>
             <SettleTabPanel defaultTableCode={c.tableNumber} defaultPhone={c.phone} />
           </div>
@@ -296,7 +302,7 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
             <div className="pt-3 border-t border-zinc-800 space-y-3">
               <div className="space-y-1 text-xs">
                 <div className="flex justify-between items-center font-bold">
-                  <span className="text-zinc-400">Total Payable:</span>
+                  <span className="text-zinc-400">{t('totalPayable', 'Total Payable')}:</span>
                   <span className="text-amber-400 font-mono text-base">{formatPrice(effectiveTotal)}</span>
                 </div>
                 {(extras.discountAmount > 0 || extras.tipAmount > 0) && (
@@ -323,13 +329,13 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
 
               <div className="space-y-1.5">
                 <label className="text-[10px] text-zinc-400 font-mono uppercase font-bold block">
-                  Payment Method
+                  {t('paymentMethod', 'Payment Method')}
                 </label>
                 <div className="grid grid-cols-4 gap-1">
                   {(['mpesa', 'group', 'tab', 'cash'] as const).map((opt) => {
                     const active =
                       opt === 'group' ? mode === 'group' : opt === 'tab' ? mode === 'tab' : mode === 'single' && c.paymentMethod === opt;
-                    const label = opt === 'mpesa' ? 'M-Pesa' : opt === 'group' ? 'Group' : opt === 'tab' ? 'Tab' : 'Cash';
+                    const label = opt === 'mpesa' ? 'M-Pesa' : opt === 'group' ? 'Group' : opt === 'tab' ? 'Tab' : t('payCash', 'Cash');
                     return (
                       <button
                         key={opt}
@@ -363,7 +369,7 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
               />
               <input
                 type="text"
-                placeholder="Full Name"
+                placeholder={t('fullName', 'Full Name')}
                 value={c.customerName}
                 onChange={(e) => c.setCustomerName(e.target.value)}
                 className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500"
@@ -413,7 +419,7 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
                     placeholder={
                       c.paymentMethod === 'cash'
                         ? 'Phone Number (for reference)'
-                        : 'M-Pesa Phone (07XX / 01XX)'
+                        : t('mpesaPhone', 'M-Pesa Phone (07XX / 01XX)')
                     }
                     value={c.phone}
                     onChange={(e) => c.setPhone(e.target.value)}
