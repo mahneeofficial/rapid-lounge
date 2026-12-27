@@ -12,11 +12,15 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:500
 const isCashOrder = (status: string = '') => status.toUpperCase().includes('CASH');
 
 const parseUnitBooked = (unitBooked: string = '') => {
-  const match = unitBooked.match(/^(.*?)\s*\[(.*)\]$/);
+  const cashChangeMatch = unitBooked.match(/\[CASH:[^\]]+\]/i);
+  const cashChangeNote = cashChangeMatch ? cashChangeMatch[0].replace(/^\[|\]$/g, '').trim() : '';
+  const cleaned = unitBooked.replace(/\s*\[CASH:[^\]]+\]/gi, '').trim();
+
+  const match = cleaned.match(/^(.*?)\s*\[(.*)\]$/);
   if (match) {
-    return { table: match[1].trim(), items: match[2].trim() };
+    return { table: match[1].trim(), items: match[2].trim(), cashChangeNote };
   }
-  return { table: unitBooked || 'Counter / Walk-in', items: '' };
+  return { table: cleaned || 'Counter / Walk-in', items: '', cashChangeNote };
 };
 
 export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
@@ -26,7 +30,7 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
   onAuthExpired,
 }) => {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
-  const [viewMode, setViewMode] = useState<'all' | 'mine'>('all');
+  const [viewMode, setViewMode] = useState<'all' | 'mine' | 'shift'>('all');
   const [actionError, setActionError] = useState('');
 
   useEffect(() => {
@@ -104,13 +108,22 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
     if (ok) onRefresh();
   };
 
-  const myOrdersCount = orders.filter(
+  const myActiveOrders = orders.filter(
     (o) => o.claimed_by === session.username && o.status !== 'Delivered & Completed'
-  ).length;
+  );
+  const myCompletedOrders = orders.filter(
+    (o) => o.claimed_by === session.username && o.status === 'Delivered & Completed'
+  );
+  const myCashCollected = myCompletedOrders
+    .filter((o) => isCashOrder(String(o.payment_method || o.status || '')))
+    .reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
+  const myMpesaDelivered = myCompletedOrders.length - myCompletedOrders.filter((o) => isCashOrder(String(o.payment_method || o.status || ''))).length;
 
   const visibleOrders =
     viewMode === 'mine'
-      ? orders.filter((o) => o.claimed_by === session.username)
+      ? orders.filter((o) => o.claimed_by === session.username && o.status !== 'Delivered & Completed')
+      : viewMode === 'shift'
+      ? myCompletedOrders
       : orders;
 
   return (
@@ -127,13 +140,31 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
         </div>
       )}
 
+      {/* Personal Shift Summary (Waiter-only) */}
+      <div className="grid grid-cols-3 gap-2 sm:gap-3">
+        <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-3 text-center">
+          <p className="text-[10px] font-mono uppercase text-zinc-400">My Delivered</p>
+          <p className="text-lg font-black text-white font-mono">{myCompletedOrders.length}</p>
+        </div>
+        <div className="bg-zinc-900 border border-amber-500/30 rounded-2xl p-3 text-center">
+          <p className="text-[10px] font-mono uppercase text-amber-400">Cash to Hand Over</p>
+          <p className="text-lg font-black text-amber-400 font-mono">
+            KES {myCashCollected.toLocaleString()}
+          </p>
+        </div>
+        <div className="bg-zinc-900 border border-emerald-500/30 rounded-2xl p-3 text-center">
+          <p className="text-[10px] font-mono uppercase text-emerald-400">M-Pesa Served</p>
+          <p className="text-lg font-black text-emerald-400 font-mono">{myMpesaDelivered}</p>
+        </div>
+      </div>
+
       <div className="bg-zinc-900 border border-zinc-800 p-5 rounded-2xl space-y-4">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
           <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider">
-            🛵 LIVE FLOOR DISPATCH QUEUE ({visibleOrders.length})
+            🛵 {viewMode === 'shift' ? 'MY SHIFT HISTORY' : 'LIVE FLOOR DISPATCH QUEUE'} ({visibleOrders.length})
           </h4>
 
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-1.5">
             <button
               onClick={() => setViewMode('all')}
               className={`px-3 py-1 rounded-lg text-[10px] font-bold transition ${
@@ -142,7 +173,7 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
                   : 'bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-white'
               }`}
             >
-              All Orders ({orders.length})
+              All ({orders.length})
             </button>
             <button
               onClick={() => setViewMode('mine')}
@@ -152,7 +183,17 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
                   : 'bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-white'
               }`}
             >
-              Assigned to Me ({myOrdersCount})
+              Active Mine ({myActiveOrders.length})
+            </button>
+            <button
+              onClick={() => setViewMode('shift')}
+              className={`px-3 py-1 rounded-lg text-[10px] font-bold transition ${
+                viewMode === 'shift'
+                  ? 'bg-emerald-500 text-black'
+                  : 'bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-white'
+              }`}
+            >
+              My Shift ({myCompletedOrders.length})
             </button>
           </div>
         </div>
@@ -160,7 +201,9 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
         {visibleOrders.length === 0 ? (
           <p className="text-xs text-zinc-500 text-center py-8 font-mono">
             {viewMode === 'mine'
-              ? 'No orders assigned to you yet.'
+              ? 'No active orders assigned to you yet.'
+              : viewMode === 'shift'
+              ? 'No completed deliveries in your shift yet.'
               : 'No active customer orders on the floor.'}
           </p>
         ) : (
@@ -169,7 +212,7 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
               const isClaimedByMe = order.claimed_by === session.username;
               const isDelivered = order.status === 'Delivered & Completed';
               const cash = isCashOrder(order.status);
-              const { table, items } = parseUnitBooked(order.unit_booked);
+              const { table, items, cashChangeNote } = parseUnitBooked(order.unit_booked);
               const amount = Number(order.total_amount || 0).toLocaleString();
 
               return (
@@ -177,7 +220,7 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
                   key={order.id}
                   className={`bg-zinc-950 border p-4 rounded-xl space-y-3 text-xs ${
                     isDelivered
-                      ? 'border-zinc-800 opacity-65'
+                      ? 'border-zinc-800 opacity-75'
                       : isClaimedByMe
                       ? 'border-amber-500/60 ring-1 ring-amber-500/20'
                       : 'border-zinc-800'
@@ -194,6 +237,11 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
                             ASSIGNED TO YOU
                           </span>
                         )}
+                        {isDelivered && order.delivered_at && (
+                          <span className="text-[10px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 px-2 py-0.5 rounded font-mono font-bold">
+                            Delivered {order.delivered_at}
+                          </span>
+                        )}
                       </div>
                       <h5 className="font-black text-white text-sm">{table}</h5>
                       <p className="text-[11px] text-zinc-400">
@@ -206,6 +254,12 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
                       KES {amount}
                     </span>
                   </div>
+
+                  {!isDelivered && cashChangeNote && (
+                    <div className="p-2.5 rounded-lg text-[11px] font-black font-mono bg-amber-500/15 text-amber-300 border border-amber-500/50">
+                      💵 {cashChangeNote}
+                    </div>
+                  )}
 
                   {!isDelivered && (
                     <div

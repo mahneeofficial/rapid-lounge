@@ -11,6 +11,7 @@ import { KitchenInventoryTab } from '../admin/KitchenInventoryTab';
 import { CashierCounterTab } from '../admin/CashierCounterTab';
 import { RoomInspectionsSection } from '../admin/backoffice/RoomInspectionsSection';
 import { ErrorPage } from '../ui/ErrorPage';
+import { emitStaffNotification } from '../notifications/notificationCatalog';
 import {
   getSavedSoundEnabled,
   getSavedSoundPreset,
@@ -143,10 +144,21 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
           newest.id > lastSeenOrderId.current &&
           shouldAlertRole(session.role, String(newest.status || ''))
         ) {
+          const msg = `${newest.customer_name} • ${newest.unit_booked} — KES ${Number(
+            newest.total_amount || 0
+          ).toLocaleString()}`;
+          if (session.role === 'waiter') {
+            emitStaffNotification('waiter', 'waiter_order_assigned', msg, `New Order: ${newest.ticket_code}`);
+          } else if (session.role === 'bartender' || session.role === 'chef') {
+            emitStaffNotification(session.role, 'station_new_ticket', msg, `New Ticket: ${newest.ticket_code}`);
+          } else if (session.role === 'cashier') {
+            emitStaffNotification('cashier', 'cashier_new_cash_order', msg, `Cash Order: ${newest.ticket_code}`);
+          }
+
           if (soundEnabled) playNotificationSound(soundPreset);
           if (notifPermission === 'granted' && typeof Notification !== 'undefined') {
             new Notification(`New Order: ${newest.ticket_code}`, {
-              body: `${newest.customer_name} • ${newest.unit_booked} — KES ${Number(newest.total_amount || 0).toLocaleString()}`,
+              body: msg,
               icon: '/logo.png',
             });
           }
@@ -258,6 +270,7 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
         subtitle={currentMeta.subtitle}
         username={session?.username}
         badge={session?.badge}
+        role={session?.role}
         soundEnabled={soundEnabled}
         soundPreset={soundPreset}
         notifPermission={notifPermission}

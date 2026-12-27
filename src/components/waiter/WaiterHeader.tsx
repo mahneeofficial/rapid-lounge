@@ -3,6 +3,8 @@ import {
   SOUND_PRESETS,
   type SoundPresetId,
 } from '../../utils/notificationSounds';
+import { NotificationBell } from '../notifications/NotificationBell';
+import type { NotificationRole } from '../notifications/notificationCatalog';
 
 interface WaiterHeaderProps {
   icon: string;
@@ -10,6 +12,7 @@ interface WaiterHeaderProps {
   subtitle: string;
   username?: string;
   badge?: string;
+  role?: Exclude<NotificationRole, 'customer' | 'admin'>;
   soundEnabled: boolean;
   soundPreset: SoundPresetId;
   notifPermission: NotificationPermission | 'unsupported';
@@ -26,6 +29,7 @@ export const WaiterHeader: React.FC<WaiterHeaderProps> = ({
   subtitle,
   username,
   badge,
+  role = 'waiter',
   soundEnabled,
   soundPreset,
   notifPermission,
@@ -56,6 +60,8 @@ export const WaiterHeader: React.FC<WaiterHeaderProps> = ({
       <div className="flex flex-wrap items-center gap-2">
         {isLoggedIn && (
           <>
+            <NotificationBell role={role} title={`${role.toUpperCase()} Alerts`} />
+
             <select
               value={soundPreset}
               onChange={(e) => onChangeSoundPreset(e.target.value as SoundPresetId)}

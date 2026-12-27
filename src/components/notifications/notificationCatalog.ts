@@ -1,4 +1,11 @@
-export type NotificationRole = 'customer' | 'waiter' | 'admin' | 'kitchen' | 'bar';
+export type NotificationRole =
+  | 'customer'
+  | 'admin'
+  | 'waiter'
+  | 'bartender'
+  | 'chef'
+  | 'cashier'
+  | 'housekeeping';
 
 export type CustomerNotificationKey =
   | 'mpesa_stk_sent'
@@ -45,10 +52,15 @@ export type CustomerNotificationKey =
   | 'waiter_order_ready'
   | 'waiter_table_call'
   | 'waiter_shift_reminder'
-  // Kitchen / Bar
+  // Bartender / Chef
   | 'station_new_ticket'
   | 'station_order_voided'
-  | 'station_low_stock';
+  | 'station_low_stock'
+  // Cashier
+  | 'cashier_new_cash_order'
+  | 'cashier_manual_till'
+  // Housekeeping
+  | 'housekeeping_room_checkout';
 
 export interface CustomerNotificationItem {
   id: string;
@@ -110,10 +122,15 @@ export const NOTIFICATION_DEFAULTS: Record<
   waiter_order_ready: { title: 'Order Ready for Pickup', tone: 'success', icon: '✅' },
   waiter_table_call: { title: 'Table Calling Waiter', tone: 'live', icon: '🙋' },
   waiter_shift_reminder: { title: 'Shift Cash Handover', tone: 'info', icon: '🧾' },
-  // Kitchen / Bar
+  // Bartender / Chef
   station_new_ticket: { title: 'New Prep Ticket', tone: 'live', icon: '🔥' },
   station_order_voided: { title: 'Ticket Voided', tone: 'warning', icon: '🛑' },
   station_low_stock: { title: 'Station Low Stock', tone: 'warning', icon: '⚠️' },
+  // Cashier
+  cashier_new_cash_order: { title: 'Cash Order to Reconcile', tone: 'warning', icon: '💵' },
+  cashier_manual_till: { title: 'Manual Till Receipt Submitted', tone: 'info', icon: '🧾' },
+  // Housekeeping
+  housekeeping_room_checkout: { title: 'Room Ready for Inspection', tone: 'info', icon: '🛏️' },
 };
 
 export function emitCustomerNotification(
