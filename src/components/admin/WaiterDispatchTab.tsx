@@ -16,6 +16,8 @@ interface Waiter {
   last_seen: string;
 }
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
+
 const ROLE_LABELS: Record<StaffRole, string> = {
   waiter: 'Waiter',
   bartender: 'Bartender',
@@ -34,11 +36,32 @@ export const WaiterDispatchTab: React.FC = () => {
   const [role, setRole] = useState<StaffRole>('waiter');
   const [roleFilter, setRoleFilter] = useState<'all' | StaffRole>('all');
   const [copiedId, setCopiedId] = useState<number | null>(null);
+  const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [activeModal, setActiveModal] = useState<{ id: number; action: 'delete' | 'block' } | null>(null);
   const [resetTarget, setResetTarget] = useState<Waiter | null>(null);
   const [newPin, setNewPin] = useState('');
   const [resetSaving, setResetSaving] = useState(false);
+
+  const flash = (type: 'ok' | 'err', text: string) => {
+    setNotice({ type, text });
+    setTimeout(() => setNotice(null), 4000);
+  };
+
+  const adminWaitersRequest = async (
+    method: 'POST' | 'PATCH' | 'DELETE',
+    body: Record<string, unknown>
+  ) => {
+    const res = await fetch(`${API_BASE_URL}/api/admin/table/waiters`, {
+      method,
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error || 'Request failed. Please verify admin session.');
+    return data;
+  };
 
   const fetchWaiters = async () => {
     const { data } = await supabase.from('waiters').select('*').order('id', { ascending: false });
@@ -63,8 +86,8 @@ export const WaiterDispatchTab: React.FC = () => {
   const handleCreateWaiter = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !pin.trim()) return;
-    await supabase.from('waiters').insert([
-      {
+    try {
+      await adminWaitersRequest('POST', {
         name: name.trim(),
         badge: badge.trim() || `Badge #${Math.floor(10 + Math.random() * 90)}`,
         pin: pin.trim(),
@@ -72,43 +95,62 @@ export const WaiterDispatchTab: React.FC = () => {
         status: 'Active',
         is_online: false,
         is_blocked: false,
-      },
-    ]);
-    setName('');
-    setBadge('');
-    setPin('');
-    setRole('waiter');
-    fetchWaiters();
+      });
+      setName('');
+      setBadge('');
+      setPin('');
+      setRole('waiter');
+      flash('ok', 'Staff member added with encrypted PIN.');
+      fetchWaiters();
+    } catch (err: any) {
+      flash('err', err?.message || 'Could not add staff member.');
+    }
   };
 
   const handleRoleChange = async (id: number, newRole: StaffRole) => {
-    await supabase.from('waiters').update({ role: newRole }).eq('id', id);
-    setWaiters((prev) => prev.map((w) => (w.id === id ? { ...w, role: newRole } : w)));
+    try {
+      await adminWaitersRequest('PATCH', { id, updates: { role: newRole } });
+      setWaiters((prev) => prev.map((w) => (w.id === id ? { ...w, role: newRole } : w)));
+      flash('ok', 'Staff role updated.');
+    } catch (err: any) {
+      flash('err', err?.message || 'Could not update staff role.');
+    }
   };
 
   const handleForceLogout = async (id: number) => {
-    await supabase
-      .from('waiters')
-      .update({
-        is_online: false,
-        last_seen: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
-      })
-      .eq('id', id);
-    setWaiters((prev) => prev.map((w) => (w.id === id ? { ...w, is_online: false } : w)));
+    try {
+      await adminWaitersRequest('PATCH', {
+        id,
+        updates: {
+          is_online: false,
+          last_seen: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+        },
+      });
+      setWaiters((prev) => prev.map((w) => (w.id === id ? { ...w, is_online: false } : w)));
+      flash('ok', 'Staff session marked offline.');
+    } catch (err: any) {
+      flash('err', err?.message || 'Could not force logout.');
+    }
   };
 
   const handleResetPin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetTarget || newPin.trim().length < 4) return;
     setResetSaving(true);
-    await supabase
-      .from('waiters')
-      .update({ pin: newPin.trim(), is_online: false })
-      .eq('id', resetTarget.id);
-    setResetSaving(false);
-    setResetTarget(null);
-    setNewPin('');
-    fetchWaiters();
+    try {
+      await adminWaitersRequest('PATCH', {
+        id: resetTarget.id,
+        updates: { pin: newPin.trim(), is_online: false },
+      });
+      flash('ok', `PIN reset & encrypted for ${resetTarget.name}. Active session invalidated.`);
+      setResetTarget(null);
+      setNewPin('');
+      fetchWaiters();
+    } catch (err: any) {
+      flash('err', err?.message || 'Could not reset PIN.');
+    } finally {
+      setResetSaving(false);
+    }
   };
 
   const handleCopyCredentials = async (waiter: Waiter) => {
@@ -127,22 +169,32 @@ export const WaiterDispatchTab: React.FC = () => {
   };
 
   const toggleBlockStatus = async (id: number, currentBlocked: boolean) => {
-    await supabase
-      .from('waiters')
-      .update({
+    try {
+      const updates: Record<string, unknown> = {
         is_blocked: !currentBlocked,
-        is_online: currentBlocked ? undefined : false,
         status: !currentBlocked ? 'Blocked' : 'Active',
-      })
-      .eq('id', id);
-    setActiveModal(null);
-    fetchWaiters();
+      };
+      if (!currentBlocked) updates.is_online = false;
+      await adminWaitersRequest('PATCH', { id, updates });
+      setActiveModal(null);
+      flash('ok', !currentBlocked ? 'Staff blocked & logged out.' : 'Staff unblocked.');
+      fetchWaiters();
+    } catch (err: any) {
+      setActiveModal(null);
+      flash('err', err?.message || 'Could not toggle staff access.');
+    }
   };
 
   const deleteWaiter = async (id: number) => {
-    await supabase.from('waiters').delete().eq('id', id);
-    setActiveModal(null);
-    fetchWaiters();
+    try {
+      await adminWaitersRequest('DELETE', { id });
+      setActiveModal(null);
+      flash('ok', 'Staff account deleted.');
+      fetchWaiters();
+    } catch (err: any) {
+      setActiveModal(null);
+      flash('err', err?.message || 'Could not delete staff account.');
+    }
   };
 
   const filteredWaiters = waiters.filter((w) =>
@@ -155,6 +207,19 @@ export const WaiterDispatchTab: React.FC = () => {
         <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider">
           STAFF ROSTER, ROLES &amp; LIVE PRESENCE MONITORING
         </h4>
+
+        {notice && (
+          <div
+            className={`text-xs font-semibold px-4 py-2.5 rounded-xl border ${
+              notice.type === 'ok'
+                ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-300'
+                : 'bg-red-500/10 border-red-500/40 text-red-300'
+            }`}
+          >
+            {notice.text}
+          </div>
+        )}
+
         <form onSubmit={handleCreateWaiter} className="grid grid-cols-1 sm:grid-cols-5 gap-3">
           <input
             type="text"
