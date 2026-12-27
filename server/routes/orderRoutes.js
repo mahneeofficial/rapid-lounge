@@ -7,6 +7,88 @@ import { resolveVerifiedAmount } from '../middleware.js';
 const router = express.Router();
 const smallJson = express.json({ limit: '100kb' });
 
+const CASH_COOLDOWN_MS = 2 * 60 * 1000; // 2 minutes between cash orders per phone/IP
+const MAX_ACTIVE_CASH_ORDERS_PER_PHONE = 2;
+const MAX_NOSHOWS_24H = 2;
+const cashCooldownByPhone = new Map();
+const cashCooldownByIp = new Map();
+
+// Prune expired cooldown entries periodically
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, exp] of cashCooldownByPhone.entries()) {
+    if (now > exp) cashCooldownByPhone.delete(k);
+  }
+  for (const [k, exp] of cashCooldownByIp.entries()) {
+    if (now > exp) cashCooldownByIp.delete(k);
+  }
+}, 5 * 60 * 1000).unref();
+
+function normalizePhone(raw = '') {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.startsWith('0') && digits.length === 10) return `254${digits.slice(1)}`;
+  if (digits.length === 9 && (digits.startsWith('7') || digits.startsWith('1'))) return `254${digits}`;
+  return digits;
+}
+
+function getClientIp(req) {
+  return String(req.ip || req.socket?.remoteAddress || 'unknown').replace(/^::ffff:/i, '').trim();
+}
+
+async function checkCashAbuseRules(normalizedPhone, ip) {
+  const now = Date.now();
+  const phoneWait = (cashCooldownByPhone.get(normalizedPhone) || 0) - now;
+  if (phoneWait > 0) {
+    const secs = Math.ceil(phoneWait / 1000);
+    return { blocked: true, status: 429, error: `Please wait ${secs}s before placing another cash order.` };
+  }
+  const ipWait = (cashCooldownByIp.get(ip) || 0) - now;
+  if (ipWait > 0) {
+    const secs = Math.ceil(ipWait / 1000);
+    return { blocked: true, status: 429, error: `Too many cash orders from this connection. Try again in ${secs}s.` };
+  }
+
+  // Check Supabase for repeat No-Shows & too many active cash orders for this phone
+  const last9 = normalizedPhone.slice(-9);
+  if (last9.length >= 9) {
+    const { data: recentOrders } = await axios.get(
+      `${SUPABASE_URL}/rest/v1/orders?phone=ilike.*${encodeURIComponent(last9)}&select=id,status,created_at&order=id.desc&limit=15`,
+      { headers: sbHeaders(), timeout: 6000 }
+    );
+    const rows = Array.isArray(recentOrders) ? recentOrders : [];
+    const dayAgo = now - 24 * 60 * 60 * 1000;
+
+    const noShowCount = rows.filter((r) => {
+      const isNoShow = String(r.status || '').toUpperCase().includes('NO-SHOW');
+      const createdMs = r.created_at ? new Date(r.created_at).getTime() : now;
+      return isNoShow && createdMs >= dayAgo;
+    }).length;
+
+    if (noShowCount >= MAX_NOSHOWS_24H) {
+      return {
+        blocked: true,
+        status: 403,
+        error: 'Cash-on-delivery is temporarily disabled for this phone number due to repeated no-shows. Please pay via M-Pesa.',
+      };
+    }
+
+    const activeCashCount = rows.filter((r) => {
+      const st = String(r.status || '').toUpperCase();
+      return st.includes('CASH') && st !== 'DELIVERED & COMPLETED' && !st.includes('NO-SHOW');
+    }).length;
+
+    if (activeCashCount >= MAX_ACTIVE_CASH_ORDERS_PER_PHONE) {
+      return {
+        blocked: true,
+        status: 429,
+        error: 'You already have pending cash orders. Please settle them with your waiter or pay via M-Pesa.',
+      };
+    }
+  }
+
+  return { blocked: false };
+}
+
 async function loadPaymentRecord(cid) {
   if (callbackResults.has(cid)) return callbackResults.get(cid);
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return null;
@@ -61,7 +143,25 @@ router.post('/api/orders/cash', orderLimiter, smallJson, async (req, res) => {
     return res.status(400).json({ error: 'Customer name, phone, and table are required.' });
   }
 
+  const normalizedPhone = normalizePhone(phone);
+  const ip = getClientIp(req);
+  if (normalizedPhone.length < 9) {
+    return res.status(400).json({ error: 'Please enter a valid phone number.' });
+  }
+
   try {
+    const abuseCheck = await checkCashAbuseRules(normalizedPhone, ip);
+    if (abuseCheck.blocked) {
+      pushAuditLog({
+        event: 'ORDER_CASH_BLOCKED',
+        phone: normalizedPhone,
+        ip,
+        reason: abuseCheck.error,
+        timestamp: new Date().toISOString(),
+      });
+      return res.status(abuseCheck.status).json({ error: abuseCheck.error });
+    }
+
     const verifiedTotal = await resolveVerifiedAmount({ cartItems: req.body?.cartItems });
     const { data } = await axios.post(
       `${SUPABASE_URL}/rest/v1/orders`,
@@ -76,7 +176,10 @@ router.post('/api/orders/cash', orderLimiter, smallJson, async (req, res) => {
       },
       { headers: { ...sbHeaders(), Prefer: 'return=representation' }, timeout: 10000 }
     );
-    pushAuditLog({ event: 'ORDER_CASH_CREATED', ticketCode, total: verifiedTotal, timestamp: new Date().toISOString() });
+
+    cashCooldownByPhone.set(normalizedPhone, Date.now() + CASH_COOLDOWN_MS);
+    cashCooldownByIp.set(ip, Date.now() + CASH_COOLDOWN_MS);
+    pushAuditLog({ event: 'ORDER_CASH_CREATED', ticketCode, total: verifiedTotal, phone: normalizedPhone, ip, timestamp: new Date().toISOString() });
     res.json({ ok: true, ticketCode, total: verifiedTotal, data });
   } catch (error) {
     res.status(400).json({ error: error.response?.data?.message || error.message || 'Could not dispatch order.' });
