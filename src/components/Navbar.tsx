@@ -78,6 +78,8 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   useEffect(() => {
     const fetchVibeAndLive = () => {
+      if (document.hidden) return;
+
       supabase
         .from('lounge_status')
         .select('status_text')
@@ -126,7 +128,15 @@ export const Navbar: React.FC<NavbarProps> = ({
     }
 
     fetchVibeAndLive();
-    const poll = setInterval(fetchVibeAndLive, 10000);
+    const poll = setInterval(() => {
+      if (document.hidden) return;
+      fetchVibeAndLive();
+    }, 10000);
+
+    const onVisibility = () => {
+      if (!document.hidden) fetchVibeAndLive();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
 
     const onLiveEvent = (e: Event) => {
       const custom = e as CustomEvent<StoredLiveConfig>;
@@ -158,6 +168,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     window.addEventListener('rl-vibe-change', onVibeEvent);
     return () => {
       clearInterval(poll);
+      document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('rl-live-status-change', onLiveEvent);
       window.removeEventListener('rl-vibe-status-change', onVibeEvent);
       window.removeEventListener('rl-vibe-change', onVibeEvent);
