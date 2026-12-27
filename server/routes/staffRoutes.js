@@ -58,6 +58,27 @@ router.patch('/api/staff/orders/:id', requireStaffAuth, smallJson, async (req, r
 router.post('/api/staff/heartbeat', requireStaffAuth, async (req, res) => {
   if (!req.staff?.id) return res.status(400).json({ error: 'Invalid staff session.' });
   try {
+    const { data: rows } = await axios.get(
+      `${SUPABASE_URL}/rest/v1/waiters?id=eq.${encodeURIComponent(req.staff.id)}&select=id,is_blocked&limit=1`,
+      { headers: sbHeaders(), timeout: 8000 }
+    );
+    const staff = Array.isArray(rows) ? rows[0] : null;
+    if (!staff || staff.is_blocked) {
+      if (staff?.is_blocked) {
+        await axios
+          .patch(
+            `${SUPABASE_URL}/rest/v1/waiters?id=eq.${encodeURIComponent(req.staff.id)}`,
+            { is_online: false },
+            { headers: sbHeaders(), timeout: 8000 }
+          )
+          .catch(() => {});
+      }
+      return res.status(401).json({
+        error: 'This staff account is BLOCKED. Contact the Manager.',
+        blocked: true,
+      });
+    }
+
     await axios.patch(
       `${SUPABASE_URL}/rest/v1/waiters?id=eq.${encodeURIComponent(req.staff.id)}`,
       { is_online: true, last_seen: new Date().toISOString() },

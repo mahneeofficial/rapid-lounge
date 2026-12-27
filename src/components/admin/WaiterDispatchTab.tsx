@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../../supabaseClient';
 import { CustomModal } from '../ui/CustomModal';
+import { formatStaffPresence } from '../../utils/formatLastSeen';
 
 type StaffRole = 'waiter' | 'bartender' | 'chef' | 'cashier' | 'housekeeping';
 
@@ -63,25 +64,28 @@ export const WaiterDispatchTab: React.FC = () => {
     return data;
   };
 
-  const fetchWaiters = async () => {
+  const fetchWaiters = useCallback(async () => {
     const { data } = await supabase.from('waiters').select('*').order('id', { ascending: false });
     if (data) setWaiters(data as Waiter[]);
-  };
+  }, []);
 
   useEffect(() => {
     fetchWaiters();
-    const interval = setInterval(fetchWaiters, 5000);
-    return () => clearInterval(interval);
-  }, []);
+    const interval = setInterval(() => {
+      if (document.hidden) return;
+      fetchWaiters();
+    }, 5000);
 
-  const formatLastSeen = (lastSeenISO: string, isOnline: boolean) => {
-    if (isOnline) return 'Active Now';
-    if (!lastSeenISO) return 'Inactive (Offline)';
-    const diffMins = Math.floor((Date.now() - new Date(lastSeenISO).getTime()) / 60000);
-    if (diffMins < 1) return 'Inactive (Just now)';
-    if (diffMins < 60) return `Last seen ${diffMins}m ago`;
-    return `Last seen ${Math.floor(diffMins / 60)}h ago`;
-  };
+    const onVisibility = () => {
+      if (!document.hidden) fetchWaiters();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [fetchWaiters]);
 
   const handleCreateWaiter = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -119,14 +123,17 @@ export const WaiterDispatchTab: React.FC = () => {
 
   const handleForceLogout = async (id: number) => {
     try {
+      const pastIso = new Date(Date.now() - 5 * 60 * 1000).toISOString();
       await adminWaitersRequest('PATCH', {
         id,
         updates: {
           is_online: false,
-          last_seen: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+          last_seen: pastIso,
         },
       });
-      setWaiters((prev) => prev.map((w) => (w.id === id ? { ...w, is_online: false } : w)));
+      setWaiters((prev) =>
+        prev.map((w) => (w.id === id ? { ...w, is_online: false, last_seen: pastIso } : w))
+      );
       flash('ok', 'Staff session marked offline.');
     } catch (err: any) {
       flash('err', err?.message || 'Could not force logout.');
@@ -288,6 +295,20 @@ export const WaiterDispatchTab: React.FC = () => {
           {filteredWaiters.map((waiter) => {
             const currentRole = (waiter.role || 'waiter') as StaffRole;
             const encrypted = isEncryptedPin(waiter.pin);
+            const presence = formatStaffPresence(waiter.last_seen, waiter.is_blocked);
+            const badgeStyle =
+              presence.state === 'online'
+                ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                : presence.state === 'blocked'
+                ? 'bg-red-500/15 text-red-400 border-red-500/30'
+                : 'bg-zinc-900 text-zinc-400 border-zinc-800';
+            const dotColor =
+              presence.state === 'online'
+                ? 'bg-emerald-400'
+                : presence.state === 'blocked'
+                ? 'bg-red-400'
+                : 'bg-zinc-500';
+
             return (
               <div
                 key={waiter.id}
@@ -296,8 +317,16 @@ export const WaiterDispatchTab: React.FC = () => {
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <h6 className="font-bold text-white">{waiter.name}</h6>
-                    <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-zinc-900 border border-zinc-800">
-                      {formatLastSeen(waiter.last_seen, waiter.is_online)}
+                    <span
+                      className={`inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full border ${badgeStyle}`}
+                      title={presence.detail}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${dotColor}`} />
+                      {presence.state === 'online'
+                        ? 'Online'
+                        : presence.state === 'blocked'
+                        ? 'Blocked'
+                        : presence.detail}
                     </span>
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/30">
                       {ROLE_LABELS[currentRole] || currentRole}
@@ -331,7 +360,7 @@ export const WaiterDispatchTab: React.FC = () => {
                   >
                     Reset PIN
                   </button>
-                  {waiter.is_online && (
+                  {presence.state === 'online' && (
                     <button
                       onClick={() => handleForceLogout(waiter.id)}
                       className="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/40 transition"
