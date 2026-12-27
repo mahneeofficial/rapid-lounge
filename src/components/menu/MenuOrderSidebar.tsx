@@ -13,7 +13,7 @@ interface MenuOrderSidebarProps {
   formatPrice: (kesAmount: number) => string;
 }
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 
 export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
   cart,
@@ -23,6 +23,9 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
   const c = useMenuCheckout(cart);
   const [mode, setMode] = useState<'single' | 'group' | 'tab'>('single');
   const [qrTableDetected, setQrTableDetected] = useState<string | null>(null);
+  const [qrSig, setQrSig] = useState<string | null>(null);
+  const [callingWaiter, setCallingWaiter] = useState(false);
+  const [callWaiterMsg, setCallWaiterMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [customCashMode, setCustomCashMode] = useState(false);
   const [extras, setExtras] = useState({
     tipAmount: 0,
@@ -35,16 +38,20 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
   const [tabMsg, setTabMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [tabLoading, setTabLoading] = useState(false);
 
-  // Table-Specific QR Auto-Fill: reads ?table=DJ-04 or ?t=DJ-04
+  // Table-Specific QR Auto-Fill: reads ?table=DJ-04&sig=<hmac>
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
       const scanned = (params.get('table') || params.get('t') || '').trim().toUpperCase().slice(0, 30);
+      const sig = (params.get('sig') || '').trim();
       if (scanned) {
         setQrTableDetected(scanned);
         if (!c.tableNumber.trim()) {
           c.setTableNumber(scanned);
         }
+      }
+      if (sig) {
+        setQrSig(sig);
       }
     } catch {
       // Ignore URL parse errors
@@ -66,6 +73,42 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
       ? c.cashTendered - effectiveTotal
       : 0;
   const cashTooLow = c.cashTendered !== null && c.cashTendered < effectiveTotal;
+
+  const handleCallWaiter = async () => {
+    if (!qrTableDetected || !qrSig || callingWaiter) return;
+    setCallingWaiter(true);
+    setCallWaiterMsg(null);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/qr/call-waiter`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tableCode: qrTableDetected,
+          sig: qrSig,
+          reason: `Guest at ${qrTableDetected} requested assistance.`,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        setCallWaiterMsg({
+          type: 'err',
+          text: data?.error || 'Could not alert a waiter right now.',
+        });
+      } else {
+        setCallWaiterMsg({
+          type: 'ok',
+          text: data?.message || `Waiter notified for ${qrTableDetected}!`,
+        });
+      }
+    } catch {
+      setCallWaiterMsg({
+        type: 'err',
+        text: 'Server offline. Please wave a waiter or use WhatsApp.',
+      });
+    } finally {
+      setCallingWaiter(false);
+    }
+  };
 
   const handleGroupAllPaid = (group: GroupPayState) => {
     setMode('single');
@@ -169,9 +212,38 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
         </div>
 
         {qrTableDetected && !c.orderSubmitted && (
-          <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-2 flex items-center justify-between text-[11px] font-mono">
-            <span className="text-emerald-400 font-bold">QR Table: {qrTableDetected}</span>
-            <span className="text-emerald-300/80 text-[10px]">Auto-filled</span>
+          <div className="space-y-2">
+            <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-[11px] font-mono">
+              <div className="min-w-0">
+                <span className="text-emerald-400 font-bold block truncate">
+                  QR Table: {qrTableDetected}
+                </span>
+                <span className="text-emerald-300/80 text-[10px]">
+                  {qrSig ? 'Verified table link' : 'Auto-filled'}
+                </span>
+              </div>
+              {qrSig && (
+                <button
+                  type="button"
+                  onClick={handleCallWaiter}
+                  disabled={callingWaiter}
+                  className="shrink-0 bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-black font-bold px-3 py-1.5 rounded-lg text-[10px] transition"
+                >
+                  {callingWaiter ? 'Calling...' : '🔔 Call Waiter'}
+                </button>
+              )}
+            </div>
+            {callWaiterMsg && (
+              <div
+                className={`text-[11px] font-bold px-3 py-2 rounded-xl border ${
+                  callWaiterMsg.type === 'ok'
+                    ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-400'
+                    : 'bg-red-500/10 border-red-500/40 text-red-400'
+                }`}
+              >
+                {callWaiterMsg.text}
+              </div>
+            )}
           </div>
         )}
 
