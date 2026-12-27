@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { ErrorPage } from '../ui/ErrorPage';
+import { ForgotPasswordView } from './ForgotPasswordView';
 
 interface AdminGuardProps {
   children: React.ReactNode;
 }
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 
 export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
   const [checkingSession, setCheckingSession] = useState(true);
@@ -15,6 +16,8 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [totpCode, setTotpCode] = useState('');
   const [needsTotp, setNeedsTotp] = useState(false);
+  const [forgotMode, setForgotMode] = useState(false);
+  const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorPageCode, setErrorPageCode] = useState<'403' | '429' | null>(null);
@@ -39,6 +42,7 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    setSuccessMsg('');
     setErrorPageCode(null);
 
     if (!identifier.trim() || !password.trim()) {
@@ -95,6 +99,7 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
       setShowPassword(false);
       setTotpCode('');
       setNeedsTotp(false);
+      setForgotMode(false);
     } catch {
       setLoading(false);
       setErrorMsg('Could not reach authentication server. Try again.');
@@ -112,6 +117,8 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
     setShowPassword(false);
     setTotpCode('');
     setNeedsTotp(false);
+    setForgotMode(false);
+    setSuccessMsg('');
     setErrorMsg('');
     setErrorPageCode(null);
   };
@@ -149,77 +156,117 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
             🔒
           </div>
 
-          <div className="space-y-1">
-            <h3 className="text-xl font-bold text-white">Admin Command Center</h3>
-            <p className="text-xs text-zinc-400">
-              {needsTotp
-                ? 'Enter your 6-digit authenticator code to finish signing in.'
-                : 'Sign in with your verified manager credentials to unlock controls.'}
-            </p>
-          </div>
-
-          <form onSubmit={handleUnlock} className="space-y-4 text-left">
-            <div className="space-y-1">
-              <label className="text-[11px] text-zinc-400 font-semibold">Username or Email</label>
-              <input
-                type="text"
-                autoComplete="username"
-                value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-[11px] text-zinc-400 font-semibold">Password</label>
-              <div className="relative">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  autoComplete="current-password"
-                  placeholder="Enter admin password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full bg-zinc-900 border border-zinc-800 rounded-xl pl-4 pr-14 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-zinc-400 hover:text-amber-400 px-1.5 py-1 transition"
-                >
-                  {showPassword ? 'Hide' : 'Show'}
-                </button>
-              </div>
-            </div>
-
-            {needsTotp && (
+          {forgotMode ? (
+            <ForgotPasswordView
+              apiBaseUrl={API_BASE_URL}
+              initialEmail={identifier}
+              onBack={() => {
+                setForgotMode(false);
+                setErrorMsg('');
+              }}
+              onResetComplete={(resetEmail) => {
+                setForgotMode(false);
+                setIdentifier(resetEmail);
+                setPassword('');
+                setShowPassword(false);
+                setTotpCode('');
+                setNeedsTotp(false);
+                setErrorMsg('');
+                setSuccessMsg('Password updated! Sign in with your new password.');
+              }}
+            />
+          ) : (
+            <>
               <div className="space-y-1">
-                <label className="text-[11px] text-amber-400 font-semibold">
-                  2FA Authenticator Code
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  autoComplete="one-time-code"
-                  placeholder="000000"
-                  value={totpCode}
-                  onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
-                  className="w-full bg-zinc-900 border border-amber-500/50 rounded-xl px-4 py-2.5 text-center text-base font-mono tracking-[0.4em] text-white focus:outline-none focus:border-amber-500"
-                />
+                <h3 className="text-xl font-bold text-white">Admin Command Center</h3>
+                <p className="text-xs text-zinc-400">
+                  {needsTotp
+                    ? 'Enter your 6-digit authenticator code to finish signing in.'
+                    : 'Sign in with your verified manager credentials to unlock controls.'}
+                </p>
               </div>
-            )}
 
-            {errorMsg && <p className="text-xs text-red-400 font-semibold text-center">{errorMsg}</p>}
+              {successMsg && (
+                <p className="text-xs text-emerald-400 font-semibold text-center">{successMsg}</p>
+              )}
 
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-black font-bold py-3 rounded-xl text-xs transition shadow-lg shadow-amber-500/10"
-            >
-              {loading ? 'Verifying...' : needsTotp ? 'Verify 2FA & Unlock' : 'Unlock Dashboard'}
-            </button>
-          </form>
+              <form onSubmit={handleUnlock} className="space-y-4 text-left">
+                <div className="space-y-1">
+                  <label className="text-[11px] text-zinc-400 font-semibold">Username or Email</label>
+                  <input
+                    type="text"
+                    autoComplete="username"
+                    value={identifier}
+                    onChange={(e) => setIdentifier(e.target.value)}
+                    className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] text-zinc-400 font-semibold">Password</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForgotMode(true);
+                        setErrorMsg('');
+                        setSuccessMsg('');
+                      }}
+                      className="text-[11px] text-amber-400 hover:text-amber-300 font-semibold transition"
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      placeholder="Enter admin password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="w-full bg-zinc-900 border border-zinc-800 rounded-xl pl-4 pr-14 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-zinc-400 hover:text-amber-400 px-1.5 py-1 transition"
+                    >
+                      {showPassword ? 'Hide' : 'Show'}
+                    </button>
+                  </div>
+                </div>
+
+                {needsTotp && (
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-amber-400 font-semibold">
+                      2FA Authenticator Code
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      autoComplete="one-time-code"
+                      placeholder="000000"
+                      value={totpCode}
+                      onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
+                      className="w-full bg-zinc-900 border border-amber-500/50 rounded-xl px-4 py-2.5 text-center text-base font-mono tracking-[0.4em] text-white focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+                )}
+
+                {errorMsg && <p className="text-xs text-red-400 font-semibold text-center">{errorMsg}</p>}
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-black font-bold py-3 rounded-xl text-xs transition shadow-lg shadow-amber-500/10"
+                >
+                  {loading ? 'Verifying...' : needsTotp ? 'Verify 2FA & Unlock' : 'Unlock Dashboard'}
+                </button>
+              </form>
+            </>
+          )}
         </div>
       </div>
     );
