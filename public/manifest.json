@@ -1,8 +1,10 @@
 {
+  "id": "/",
   "name": "Rapid Lounge Voi",
   "short_name": "Rapid Lounge",
   "description": "VIP reservations, digital menu ordering, and live events in Voi, Kenya.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#09090b",
   "theme_color": "#f59e0b",
@@ -11,12 +13,14 @@
     {
       "src": "/logo.png",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     },
     {
       "src": "/logo.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     }
   ]
 }
