@@ -1,5 +1,5 @@
 import express from 'express';
-import webpush from 'web-push';
+import * as webpush from 'web-push';
 import { requireAdminSession } from '../middleware.js';
 
 const router = express.Router();
