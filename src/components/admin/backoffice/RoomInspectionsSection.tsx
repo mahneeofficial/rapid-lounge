@@ -28,6 +28,8 @@ export const RoomInspectionsSection: React.FC<RoomInspectionsSectionProps> = ({
   const [rInspector, setRInspector] = useState('Housekeeping');
   const [rChecked, setRChecked] = useState<string[]>([]);
   const [rNotes, setRNotes] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const toggleRoomCheck = (label: string) => {
     setRChecked((prev) =>
@@ -37,13 +39,20 @@ export const RoomInspectionsSection: React.FC<RoomInspectionsSectionProps> = ({
 
   const handleSaveInspection = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!rName.trim() || !rGuest.trim()) return;
+    setSaveError(null);
+
+    if (!rName.trim() || !rGuest.trim()) {
+      setSaveError('Please enter both the room name/number and guest name.');
+      return;
+    }
+
     const allChecked = rChecked.length === ROOM_CHECK_ITEMS.length && !rNotes.trim();
     const itemsPayload = ROOM_CHECK_ITEMS.map((label) => ({
       label,
       ok: rChecked.includes(label),
     }));
 
+    setSaving(true);
     const { error } = await supabase.from('room_inspections').insert([
       {
         room_name: rName.trim(),
@@ -55,14 +64,21 @@ export const RoomInspectionsSection: React.FC<RoomInspectionsSectionProps> = ({
         status: allChecked ? 'Cleared' : 'Issue Found',
       },
     ]);
-    if (!error) {
-      setRName('');
-      setRGuest('');
-      setRChecked([]);
-      setRNotes('');
-      onRefresh();
-      onFlash('Room inspection saved.');
+    setSaving(false);
+
+    if (error) {
+      const msg = `Could not save inspection: ${error.message}`;
+      setSaveError(msg);
+      onFlash(msg);
+      return;
     }
+
+    setRName('');
+    setRGuest('');
+    setRChecked([]);
+    setRNotes('');
+    onRefresh();
+    onFlash('Room inspection saved.');
   };
 
   return (
@@ -113,6 +129,12 @@ export const RoomInspectionsSection: React.FC<RoomInspectionsSectionProps> = ({
           ))}
         </div>
 
+        {saveError && (
+          <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/40 text-red-400 text-[11px] font-bold">
+            {saveError}
+          </div>
+        )}
+
         <div className="flex flex-col sm:flex-row gap-3">
           <input
             type="text"
@@ -123,9 +145,10 @@ export const RoomInspectionsSection: React.FC<RoomInspectionsSectionProps> = ({
           />
           <button
             type="submit"
-            className="bg-amber-500 hover:bg-amber-600 text-black font-bold px-5 py-2.5 rounded-xl"
+            disabled={saving}
+            className="bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-black font-bold px-5 py-2.5 rounded-xl"
           >
-            Save Inspection
+            {saving ? 'Saving...' : 'Save Inspection'}
           </button>
         </div>
       </form>
