@@ -237,8 +237,31 @@ router.delete('/api/admin/table/:table', requireAdminSession, smallJson, async (
   }
 });
 
-router.get('/api/audit-logs', requireAdminSession, (req, res) => {
-  res.json({ success: true, logs: auditLogs });
+router.get('/api/audit-logs', requireAdminSession, async (req, res) => {
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    return res.json({ success: true, logs: [...auditLogs].reverse() });
+  }
+  try {
+    const { data } = await axios.get(
+      `${SUPABASE_URL}/rest/v1/audit_logs?select=id,event,actor,role,details,created_at&order=created_at.desc&limit=200`,
+      { headers: sbHeaders(), timeout: 8000 }
+    );
+    const rows = Array.isArray(data) ? data : [];
+    const logs = rows.map((row) => {
+      const details = row?.details && typeof row.details === 'object' ? row.details : {};
+      return {
+        ...details,
+        event: details.event || row.event,
+        name: details.name || row.actor,
+        role: details.role || row.role || undefined,
+        timestamp: details.timestamp || row.created_at,
+      };
+    });
+    return res.json({ success: true, logs });
+  } catch (error) {
+    console.error('Audit Logs Fetch Error:', error.response?.data || error.message);
+    return res.json({ success: true, logs: [...auditLogs].reverse() });
+  }
 });
 
 export default router;
