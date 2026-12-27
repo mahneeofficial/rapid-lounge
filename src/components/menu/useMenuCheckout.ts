@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CartItem } from './types';
-import { emitCustomerNotification } from '../notifications/notificationCatalog';
+import {
+  emitCustomerNotification,
+  emitStaffNotification,
+} from '../notifications/notificationCatalog';
 
 export interface SubmittedOrder {
   ticketCode: string;
   method: 'mpesa' | 'cash';
   total: number;
   table: string;
+  cashTendered?: number | null;
+  changeDue?: number;
 }
 
 const createIdempotencyKey = () => {
@@ -21,6 +26,7 @@ export const useMenuCheckout = (cart: CartItem[]) => {
   const [customerName, setCustomerName] = useState('');
   const [phone, setPhone] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'mpesa' | 'cash'>('mpesa');
+  const [cashTendered, setCashTendered] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [stkStatusMsg, setStkStatusMsg] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -41,7 +47,7 @@ export const useMenuCheckout = (cart: CartItem[]) => {
 
   useEffect(() => () => stopPolling(), []);
 
-  const handleCheckout = async (e: React.FormEvent) => {
+  const handleCheckout = async (e: React.FormEvent, totalOverride?: number) => {
     e.preventDefault();
     if (inFlightRef.current) return;
 
@@ -59,8 +65,26 @@ export const useMenuCheckout = (cart: CartItem[]) => {
       return;
     }
 
+    const expectedTotal = typeof totalOverride === 'number' && totalOverride > 0 ? totalOverride : cartTotal;
+
+    if (paymentMethod === 'cash' && cashTendered !== null && cashTendered < expectedTotal) {
+      setSubmitError(
+        `Cash note (KES ${cashTendered.toLocaleString()}) is less than total (KES ${expectedTotal.toLocaleString()}). Select Exact or a larger note.`
+      );
+      return;
+    }
+
     const ticketCode = `RL-BAR-${Math.floor(10000 + Math.random() * 90000)}`;
-    const itemsDescription = cart.map((i) => `${i.qty}x ${i.name}`).join(', ');
+    const baseItemsDescription = cart.map((i) => `${i.qty}x ${i.name}`).join(', ');
+    const changeDue =
+      paymentMethod === 'cash' && cashTendered !== null && cashTendered > expectedTotal
+        ? cashTendered - expectedTotal
+        : 0;
+    const cashNote =
+      paymentMethod === 'cash' && cashTendered !== null && changeDue > 0
+        ? ` [CASH: KES ${cashTendered.toLocaleString()} → BRING CHANGE: KES ${changeDue.toLocaleString()}]`
+        : '';
+    const itemsDescription = `${baseItemsDescription}${cashNote}`;
     const cartItems = cart.map((i) => ({ id: i.id, qty: i.qty }));
     inFlightRef.current = true;
 
@@ -87,17 +111,37 @@ export const useMenuCheckout = (cart: CartItem[]) => {
           return;
         }
         const finalCode = data.ticketCode || ticketCode;
-        const finalTotal = data.total || cartTotal;
+        const finalTotal = Number(data.total || expectedTotal);
+        const finalChange =
+          cashTendered !== null && cashTendered > finalTotal ? cashTendered - finalTotal : 0;
+
         setOrderSubmitted({
           ticketCode: finalCode,
           method: 'cash',
           total: finalTotal,
           table: tableNumber.trim(),
+          cashTendered,
+          changeDue: finalChange,
         });
         emitCustomerNotification(
           'order_received',
-          `Cash order ${finalCode} sent to the bar for ${tableNumber.trim()}. Pay KES ${Number(finalTotal).toLocaleString()} on delivery.`
+          finalChange > 0
+            ? `Cash order ${finalCode} sent for ${tableNumber.trim()}. Pay KES ${cashTendered?.toLocaleString()} — waiter will bring KES ${finalChange.toLocaleString()} change.`
+            : `Cash order ${finalCode} sent to the bar for ${tableNumber.trim()}. Pay KES ${finalTotal.toLocaleString()} on delivery.`
         );
+        emitStaffNotification(
+          'admin',
+          'admin_new_order',
+          `${tableNumber.trim()} • Cash order ${finalCode} (KES ${finalTotal.toLocaleString()})`
+        );
+        if (finalChange > 0) {
+          emitStaffNotification(
+            'waiter',
+            'waiter_cash_change',
+            `${tableNumber.trim()} (${finalCode}): Guest pays KES ${cashTendered?.toLocaleString()} — bring KES ${finalChange.toLocaleString()} change.`
+          );
+        }
+        setCashTendered(null);
       } catch {
         inFlightRef.current = false;
         setSubmitting(false);
@@ -183,7 +227,7 @@ export const useMenuCheckout = (cart: CartItem[]) => {
                 customerName: customerName.trim(),
                 phone: phone.trim(),
                 tableNumber: tableNumber.trim(),
-                itemsDescription,
+                itemsDescription: baseItemsDescription,
                 ticketCode,
               }),
             });
@@ -203,6 +247,11 @@ export const useMenuCheckout = (cart: CartItem[]) => {
               emitCustomerNotification(
                 'payment_verified',
                 `Payment received! Order ${finalCode} (KES ${Number(finalTotal).toLocaleString()}) sent to the bar for ${tableNumber.trim()}.`
+              );
+              emitStaffNotification(
+                'admin',
+                'admin_new_order',
+                `${tableNumber.trim()} • M-Pesa order ${finalCode} (KES ${Number(finalTotal).toLocaleString()})`
               );
             } else {
               const errMsg = confirmData?.error || 'Could not save verified order.';
@@ -248,6 +297,8 @@ export const useMenuCheckout = (cart: CartItem[]) => {
     setPhone,
     paymentMethod,
     setPaymentMethod,
+    cashTendered,
+    setCashTendered,
     submitting,
     stkStatusMsg,
     submitError,

@@ -22,6 +22,7 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
   const c = useMenuCheckout(cart);
   const [mode, setMode] = useState<'single' | 'group' | 'tab'>('single');
   const [qrTableDetected, setQrTableDetected] = useState<string | null>(null);
+  const [customCashMode, setCustomCashMode] = useState(false);
   const [extras, setExtras] = useState({
     tipAmount: 0,
     promoCode: null as string | null,
@@ -59,6 +60,11 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
 
   const effectiveTotal = extras.finalPayable > 0 ? extras.finalPayable : c.cartTotal;
   const verifiedCartPayload = cart.map((i) => ({ id: i.id, qty: i.qty }));
+  const liveChange =
+    c.cashTendered !== null && c.cashTendered > effectiveTotal
+      ? c.cashTendered - effectiveTotal
+      : 0;
+  const cashTooLow = c.cashTendered !== null && c.cashTendered < effectiveTotal;
 
   const handleGroupAllPaid = (group: GroupPayState) => {
     setMode('single');
@@ -173,6 +179,7 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
             orderSubmitted={c.orderSubmitted}
             onPlaceAnother={() => {
               setMode('single');
+              setCustomCashMode(false);
               setManualTillError(null);
               setTabMsg(null);
               c.setOrderSubmitted(null);
@@ -187,7 +194,7 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
             <SettleTabPanel defaultTableCode={c.tableNumber} defaultPhone={c.phone} />
           </div>
         ) : (
-          <form onSubmit={c.handleCheckout} className="space-y-4">
+          <form onSubmit={(e) => c.handleCheckout(e, effectiveTotal)} className="space-y-4">
             <div className="divide-y divide-zinc-800/80 max-h-56 overflow-y-auto space-y-2 pr-1">
               {cart.map((item, idx) => (
                 <div key={idx} className="pt-2 flex justify-between items-center text-xs">
@@ -340,6 +347,87 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
                     className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500 font-mono"
                   />
 
+                  {c.paymentMethod === 'cash' && (
+                    <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 space-y-2">
+                      <label className="text-[10px] text-zinc-400 font-mono uppercase font-bold block">
+                        Paying with Cash — Need Change?
+                      </label>
+                      <div className="grid grid-cols-4 gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomCashMode(false);
+                            c.setCashTendered(null);
+                          }}
+                          className={`py-1.5 rounded-lg text-[10px] font-bold border transition ${
+                            !customCashMode && c.cashTendered === null
+                              ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/50'
+                              : 'bg-zinc-900 border-zinc-800 text-zinc-400'
+                          }`}
+                        >
+                          Exact
+                        </button>
+                        {[1000, 2000].map((note) => (
+                          <button
+                            key={note}
+                            type="button"
+                            onClick={() => {
+                              setCustomCashMode(false);
+                              c.setCashTendered(note);
+                            }}
+                            className={`py-1.5 rounded-lg text-[10px] font-bold border transition font-mono ${
+                              !customCashMode && c.cashTendered === note
+                                ? 'bg-amber-500/20 text-amber-400 border-amber-500/50'
+                                : 'bg-zinc-900 border-zinc-800 text-zinc-400'
+                            }`}
+                          >
+                            {note.toLocaleString()}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => setCustomCashMode(true)}
+                          className={`py-1.5 rounded-lg text-[10px] font-bold border transition ${
+                            customCashMode
+                              ? 'bg-amber-500/20 text-amber-400 border-amber-500/50'
+                              : 'bg-zinc-900 border-zinc-800 text-zinc-400'
+                          }`}
+                        >
+                          Custom
+                        </button>
+                      </div>
+
+                      {customCashMode && (
+                        <input
+                          type="number"
+                          min={0}
+                          inputMode="numeric"
+                          placeholder="Enter cash amount (e.g. 1500)"
+                          value={c.cashTendered ?? ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            c.setCashTendered(val === '' ? null : Math.max(0, Number(val)));
+                          }}
+                          className="w-full bg-zinc-900 border border-zinc-700 rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-amber-500"
+                        />
+                      )}
+
+                      {cashTooLow ? (
+                        <p className="text-[10px] font-mono font-bold text-red-400">
+                          Amount is below KES {effectiveTotal.toLocaleString()}.
+                        </p>
+                      ) : liveChange > 0 ? (
+                        <p className="text-[10px] font-mono font-bold text-emerald-400">
+                          💵 Waiter brings KES {liveChange.toLocaleString()} change
+                        </p>
+                      ) : (
+                        <p className="text-[10px] font-mono text-zinc-500">
+                          No change needed — exact KES {effectiveTotal.toLocaleString()}.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   {c.stkStatusMsg && (
                     <div className="bg-amber-500/10 border border-amber-500/40 text-amber-300 text-[11px] font-bold p-2.5 rounded-xl">
                       {c.stkStatusMsg}
@@ -354,7 +442,7 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
 
                   <button
                     type="submit"
-                    disabled={c.submitting}
+                    disabled={c.submitting || (c.paymentMethod === 'cash' && cashTooLow)}
                     className={`w-full font-extrabold py-3.5 rounded-xl text-xs transition shadow-lg disabled:opacity-50 ${
                       c.paymentMethod === 'cash'
                         ? 'bg-zinc-100 hover:bg-white text-black shadow-white/10'
@@ -366,7 +454,9 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
                         ? 'Sending to Bar...'
                         : 'Waiting for M-Pesa PIN...'
                       : c.paymentMethod === 'cash'
-                      ? `Order Now — Pay KES ${effectiveTotal.toLocaleString()} Cash`
+                      ? liveChange > 0
+                        ? `Order Cash (${c.cashTendered?.toLocaleString()} • Change ${liveChange.toLocaleString()})`
+                        : `Order Now — Pay KES ${effectiveTotal.toLocaleString()} Cash`
                       : `Pay KES ${effectiveTotal.toLocaleString()} via M-Pesa`}
                   </button>
                 </>
