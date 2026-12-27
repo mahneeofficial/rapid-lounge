@@ -3,6 +3,8 @@ import { supabase } from '../../supabaseClient';
 
 export const LIVE_LINKS_STORAGE_KEY = 'rl_live_links';
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
+
 export interface StoredLiveConfig {
   isLive?: boolean;
   bannerText?: string;
@@ -18,8 +20,11 @@ export interface StoredLiveConfig {
 
 export const LiveSettingsTab: React.FC = () => {
   const [isLive, setIsLive] = useState(false);
+  const [settingId, setSettingId] = useState<number | string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
 
   const [bannerText, setBannerText] = useState('🔴 LIVE NOW — Watch Rapid Lounge Voi!');
   const [youtubeUrl, setYoutubeUrl] = useState('');
@@ -65,15 +70,20 @@ export const LiveSettingsTab: React.FC = () => {
     setLoading(true);
     const { data } = await supabase
       .from('lounge_settings')
-      .select('setting_value')
+      .select('id, setting_value')
       .eq('setting_key', 'is_live_active')
       .maybeSingle();
 
     if (data) {
+      if (data.id !== undefined && data.id !== null) setSettingId(data.id);
       const liveVal = data.setting_value === 'true';
       setIsLive(liveVal);
-      const saved = JSON.parse(localStorage.getItem(LIVE_LINKS_STORAGE_KEY) || '{}');
-      persistConfig({ ...saved, isLive: liveVal });
+      try {
+        const saved = JSON.parse(localStorage.getItem(LIVE_LINKS_STORAGE_KEY) || '{}');
+        persistConfig({ ...saved, isLive: liveVal });
+      } catch {
+        // Ignore parse errors
+      }
     }
     setLoading(false);
   };
@@ -92,26 +102,76 @@ export const LiveSettingsTab: React.FC = () => {
   });
 
   const flash = (msg: string) => {
+    setErrorMsg('');
     setSuccessMsg(msg);
     setTimeout(() => setSuccessMsg(''), 4000);
   };
 
+  const flashError = (msg: string) => {
+    setSuccessMsg('');
+    setErrorMsg(msg);
+    setTimeout(() => setErrorMsg(''), 5000);
+  };
+
   const toggleLiveStatus = async () => {
     const newValue = !isLive;
-    setIsLive(newValue);
-    persistConfig(buildCurrentConfig(newValue));
+    setSaving(true);
+    setErrorMsg('');
 
-    const { error } = await supabase
-      .from('lounge_settings')
-      .upsert(
-        { setting_key: 'is_live_active', setting_value: String(newValue) },
-        { onConflict: 'setting_key' }
-      );
+    try {
+      const endpoint = `${API_BASE_URL}/api/admin/table/lounge_settings`;
+      const method = settingId !== null ? 'PATCH' : 'POST';
+      const payload =
+        settingId !== null
+          ? { id: settingId, updates: { setting_value: String(newValue) } }
+          : { setting_key: 'is_live_active', setting_value: String(newValue) };
 
-    if (!error) {
-      flash(`Broadcast updated! Stream is now ${newValue ? 'LIVE' : 'OFFLINE'}.`);
-    } else {
-      flash(`Stream set to ${newValue ? 'LIVE' : 'OFFLINE'} locally (Supabase sync skipped).`);
+      const res = await fetch(endpoint, {
+        method,
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(result?.error || 'Could not update live status on server.');
+      }
+
+      const savedRow = Array.isArray(result?.data) ? result.data[0] : result?.data;
+      if (savedRow?.id !== undefined && savedRow?.id !== null) {
+        setSettingId(savedRow.id);
+      }
+
+      setIsLive(newValue);
+      persistConfig(buildCurrentConfig(newValue));
+
+      // Trigger real closed-app Web Push when stream goes LIVE
+      if (newValue) {
+        const pushRes = await fetch(`${API_BASE_URL}/api/push/send`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: '🔴 Rapid Lounge Voi is LIVE!',
+            body: bannerText.trim() || 'Live stream just started! Tap to watch now.',
+            url: '/',
+            tag: 'rapid-lounge-live',
+          }),
+        }).catch(() => null);
+
+        const pushData = pushRes ? await pushRes.json().catch(() => ({})) : null;
+        if (pushRes?.ok && typeof pushData?.sent === 'number') {
+          flash(`Broadcast is now LIVE! Push sent to ${pushData.sent} device(s).`);
+        } else {
+          flash('Broadcast is now LIVE! (Saved to database; push skipped or not configured.)');
+        }
+      } else {
+        flash('Broadcast updated! Stream is now OFFLINE.');
+      }
+    } catch (err: any) {
+      flashError(err?.message || 'Failed to sync live status with server.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -196,14 +256,15 @@ export const LiveSettingsTab: React.FC = () => {
 
             <button
               type="button"
+              disabled={saving}
               onClick={toggleLiveStatus}
-              className={`font-bold px-6 py-3 rounded-xl text-xs transition shadow-lg ${
+              className={`font-bold px-6 py-3 rounded-xl text-xs transition shadow-lg disabled:opacity-50 ${
                 isLive
                   ? 'bg-red-500 hover:bg-red-600 text-white shadow-red-500/20'
                   : 'bg-emerald-500 hover:bg-emerald-600 text-black shadow-emerald-500/20'
               }`}
             >
-              {isLive ? '🛑 Turn Stream OFF' : '🔴 Turn Stream ON'}
+              {saving ? 'Updating...' : isLive ? '🛑 Turn Stream OFF' : '🔴 Turn Stream ON'}
             </button>
           </div>
         )}
@@ -258,6 +319,11 @@ export const LiveSettingsTab: React.FC = () => {
         {successMsg && (
           <div className="p-3 bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 text-xs font-bold rounded-xl text-center">
             {successMsg}
+          </div>
+        )}
+        {errorMsg && (
+          <div className="p-3 bg-red-500/20 border border-red-500/40 text-red-400 text-xs font-bold rounded-xl text-center">
+            {errorMsg}
           </div>
         )}
       </div>
