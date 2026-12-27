@@ -12,6 +12,7 @@ import { CashierCounterTab } from '../admin/CashierCounterTab';
 import { RoomInspectionsSection } from '../admin/backoffice/RoomInspectionsSection';
 import { ErrorPage } from '../ui/ErrorPage';
 import { emitStaffNotification } from '../notifications/notificationCatalog';
+import { useWakeLock } from '../../hooks/useWakeLock';
 import {
   getSavedSoundEnabled,
   getSavedSoundPreset,
@@ -100,6 +101,9 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
   const lastSeenOrderId = useRef<number | null>(null);
   const todayStr = new Date().toISOString().split('T')[0];
 
+  // Keep kitchen/bar/staff tablets awake while portal is active
+  useWakeLock(isOpen && Boolean(session));
+
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(
     () =>
       typeof window !== 'undefined' && 'Notification' in window
@@ -184,13 +188,27 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
     if (!isOpen || !session?.sessionToken) return;
     fetchOrders();
     if (session.role === 'housekeeping') fetchInspections();
-    const interval = setInterval(fetchOrders, 3000);
-    return () => clearInterval(interval);
+
+    const interval = setInterval(() => {
+      if (document.hidden) return;
+      fetchOrders();
+    }, 3000);
+
+    const onVisibility = () => {
+      if (!document.hidden) fetchOrders();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [isOpen, session?.sessionToken, session?.role, fetchOrders, fetchInspections]);
 
   useEffect(() => {
     if (!isOpen || !session?.sessionToken) return;
     const sendHeartbeat = async () => {
+      if (document.hidden) return;
       try {
         const res = await fetch(`${API_BASE_URL}/api/staff/heartbeat`, {
           method: 'POST',
@@ -203,7 +221,15 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
     };
     sendHeartbeat();
     const hb = setInterval(sendHeartbeat, 20000);
-    return () => clearInterval(hb);
+    const onVisibility = () => {
+      if (!document.hidden) sendHeartbeat();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      clearInterval(hb);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [isOpen, session?.sessionToken, clearLocalSession]);
 
   const handleFlash = (msg: string) => {
