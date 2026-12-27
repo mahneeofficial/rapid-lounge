@@ -1,18 +1,46 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 interface QrGeneratorSectionProps {
   units: any[];
 }
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
+
 export const QrGeneratorSection: React.FC<QrGeneratorSectionProps> = ({ units }) => {
   const [selectedTableCode, setSelectedTableCode] = useState('VIP-A1');
   const [customTableCode, setCustomTableCode] = useState('');
+  const [signedUrl, setSignedUrl] = useState('');
+  const [signing, setSigning] = useState(false);
 
   const activeQrCode = (customTableCode.trim() || selectedTableCode || 'VIP-A1').toUpperCase();
-  const menuLink = `${window.location.origin}/?table=${encodeURIComponent(activeQrCode)}`;
+  const fallbackLink = `${window.location.origin}/?table=${encodeURIComponent(activeQrCode)}`;
+  const menuLink = signedUrl || fallbackLink;
   const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&margin=12&data=${encodeURIComponent(
     menuLink
   )}`;
+
+  useEffect(() => {
+    let active = true;
+    setSigning(true);
+    setSignedUrl('');
+    fetch(`${API_BASE_URL}/api/qr/sign`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tableCode: activeQrCode }),
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (active && data?.ok && data?.url) setSignedUrl(data.url);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setSigning(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeQrCode]);
 
   return (
     <div className="bg-zinc-950 border border-zinc-800 p-6 rounded-2xl grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
@@ -21,7 +49,7 @@ export const QrGeneratorSection: React.FC<QrGeneratorSectionProps> = ({ units })
           Printable Table Tent QR Generator
         </h4>
         <p className="text-zinc-400">
-          Select a table or type a custom code to generate a QR linking straight to your digital menu with the table pre-filled.
+          Select a table or type a custom code to generate a signed QR linking straight to your digital menu and Call Waiter button.
         </p>
 
         <div className="space-y-2">
@@ -63,7 +91,18 @@ export const QrGeneratorSection: React.FC<QrGeneratorSectionProps> = ({ units })
           />
         </div>
 
-        <div className="flex flex-wrap gap-2 pt-2">
+        <p className="text-[10px] font-mono text-zinc-400">
+          Security:{' '}
+          {signing ? (
+            <span className="text-amber-400">Signing QR link...</span>
+          ) : signedUrl ? (
+            <span className="text-emerald-400 font-bold">HMAC Signed ✓</span>
+          ) : (
+            <span className="text-zinc-500">Unsigned fallback</span>
+          )}
+        </p>
+
+        <div className="flex flex-wrap gap-2 pt-1">
           <a
             href={qrImageUrl}
             download={`RapidLounge_QR_${activeQrCode}.png`}
