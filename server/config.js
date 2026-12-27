@@ -47,6 +47,7 @@ export const ADMIN_WRITABLE_TABLES = new Set([
   'shift_checklists',
   'expenses',
   'staff_issues',
+  'kitchen_logs',
   'lost_and_found',
   'staff_advances',
   'maintenance_logs',

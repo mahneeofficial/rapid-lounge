@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../../supabaseClient';
+import { adminInsert, adminUpdate } from '../../utils/adminApi';
 import { KitchenTableRow, type KitchenEntry } from './kitchen/KitchenTableRow';
 
 export const KitchenInventoryTab: React.FC = () => {
   const todayStr = new Date().toISOString().slice(0, 10);
   const [selectedDate, setSelectedDate] = useState(todayStr);
   const [entries, setEntries] = useState<KitchenEntry[]>([]);
+  const [existingLogIds, setExistingLogIds] = useState<Record<number, number>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [filterMode, setFilterMode] = useState<'all' | 'low' | 'waste'>('all');
@@ -25,9 +27,12 @@ export const KitchenInventoryTab: React.FC = () => {
     ]);
 
     const savedMap: Record<number, any> = {};
+    const idMap: Record<number, number> = {};
     (logData || []).forEach((row: any) => {
       savedMap[row.menu_item_id] = row;
+      if (row.id !== undefined) idMap[row.menu_item_id] = Number(row.id);
     });
+    setExistingLogIds(idMap);
 
     const foodItems = (menuData || []).filter((item: any) => {
       const cat = String(item.category || '').toLowerCase();
@@ -75,37 +80,54 @@ export const KitchenInventoryTab: React.FC = () => {
     setSaving(true);
     setSavedBanner(null);
 
-    const payload = entries.map((e) => ({
-      log_date: selectedDate,
-      menu_item_id: e.id,
-      name: e.name,
-      category: e.category,
-      unit_cost: e.unitCost,
-      selling_price: e.sellingPrice,
-      opening: e.opening,
-      added: e.added,
-      sold: e.sold,
-      wasted: e.wasted,
-      par_level: e.parLevel,
-      waste_reason: e.wasteReason,
-      qc_passed: e.qcPassed,
-      qc_note: e.qcNote,
-      updated_at: new Date().toISOString(),
-    }));
+    try {
+      const updatedIds: Record<number, number> = { ...existingLogIds };
+      const nowIso = new Date().toISOString();
 
-    const { error } = await supabase
-      .from('kitchen_logs')
-      .upsert(payload, { onConflict: 'log_date,menu_item_id' });
+      await Promise.all(
+        entries.map(async (e) => {
+          const rowPayload = {
+            log_date: selectedDate,
+            menu_item_id: e.id,
+            name: e.name,
+            category: e.category,
+            unit_cost: e.unitCost,
+            selling_price: e.sellingPrice,
+            opening: e.opening,
+            added: e.added,
+            sold: e.sold,
+            wasted: e.wasted,
+            par_level: e.parLevel,
+            waste_reason: e.wasteReason,
+            qc_passed: e.qcPassed,
+            qc_note: e.qcNote,
+            updated_at: nowIso,
+          };
 
-    setSaving(false);
-    if (error) {
-      setSavedBanner({ type: 'error', text: `Supabase save failed: ${error.message}` });
-    } else {
+          const existingId = updatedIds[e.id];
+          if (existingId) {
+            await adminUpdate('kitchen_logs', existingId, rowPayload);
+          } else {
+            const inserted = await adminInsert<any>('kitchen_logs', rowPayload);
+            const row = Array.isArray(inserted) ? inserted[0] : inserted;
+            if (row?.id !== undefined) updatedIds[e.id] = Number(row.id);
+          }
+        })
+      );
+
+      setExistingLogIds(updatedIds);
       setSavedBanner({
         type: 'success',
         text: `Synced kitchen stock sheet for ${selectedDate} to Supabase!`,
       });
       setTimeout(() => setSavedBanner(null), 3500);
+    } catch (err: any) {
+      setSavedBanner({
+        type: 'error',
+        text: `Save failed: ${err?.message || 'Could not sync kitchen log.'}`,
+      });
+    } finally {
+      setSaving(false);
     }
   };
 

@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { supabase } from '../../supabaseClient';
+import { adminUpdate, adminDelete } from '../../utils/adminApi';
 
 interface StaffIssueRow {
   id: number;
@@ -66,27 +67,27 @@ export const StaffIssuesTab: React.FC = () => {
   const updateStatus = async (id: number, nextStatus: 'open' | 'resolved') => {
     setBusyId(id);
     setMsg(null);
-    const { error } = await supabase
-      .from('staff_issues')
-      .update({ status: nextStatus })
-      .eq('id', id);
-    setBusyId(null);
-
-    if (error) {
-      setMsg({ type: 'err', text: 'Could not update issue status.' });
-      return;
+    try {
+      await adminUpdate('staff_issues', id, { status: nextStatus });
+      setRows((prev) => prev.map((r) => (r.id === id ? { ...r, status: nextStatus } : r)));
+      setMsg({ type: 'ok', text: `Issue #${id} marked as ${nextStatus.toUpperCase()}.` });
+    } catch (err: any) {
+      setMsg({ type: 'err', text: err?.message || 'Could not update issue status.' });
+    } finally {
+      setBusyId(null);
     }
-    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, status: nextStatus } : r)));
-    setMsg({ type: 'ok', text: `Issue #${id} marked as ${nextStatus.toUpperCase()}.` });
   };
 
   const deleteIssue = async (id: number) => {
     if (!window.confirm('Delete this staff issue report permanently?')) return;
     setBusyId(id);
-    const { error } = await supabase.from('staff_issues').delete().eq('id', id);
-    setBusyId(null);
-    if (!error) {
+    try {
+      await adminDelete('staff_issues', id);
       setRows((prev) => prev.filter((r) => r.id !== id));
+    } catch (err: any) {
+      setMsg({ type: 'err', text: err?.message || 'Could not delete issue report.' });
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -110,11 +111,13 @@ export const StaffIssuesTab: React.FC = () => {
             Issues submitted from Waiter, Bartender, Kitchen Manager, Cashier, and Room Checker portals.
           </p>
         </div>
+
         <div className="flex flex-wrap items-center gap-2">
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl px-4 py-2 text-center">
             <p className="text-[10px] text-zinc-500 font-mono uppercase">Open</p>
             <p className="text-sm font-black text-amber-400 font-mono">{openCount}</p>
           </div>
+
           <select
             value={roleFilter}
             onChange={(e) => setRoleFilter(e.target.value)}
@@ -127,6 +130,7 @@ export const StaffIssuesTab: React.FC = () => {
             <option value="cashier">Cashier</option>
             <option value="housekeeping">Room Checker</option>
           </select>
+
           <select
             value={filter}
             onChange={(e) => setFilter(e.target.value as 'open' | 'resolved' | 'all')}
@@ -136,12 +140,13 @@ export const StaffIssuesTab: React.FC = () => {
             <option value="resolved">Resolved</option>
             <option value="all">All Status</option>
           </select>
+
           <button
             type="button"
             onClick={loadIssues}
             className="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-bold text-zinc-200"
           >
-            ↻ Refresh
+            Refresh
           </button>
         </div>
       </div>
@@ -169,6 +174,7 @@ export const StaffIssuesTab: React.FC = () => {
           {visible.map((item) => {
             const isOpen = (item.status || 'open') === 'open';
             const roleLabel = ROLE_LABELS[item.staff_role] || item.staff_role;
+
             return (
               <div
                 key={item.id}
@@ -224,7 +230,7 @@ export const StaffIssuesTab: React.FC = () => {
                     className="px-2.5 py-1.5 rounded-xl bg-zinc-950 hover:bg-red-500/20 border border-zinc-800 text-zinc-400 hover:text-red-400 text-[11px] font-bold disabled:opacity-40"
                     title="Delete report"
                   >
-                    ✕
+                    Delete
                   </button>
                 </div>
               </div>

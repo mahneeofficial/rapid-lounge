@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../../../supabaseClient';
+import { adminInsert, adminUpdate } from '../../../utils/adminApi';
 import {
   generateBase32Secret,
   generateRecoveryCodes,
@@ -105,7 +106,6 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
       // Ignore parse errors
     }
 
-    // Sync current live vibe text from Supabase lounge_status
     supabase
       .from('lounge_status')
       .select('status_text')
@@ -153,12 +153,17 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
   const syncLiveVibeBanner = async (text: string) => {
     const clean = text.trim();
     if (!clean) return;
-    const { error } = await supabase
-      .from('lounge_status')
-      .update({ status_text: clean })
-      .eq('id', 1);
-    if (error) {
-      await supabase.from('lounge_status').upsert([{ id: 1, status_text: clean }]);
+    try {
+      const updated = await adminUpdate('lounge_status', 1, { status_text: clean });
+      if (!Array.isArray(updated) || updated.length === 0) {
+        await adminInsert('lounge_status', { id: 1, status_text: clean });
+      }
+    } catch {
+      try {
+        await adminInsert('lounge_status', { id: 1, status_text: clean });
+      } catch {
+        // Keep UI event dispatch even if server sync fails
+      }
     }
     window.dispatchEvent(new CustomEvent('rl-vibe-change', { detail: clean }));
   };
@@ -185,7 +190,12 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
 
     await syncLiveVibeBanner(vibeText);
 
-    const payload: Record<string, unknown> = { email, phone, avatar_url: avatarUrl, totp_enabled: totpEnabled };
+    const payload: Record<string, unknown> = {
+      email,
+      phone,
+      avatar_url: avatarUrl,
+      totp_enabled: totpEnabled,
+    };
     if (newPassword.trim()) payload.newPassword = newPassword.trim();
 
     try {
@@ -217,7 +227,10 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
       setCopiedKey(true);
       setTimeout(() => setCopiedKey(false), 2000);
     } catch {
-      setTotpFeedback({ type: 'error', text: 'Copy failed — please select and copy the key manually.' });
+      setTotpFeedback({
+        type: 'error',
+        text: 'Copy failed - please select and copy the key manually.',
+      });
     }
   };
 
@@ -278,7 +291,10 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
       await navigator.clipboard.writeText(recoveryCodes.join('\n'));
       setTotpFeedback({ type: 'success', text: 'All 8 recovery codes copied to clipboard!' });
     } catch {
-      setTotpFeedback({ type: 'error', text: 'Could not copy automatically — please write them down.' });
+      setTotpFeedback({
+        type: 'error',
+        text: 'Could not copy automatically - please write them down.',
+      });
     }
   };
 

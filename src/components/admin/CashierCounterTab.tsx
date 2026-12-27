@@ -1,49 +1,82 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../../supabaseClient';
+import { adminInsert, adminDelete } from '../../utils/adminApi';
 import { isCashOrder, findFlaggedPhone, type BlockedPhone } from './cashier/cashierUtils';
 import { CashierOrderRow } from './cashier/CashierOrderRow';
 
 export const CashierCounterTab: React.FC = () => {
   const [orders, setOrders] = useState<any[]>([]);
-  const [handedOverIds, setHandedOverIds] = useState<number[]>([]);
+  const [handoverMap, setHandoverMap] = useState<Record<number, number>>({});
   const [blockedPhones, setBlockedPhones] = useState<BlockedPhone[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterMode, setFilterMode] = useState<'all' | 'pending' | 'received' | 'flagged'>('all');
 
+  const handedOverIds = useMemo(() => Object.keys(handoverMap).map(Number), [handoverMap]);
+
   useEffect(() => {
     fetchAll();
-    const interval = setInterval(fetchAll, 4000);
-    return () => clearInterval(interval);
+    const interval = setInterval(() => {
+      if (!document.hidden) fetchAll();
+    }, 4000);
+    const onVisibility = () => {
+      if (!document.hidden) fetchAll();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, []);
 
   const fetchAll = async () => {
     const [{ data: orderData }, { data: handoverData }, { data: blockedData }] =
       await Promise.all([
         supabase.from('orders').select('*').order('id', { ascending: false }),
-        supabase.from('cash_handovers').select('order_id'),
+        supabase.from('cash_handovers').select('id, order_id'),
         supabase.from('blocked_phones').select('id, phone, reason'),
       ]);
 
     if (orderData) setOrders(orderData);
-    if (handoverData) setHandedOverIds(handoverData.map((row: any) => Number(row.order_id)));
+    if (handoverData) {
+      const map: Record<number, number> = {};
+      handoverData.forEach((row: any) => {
+        if (row.order_id !== undefined && row.id !== undefined) {
+          map[Number(row.order_id)] = Number(row.id);
+        }
+      });
+      setHandoverMap(map);
+    }
     if (blockedData) setBlockedPhones(blockedData as BlockedPhone[]);
     setLoading(false);
   };
 
   const toggleHandover = async (orderId: number) => {
     setErrorMsg('');
-    if (handedOverIds.includes(orderId)) {
-      const { error } = await supabase.from('cash_handovers').delete().eq('order_id', orderId);
-      if (error) return setErrorMsg(error.message);
-      setHandedOverIds((prev) => prev.filter((id) => id !== orderId));
-    } else {
-      const { error } = await supabase
-        .from('cash_handovers')
-        .insert([{ order_id: orderId, received_at: new Date().toISOString() }]);
-      if (error) return setErrorMsg(error.message);
-      setHandedOverIds((prev) => [...prev, orderId]);
+    try {
+      const existingHandoverId = handoverMap[orderId];
+      if (existingHandoverId !== undefined) {
+        await adminDelete('cash_handovers', existingHandoverId);
+        setHandoverMap((prev) => {
+          const next = { ...prev };
+          delete next[orderId];
+          return next;
+        });
+      } else {
+        const inserted = await adminInsert<any>('cash_handovers', {
+          order_id: orderId,
+          received_at: new Date().toISOString(),
+        });
+        const row = Array.isArray(inserted) ? inserted[0] : inserted;
+        if (row?.id !== undefined) {
+          setHandoverMap((prev) => ({ ...prev, [orderId]: Number(row.id) }));
+        } else {
+          fetchAll();
+        }
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not update cash handover.');
     }
   };
 
@@ -53,7 +86,7 @@ export const CashierCounterTab: React.FC = () => {
       (o) =>
         isCashOrder(o.status) &&
         (o.claimed_by || 'Unassigned') === waiterName &&
-        !handedOverIds.includes(Number(o.id))
+        handoverMap[Number(o.id)] === undefined
     );
     if (pendingForWaiter.length === 0) return;
 
@@ -61,12 +94,26 @@ export const CashierCounterTab: React.FC = () => {
       order_id: Number(o.id),
       received_at: new Date().toISOString(),
     }));
-    const { error } = await supabase.from('cash_handovers').insert(payload);
-    if (error) return setErrorMsg(error.message);
 
-    setHandedOverIds((prev) => [
-      ...new Set([...prev, ...pendingForWaiter.map((o) => Number(o.id))]),
-    ]);
+    try {
+      const inserted = await adminInsert<any>('cash_handovers', payload);
+      const rows = Array.isArray(inserted) ? inserted : inserted ? [inserted] : [];
+      if (rows.length > 0) {
+        setHandoverMap((prev) => {
+          const next = { ...prev };
+          rows.forEach((r: any) => {
+            if (r.order_id !== undefined && r.id !== undefined) {
+              next[Number(r.order_id)] = Number(r.id);
+            }
+          });
+          return next;
+        });
+      } else {
+        fetchAll();
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not settle waiter cash handovers.');
+    }
   };
 
   const handleExportCSV = () => {
@@ -189,7 +236,7 @@ export const CashierCounterTab: React.FC = () => {
 
         {errorMsg && (
           <div className="bg-red-500/15 border border-red-500/40 text-red-300 text-xs font-bold p-3 rounded-xl">
-            Supabase error: {errorMsg}
+            Error: {errorMsg}
           </div>
         )}
 
