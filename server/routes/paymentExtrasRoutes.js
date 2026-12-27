@@ -198,7 +198,7 @@ router.post('/api/orders/manual-till', orderLimiter, smallJson, async (req, res)
   }
 });
 
-// 3. Open Table Tab — Get open tab
+// 3. Open Table Tab — Get open tab (returns HTTP 200 with ok:false when empty to avoid console 404 noise)
 router.get('/api/tabs/:tableCode', orderLimiter, async (req, res) => {
   if (!ensureSupabase(res)) return;
   const tableCode = String(req.params.tableCode || '').trim().toUpperCase().slice(0, 24);
@@ -210,7 +210,13 @@ router.get('/api/tabs/:tableCode', orderLimiter, async (req, res) => {
       { headers: sbHeaders(), timeout: 8000 }
     );
     const tab = Array.isArray(data) ? data[0] : null;
-    if (!tab) return res.status(404).json({ error: 'No open tab found for that table.' });
+    if (!tab) {
+      return res.json({
+        ok: false,
+        tab: null,
+        error: 'No open tab found for that table.',
+      });
+    }
     res.json({
       ok: true,
       tab: {
