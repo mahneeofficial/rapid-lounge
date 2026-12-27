@@ -1,5 +1,6 @@
 self.addEventListener('install', () => {
-  self.skipWaiting();
+  // Wait for user confirmation via SKIP_WAITING message so active sessions
+  // and lazy-loaded chunks never break mid-order.
 });
 
 self.addEventListener('activate', (event) => {

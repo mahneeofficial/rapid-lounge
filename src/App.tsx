@@ -8,6 +8,8 @@ import { CookieBanner } from './components/ui/CookieBanner';
 import { Footer } from './components/ui/Footer';
 import { WhatsAppHelpButton } from './components/ui/WhatsAppHelpButton';
 import { InstallAppBanner } from './components/ui/InstallAppBanner';
+import { NetworkStatusToast } from './components/ui/NetworkStatusToast';
+import { AppUpdateToast } from './components/ui/AppUpdateToast';
 import { RapidAiWidget } from './components/ai/RapidAiWidget';
 import type { CartItem } from './components/menu/types';
 
@@ -190,7 +192,7 @@ export default function App() {
         resolvedDark ? 'bg-zinc-950 text-zinc-100' : 'bg-zinc-100 text-zinc-900'
       }`}
     >
-      <div className="pb-12 md:pb-0">
+      <div className="pb-24 md:pb-0">
         <Navbar
           activeTab={activeTab}
           setActiveTab={handleSetActiveTab}
@@ -261,6 +263,12 @@ export default function App() {
 
       {/* Floating WhatsApp Quick-Order / Call Waiter Button */}
       <WhatsAppHelpButton venuePhone={VENUE_PHONE} />
+
+      {/* Offline / Back-Online Network Status Toast */}
+      <NetworkStatusToast />
+
+      {/* PWA New Version Available Toast */}
+      <AppUpdateToast />
 
       {/* Smart PWA Install Banner (Android / Desktop 1-Tap + iOS 2-Step Guide) */}
       <InstallAppBanner />
