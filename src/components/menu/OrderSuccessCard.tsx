@@ -32,10 +32,19 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
   onPlaceAnother,
 }) => {
   const [live, setLive] = useState<LiveOrderStatus | null>(null);
+  const [liveTime, setLiveTime] = useState(new Date().toLocaleTimeString());
+
+  useEffect(() => {
+    const clock = setInterval(() => {
+      setLiveTime(new Date().toLocaleTimeString());
+    }, 1000);
+    return () => clearInterval(clock);
+  }, []);
 
   useEffect(() => {
     let active = true;
     const fetchStatus = async () => {
+      if (document.hidden) return;
       const { data } = await supabase
         .from('orders')
         .select('status, claimed_by, delivered_at')
@@ -48,9 +57,15 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
 
     fetchStatus();
     const interval = setInterval(fetchStatus, 5000);
+    const onVisibility = () => {
+      if (!document.hidden) fetchStatus();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
     return () => {
       active = false;
       clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [orderSubmitted.ticketCode]);
 
@@ -59,16 +74,24 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
 
   return (
     <div
-      className={`bg-zinc-950 border p-5 rounded-2xl text-center space-y-4 ${
+      className={`relative overflow-hidden select-none print:hidden bg-zinc-950 border p-5 rounded-2xl text-center space-y-4 ${
         isDelivered
           ? 'border-emerald-500/60'
           : orderSubmitted.method === 'cash'
           ? 'border-amber-500/50'
           : 'border-emerald-500/40'
       }`}
+      onContextMenu={(e) => e.preventDefault()}
     >
+      {/* Subtle Diagonal Anti-Screenshot Watermark */}
+      <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.05] rotate-[-24deg]">
+        <p className="text-2xl font-black tracking-widest text-amber-400 whitespace-nowrap font-mono">
+          RAPID VOI • {orderSubmitted.ticketCode}
+        </p>
+      </div>
+
       <div
-        className={`w-12 h-12 rounded-2xl flex items-center justify-center mx-auto text-xl font-bold border ${
+        className={`relative w-12 h-12 rounded-2xl flex items-center justify-center mx-auto text-xl font-bold border ${
           isDelivered
             ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
             : orderSubmitted.method === 'cash'
@@ -79,7 +102,7 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
         {isDelivered ? '🎉' : orderSubmitted.method === 'cash' ? '💵' : '✓'}
       </div>
 
-      <div className="space-y-1">
+      <div className="relative space-y-1">
         <h5 className="text-sm font-bold text-white">
           {isDelivered ? 'Order Delivered!' : 'Sent to Bartender Dispatch!'}
         </h5>
@@ -90,19 +113,19 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
         </p>
       </div>
 
-      <div className="bg-zinc-900 p-3 rounded-xl text-amber-400 font-mono text-lg font-black tracking-widest border border-zinc-800">
+      <div className="relative bg-zinc-900 p-3 rounded-xl text-amber-400 font-mono text-lg font-black tracking-widest border border-zinc-800">
         {orderSubmitted.ticketCode}
       </div>
 
       {/* Live 4-Step Order Tracker */}
-      <div className="bg-zinc-900/70 border border-zinc-800/80 rounded-xl p-3 space-y-2.5 text-left">
+      <div className="relative bg-zinc-900/70 border border-zinc-800/80 rounded-xl p-3 space-y-2.5 text-left">
         <div className="flex justify-between items-center text-[10px] font-mono">
           <span className="text-zinc-400 uppercase font-bold tracking-wider">
             Live Order Status
           </span>
           <span className="flex items-center gap-1.5 text-emerald-400 font-bold">
             <span className={`w-1.5 h-1.5 rounded-full bg-emerald-400 ${isDelivered ? '' : 'animate-ping'}`} />
-            {isDelivered ? 'Complete' : 'Live'}
+            {isDelivered ? 'Complete' : `Live • ${liveTime}`}
           </span>
         </div>
 
@@ -137,7 +160,7 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
 
       <button
         onClick={onPlaceAnother}
-        className="w-full bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-bold py-2.5 rounded-xl text-xs transition"
+        className="relative w-full bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-bold py-2.5 rounded-xl text-xs transition"
       >
         Place Another Order
       </button>
