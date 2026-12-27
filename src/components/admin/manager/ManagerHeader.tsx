@@ -1,5 +1,6 @@
 import React from 'react';
 import { VIBE_PRESETS, type NavItem } from './navConfig';
+import { NotificationBell } from '../../notifications/NotificationBell';
 
 interface ManagerHeaderProps {
   currentTabInfo: NavItem;
@@ -52,6 +53,8 @@ export const ManagerHeader: React.FC<ManagerHeaderProps> = ({
             </option>
           ))}
         </select>
+
+        <NotificationBell role="admin" title="Manager Alerts" />
 
         <button
           onClick={onRefresh}
