@@ -16,6 +16,7 @@ export type CustomerNotificationKey =
   | 'waiter_assigned'
   | 'order_delivered'
   | 'order_voided'
+  | 'order_no_show_flagged'
   | 'group_pay_progress'
   | 'group_pay_complete'
   | 'manual_till_submitted'
@@ -30,6 +31,7 @@ export type CustomerNotificationKey =
   | 'event_almost_sold_out'
   | 'vip_booth_confirmed'
   | 'room_booking_confirmed'
+  | 'room_checkout_reminder'
   | 'bottle_keep_ready'
   | 'dj_song_queued'
   | 'low_stock_cart_item'
@@ -43,6 +45,7 @@ export type CustomerNotificationKey =
   | 'admin_vip_booking'
   | 'admin_low_stock'
   | 'admin_order_voided'
+  | 'admin_no_show_flagged'
   | 'admin_staff_issue'
   | 'admin_security_alert'
   | 'admin_z_report_reminder'
@@ -86,6 +89,7 @@ export const NOTIFICATION_DEFAULTS: Record<
   waiter_assigned: { title: 'Waiter On the Way', tone: 'info', icon: '🏃' },
   order_delivered: { title: 'Order Delivered!', tone: 'success', icon: '🎉' },
   order_voided: { title: 'Order Voided / Updated', tone: 'warning', icon: '🧾' },
+  order_no_show_flagged: { title: 'Order Flagged as No-Show', tone: 'warning', icon: '🚨' },
   group_pay_progress: { title: 'Group Split Pay Update', tone: 'info', icon: '👥' },
   group_pay_complete: { title: 'Group Split Pay Complete!', tone: 'success', icon: '✅' },
   manual_till_submitted: { title: 'Manual Till Code Received', tone: 'info', icon: '🧾' },
@@ -100,6 +104,7 @@ export const NOTIFICATION_DEFAULTS: Record<
   event_almost_sold_out: { title: 'Tickets Almost Sold Out', tone: 'warning', icon: '🎟️' },
   vip_booth_confirmed: { title: 'VIP Booth Confirmed', tone: 'success', icon: '👑' },
   room_booking_confirmed: { title: 'Room Booking Confirmed', tone: 'success', icon: '🛏️' },
+  room_checkout_reminder: { title: 'Check-Out Time Approaching', tone: 'warning', icon: '⏰' },
   bottle_keep_ready: { title: 'Stored Bottle Ready', tone: 'info', icon: '🍾' },
   dj_song_queued: { title: 'Song Added to DJ Queue', tone: 'info', icon: '🎵' },
   low_stock_cart_item: { title: 'Low Stock Alert', tone: 'warning', icon: '📉' },
@@ -113,7 +118,8 @@ export const NOTIFICATION_DEFAULTS: Record<
   admin_vip_booking: { title: 'New VIP / Room Booking', tone: 'success', icon: '👑' },
   admin_low_stock: { title: 'Low Stock Warning', tone: 'warning', icon: '📦' },
   admin_order_voided: { title: 'Order Voided', tone: 'warning', icon: '🚫' },
-  admin_staff_issue: { title: 'Staff Issue Submitted', tone: 'warning', icon: '📝' },
+  admin_no_show_flagged: { title: 'No-Show Needs Check', tone: 'warning', icon: '🚨' },
+  admin_staff_issue: { title: 'Staff / Room Issue Reported', tone: 'warning', icon: '📝' },
   admin_security_alert: { title: 'Admin Security Alert', tone: 'warning', icon: '🛡️' },
   admin_z_report_reminder: { title: 'Z-Report Reminder', tone: 'info', icon: '📊' },
   // Waiter

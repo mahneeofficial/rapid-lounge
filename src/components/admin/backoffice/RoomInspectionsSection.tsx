@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { adminInsert } from '../../../utils/adminApi';
+import { emitStaffNotification } from '../../notifications/notificationCatalog';
 
 const ROOM_CHECK_ITEMS = [
   'Towels & bedsheets intact',
@@ -63,12 +64,25 @@ export const RoomInspectionsSection: React.FC<RoomInspectionsSectionProps> = ({
         damage_notes: rNotes.trim(),
         status: allChecked ? 'Cleared' : 'Issue Found',
       });
+
+      if (!allChecked) {
+        const missing = ROOM_CHECK_ITEMS.filter((item) => !rChecked.includes(item)).join(', ');
+        emitStaffNotification(
+          'admin',
+          'admin_staff_issue',
+          `Room ${rName.trim()} (${rGuest.trim()}) flagged by ${rInspector.trim() || 'Housekeeping'}. ${
+            rNotes.trim() ? `Note: ${rNotes.trim()}. ` : ''
+          }${missing ? `Unchecked: ${missing}.` : ''}`,
+          'Room Check-Out Issue!'
+        );
+      }
+
       setRName('');
       setRGuest('');
       setRChecked([]);
       setRNotes('');
       onRefresh();
-      onFlash('Room inspection saved.');
+      onFlash(allChecked ? 'Room cleared & ready!' : 'Issue logged & Manager alerted.');
     } catch (err: any) {
       const msg = `Could not save inspection: ${err?.message || 'Server error.'}`;
       setSaveError(msg);

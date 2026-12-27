@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { emitStaffNotification } from '../notifications/notificationCatalog';
 
 interface WaiterOrderFeedProps {
   orders: any[];
@@ -11,6 +12,13 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:500
 
 const isCashOrder = (status: string = '') => status.toUpperCase().includes('CASH');
 const isNoShowOrder = (status: string = '') => status.toUpperCase().includes('NO-SHOW');
+
+const NO_SHOW_REASONS = [
+  'Guest left table before delivery',
+  'Wrong table / could not locate guest',
+  'Guest phone unreachable',
+  'Guest cancelled verbally',
+];
 
 const parseUnitBooked = (unitBooked: string = '') => {
   const cashChangeMatch = unitBooked.match(/\[CASH:[^\]]+\]/i);
@@ -33,6 +41,8 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [viewMode, setViewMode] = useState<'all' | 'mine' | 'shift'>('all');
   const [actionError, setActionError] = useState('');
+  const [noShowTargetId, setNoShowTargetId] = useState<number | null>(null);
+  const [noShowReason, setNoShowReason] = useState(NO_SHOW_REASONS[0]);
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
@@ -109,22 +119,28 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
     if (ok) onRefresh();
   };
 
-  const handleMarkNoShow = async (order: any) => {
+  const handleConfirmNoShow = async (order: any) => {
     if (!isOnline) {
       alert('Offline mode: Reconnect to mark a no-show.');
       return;
     }
 
-    const confirmed = window.confirm(
-      `Mark ${order.ticket_code} (${order.customer_name}) as NO-SHOW?\nThis cancels the active ticket and keeps it out of your Cash to Hand Over.`
-    );
-    if (!confirmed) return;
-
+    const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const nextStatus = `NO-SHOW [PENDING CHECK] — ${noShowReason} (${timeStr})`;
     const ok = await patchOrder(order.id, {
-      status: `NO-SHOW (Guest not found at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`,
+      status: nextStatus,
       is_redeemed: false,
     });
-    if (ok) onRefresh();
+    if (ok) {
+      emitStaffNotification(
+        'admin',
+        'admin_no_show_flagged',
+        `${session.username} flagged ${order.ticket_code} (KES ${Number(order.total_amount || 0).toLocaleString()}) as No-Show: ${noShowReason}`
+      );
+      setNoShowTargetId(null);
+      setNoShowReason(NO_SHOW_REASONS[0]);
+      onRefresh();
+    }
   };
 
   const myActiveOrders = orders.filter(
@@ -245,7 +261,7 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
                   key={order.id}
                   className={`bg-zinc-950 border p-4 rounded-xl space-y-3 text-xs ${
                     isNoShow
-                      ? 'border-red-500/30 opacity-65'
+                      ? 'border-red-500/30 opacity-75'
                       : isDelivered
                       ? 'border-zinc-800 opacity-75'
                       : isClaimedByMe
@@ -266,7 +282,7 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
                         )}
                         {isNoShow && (
                           <span className="text-[10px] bg-red-500/15 text-red-400 border border-red-500/40 px-2 py-0.5 rounded font-mono font-bold">
-                            NO-SHOW
+                            NO-SHOW (LOGGED)
                           </span>
                         )}
                         {isDelivered && order.delivered_at && (
@@ -307,6 +323,41 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
                     </div>
                   )}
 
+                  {noShowTargetId === order.id && !isDelivered && !isNoShow && (
+                    <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/40 space-y-2">
+                      <p className="text-[10px] font-mono font-bold text-red-300 uppercase">
+                        Select Reason (Sent to Manager &amp; Customer Tracker)
+                      </p>
+                      <select
+                        value={noShowReason}
+                        onChange={(e) => setNoShowReason(e.target.value)}
+                        className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-2.5 py-2 text-[11px] text-white font-bold"
+                      >
+                        {NO_SHOW_REASONS.map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setNoShowTargetId(null)}
+                          className="px-3 py-1.5 rounded-lg bg-zinc-800 text-zinc-300 font-bold text-[10px]"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleConfirmNoShow(order)}
+                          className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-bold text-[10px]"
+                        >
+                          Confirm No-Show
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap justify-between items-center gap-2 pt-2 border-t border-zinc-900 text-[11px]">
                     <span className="text-zinc-500 font-mono">
                       {order.claimed_by ? (
@@ -334,7 +385,7 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
                       {isClaimedByMe && !isDelivered && !isNoShow && (
                         <>
                           <button
-                            onClick={() => handleMarkNoShow(order)}
+                            onClick={() => setNoShowTargetId(order.id)}
                             className="bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/40 font-bold px-3 py-1.5 rounded-lg transition"
                           >
                             Mark No-Show
@@ -353,7 +404,7 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
                       )}
 
                       {isNoShow && (
-                        <span className="text-red-400 font-bold font-mono">✕ Cancelled (No-Show)</span>
+                        <span className="text-red-400 font-bold font-mono">✕ Flagged for Check</span>
                       )}
                     </div>
                   </div>
