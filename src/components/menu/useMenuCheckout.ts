@@ -65,7 +65,8 @@ export const useMenuCheckout = (cart: CartItem[]) => {
       return;
     }
 
-    const expectedTotal = typeof totalOverride === 'number' && totalOverride > 0 ? totalOverride : cartTotal;
+    const expectedTotal =
+      typeof totalOverride === 'number' && totalOverride > 0 ? totalOverride : cartTotal;
 
     if (paymentMethod === 'cash' && cashTendered !== null && cashTendered < expectedTotal) {
       setSubmitError(
@@ -82,10 +83,11 @@ export const useMenuCheckout = (cart: CartItem[]) => {
         : 0;
     const cashNote =
       paymentMethod === 'cash' && cashTendered !== null && changeDue > 0
-        ? ` [CASH: KES ${cashTendered.toLocaleString()} → BRING CHANGE: KES ${changeDue.toLocaleString()}]`
+        ? ` [CASH: KES ${cashTendered.toLocaleString()} BRING CHANGE: KES ${changeDue.toLocaleString()}]`
         : '';
     const itemsDescription = `${baseItemsDescription}${cashNote}`;
     const cartItems = cart.map((i) => ({ id: i.id, qty: i.qty }));
+
     inFlightRef.current = true;
 
     if (paymentMethod === 'cash') {
@@ -104,12 +106,15 @@ export const useMenuCheckout = (cart: CartItem[]) => {
           }),
         });
         const data = await res.json().catch(() => ({}));
+
         inFlightRef.current = false;
         setSubmitting(false);
+
         if (!res.ok) {
           setSubmitError(data?.error || 'Could not dispatch cash order.');
           return;
         }
+
         const finalCode = data.ticketCode || ticketCode;
         const finalTotal = Number(data.total || expectedTotal);
         const finalChange =
@@ -123,16 +128,17 @@ export const useMenuCheckout = (cart: CartItem[]) => {
           cashTendered,
           changeDue: finalChange,
         });
+
         emitCustomerNotification(
           'order_received',
           finalChange > 0
-            ? `Cash order ${finalCode} sent for ${tableNumber.trim()}. Pay KES ${cashTendered?.toLocaleString()} — waiter will bring KES ${finalChange.toLocaleString()} change.`
+            ? `Cash order ${finalCode} sent for ${tableNumber.trim()}. Pay KES ${cashTendered?.toLocaleString()}. Waiter will bring KES ${finalChange.toLocaleString()} change.`
             : `Cash order ${finalCode} sent to the bar for ${tableNumber.trim()}. Pay KES ${finalTotal.toLocaleString()} on delivery.`
         );
         emitStaffNotification(
           'admin',
           'admin_new_order',
-          `${tableNumber.trim()} • Cash order ${finalCode} (KES ${finalTotal.toLocaleString()})`
+          `${tableNumber.trim()} Cash order ${finalCode} (KES ${finalTotal.toLocaleString()})`
         );
         if (finalChange > 0) {
           emitStaffNotification(
@@ -153,6 +159,7 @@ export const useMenuCheckout = (cart: CartItem[]) => {
     const idempotencyKey = createIdempotencyKey();
     setSubmitting(true);
     setStkStatusMsg('Sending M-Pesa PIN prompt to your phone...');
+
     try {
       const response = await fetch(`${API_BASE_URL}/api/stk-push`, {
         method: 'POST',
@@ -162,14 +169,14 @@ export const useMenuCheckout = (cart: CartItem[]) => {
         },
         body: JSON.stringify({
           phone: phone.trim(),
-          amount: cartTotal,
+          amount: expectedTotal,
           cartItems,
           table: tableNumber.trim(),
           idempotencyKey,
         }),
       });
-
       const data = await response.json();
+
       if (!response.ok || String(data.ResponseCode) !== '0' || !data.CheckoutRequestID) {
         const reason =
           data?.details?.errorMessage ||
@@ -189,10 +196,10 @@ export const useMenuCheckout = (cart: CartItem[]) => {
       setStkStatusMsg('Prompt sent! Enter your M-Pesa PIN on your phone to confirm payment...');
       emitCustomerNotification(
         'mpesa_stk_sent',
-        `Check ${phone.trim()} and enter your M-Pesa PIN for KES ${cartTotal.toLocaleString()}.`
+        `Check ${phone.trim()} and enter your M-Pesa PIN for KES ${expectedTotal.toLocaleString()}.`
       );
-      let attempts = 0;
 
+      let attempts = 0;
       pollTimerRef.current = window.setInterval(async () => {
         attempts++;
         try {
@@ -235,9 +242,10 @@ export const useMenuCheckout = (cart: CartItem[]) => {
             inFlightRef.current = false;
             setSubmitting(false);
             setStkStatusMsg(null);
+
             if (confirmRes.ok) {
+              const finalTotal = confirmData.total || expectedTotal;
               const finalCode = confirmData.ticketCode || ticketCode;
-              const finalTotal = confirmData.total || cartTotal;
               setOrderSubmitted({
                 ticketCode: finalCode,
                 method: 'mpesa',
@@ -251,7 +259,7 @@ export const useMenuCheckout = (cart: CartItem[]) => {
               emitStaffNotification(
                 'admin',
                 'admin_new_order',
-                `${tableNumber.trim()} • M-Pesa order ${finalCode} (KES ${Number(finalTotal).toLocaleString()})`
+                `${tableNumber.trim()} M-Pesa order ${finalCode} (KES ${Number(finalTotal).toLocaleString()})`
               );
             } else {
               const errMsg = confirmData?.error || 'Could not save verified order.';

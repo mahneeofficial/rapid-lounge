@@ -5,6 +5,7 @@ import { OrderSuccessCard } from './OrderSuccessCard';
 import { GroupSplitPay, type GroupPayState } from '../payments/GroupSplitPay';
 import { CheckoutExtrasPanel } from '../payments/CheckoutExtrasPanel';
 import { SettleTabPanel } from '../payments/SettleTabPanel';
+import { MpesaWaitingAnimation } from '../ui/MpesaWaitingAnimation';
 
 interface MenuOrderSidebarProps {
   cart: CartItem[];
@@ -77,8 +78,8 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
   };
 
   const handleManualTillSubmit = async (receiptCode: string) => {
-    setManualTillError(null);
     try {
+      setManualTillError(null);
       const res = await fetch(`${API_BASE_URL}/api/orders/manual-till`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -169,7 +170,7 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
 
         {qrTableDetected && !c.orderSubmitted && (
           <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-2 flex items-center justify-between text-[11px] font-mono">
-            <span className="text-emerald-400 font-bold">📍 QR Table: {qrTableDetected}</span>
+            <span className="text-emerald-400 font-bold">QR Table: {qrTableDetected}</span>
             <span className="text-emerald-300/80 text-[10px]">Auto-filled</span>
           </div>
         )}
@@ -418,7 +419,7 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
                         </p>
                       ) : liveChange > 0 ? (
                         <p className="text-[10px] font-mono font-bold text-emerald-400">
-                          💵 Waiter brings KES {liveChange.toLocaleString()} change
+                          Waiter brings KES {liveChange.toLocaleString()} change
                         </p>
                       ) : (
                         <p className="text-[10px] font-mono text-zinc-500">
@@ -428,10 +429,19 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
                     </div>
                   )}
 
-                  {c.stkStatusMsg && (
-                    <div className="bg-amber-500/10 border border-amber-500/40 text-amber-300 text-[11px] font-bold p-2.5 rounded-xl">
-                      {c.stkStatusMsg}
-                    </div>
+                  {c.submitting && c.paymentMethod === 'mpesa' ? (
+                    <MpesaWaitingAnimation
+                      compact
+                      amount={effectiveTotal}
+                      tillNumber="1815773"
+                      statusText={c.stkStatusMsg || 'Sending M-Pesa PIN prompt...'}
+                    />
+                  ) : (
+                    c.stkStatusMsg && (
+                      <div className="bg-amber-500/10 border border-amber-500/40 text-amber-300 text-[11px] font-bold p-2.5 rounded-xl">
+                        {c.stkStatusMsg}
+                      </div>
+                    )
                   )}
 
                   {c.submitError && (
@@ -454,10 +464,10 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
                         ? 'Sending to Bar...'
                         : 'Waiting for M-Pesa PIN...'
                       : c.paymentMethod === 'cash'
-                      ? liveChange > 0
-                        ? `Order Cash (${c.cashTendered?.toLocaleString()} • Change ${liveChange.toLocaleString()})`
-                        : `Order Now — Pay KES ${effectiveTotal.toLocaleString()} Cash`
-                      : `Pay KES ${effectiveTotal.toLocaleString()} via M-Pesa`}
+                        ? liveChange > 0
+                          ? `Order Cash (${c.cashTendered?.toLocaleString()} • Change ${liveChange.toLocaleString()})`
+                          : `Order Now — Pay KES ${effectiveTotal.toLocaleString()} Cash`
+                        : `Pay KES ${effectiveTotal.toLocaleString()} via M-Pesa`}
                   </button>
                 </>
               )}

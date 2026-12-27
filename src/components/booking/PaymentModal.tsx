@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { GroupSplitPay, type GroupPayState } from '../payments/GroupSplitPay';
 import { CheckoutExtrasPanel } from '../payments/CheckoutExtrasPanel';
+import { MpesaWaitingAnimation } from '../ui/MpesaWaitingAnimation';
 
 interface PaymentModalProps {
   resPhone: string;
@@ -252,15 +253,12 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         )}
 
         {paymentStep === 'processing' && (
-          <div className="py-8 space-y-6">
-            <div className="w-16 h-16 border-4 border-amber-500 border-t-transparent rounded-full animate-spin mx-auto" />
-            <div className="space-y-2">
-              <h4 className="text-lg font-bold text-white">Waiting for M-Pesa PIN Entry...</h4>
-              <p className="text-xs text-zinc-400">
-                Check your handset screen for the STK Push prompt to Till{' '}
-                <span className="text-amber-400 font-semibold">1815773</span>.
-              </p>
-            </div>
+          <div className="py-2">
+            <MpesaWaitingAnimation
+              amount={effectiveTotal}
+              tillNumber="1815773"
+              statusText="Waiting for M-Pesa PIN Entry..."
+            />
           </div>
         )}
 
