@@ -31,13 +31,24 @@ const NotFound404 = lazy(() =>
 const SECRET_ADMIN_HASH = '#rl-portal-v829';
 const SECRET_WAITER_HASH = '#rl-floor-ops-v901';
 const THEME_STORAGE_KEY = 'rl_theme_mode';
+const CART_STORAGE_KEY = 'rl_guest_cart';
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
+const VENUE_PHONE = String(import.meta.env.VITE_VENUE_PHONE || '254788652156').replace(/\D/g, '');
 
 export type ThemeMode = 'dark' | 'light' | 'system';
 
 export default function App() {
   const [vibeStatus, setVibeStatus] = useState('🔥 Packed & Lit - Doors Open!');
   const [activeTab, setActiveTab] = useState<'home' | 'menu' | 'events' | 'vip'>('home');
-  const [cart, setCart] = useState<CartItem[]>([]);
+  const [cart, setCart] = useState<CartItem[]>(() => {
+    try {
+      const saved = localStorage.getItem(CART_STORAGE_KEY);
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
 
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
     try {
@@ -56,6 +67,20 @@ export default function App() {
   const [showLiveModal, setShowLiveModal] = useState(false);
   const [legalType, setLegalType] = useState<'privacy' | 'terms' | null>(null);
   const [is404, setIs404] = useState(false);
+
+  // Persist guest cart across refreshes / app switches
+  useEffect(() => {
+    try {
+      localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [cart]);
+
+  // Silently wake up backend (Render free tier) while guest browses
+  useEffect(() => {
+    fetch(`${API_BASE_URL}/healthz`, { method: 'GET', cache: 'no-store' }).catch(() => {});
+  }, []);
 
   // Sync themeMode with system preference
   useEffect(() => {
@@ -232,10 +257,10 @@ export default function App() {
       </button>
 
       {/* Draggable Rapid AI Concierge */}
-      <RapidAiWidget venuePhone="254788652156" />
+      <RapidAiWidget venuePhone={VENUE_PHONE} />
 
-      {/* Floating WhatsApp Quick-Order / Call Waiter Button (Test Number: 0788652156) */}
-      <WhatsAppHelpButton venuePhone="254788652156" />
+      {/* Floating WhatsApp Quick-Order / Call Waiter Button */}
+      <WhatsAppHelpButton venuePhone={VENUE_PHONE} />
 
       {/* Smart PWA Install Banner (Android / Desktop 1-Tap + iOS 2-Step Guide) */}
       <InstallAppBanner />
