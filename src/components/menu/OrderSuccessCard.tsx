@@ -33,6 +33,11 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
 }) => {
   const [live, setLive] = useState<LiveOrderStatus | null>(null);
   const [liveTime, setLiveTime] = useState(new Date().toLocaleTimeString());
+  const [rating, setRating] = useState<number>(0);
+  const [comment, setComment] = useState('');
+  const [sendingFeedback, setSendingFeedback] = useState(false);
+  const [feedbackSent, setFeedbackSent] = useState(false);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
 
   useEffect(() => {
     const clock = setInterval(() => {
@@ -71,6 +76,30 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
 
   const currentStep = getStepIndex(live?.status || '', live?.claimed_by || null);
   const isDelivered = currentStep === 3;
+
+  const handleSubmitFeedback = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (rating === 0 || sendingFeedback) return;
+    setSendingFeedback(true);
+    setFeedbackError(null);
+    const note = comment.trim() || 'No extra comment.';
+    const waiterNote = live?.claimed_by ? ` (Waiter: ${live.claimed_by})` : '';
+    const { error } = await supabase.from('staff_issues').insert([
+      {
+        staff_name: `Guest @ ${orderSubmitted.table}`,
+        category: 'Guest Feedback',
+        message: `[GUEST RATING ${rating}/5] Order ${orderSubmitted.ticketCode}${waiterNote}: ${note}`,
+        status: 'Open',
+      },
+    ]);
+    setSendingFeedback(false);
+    if (error) {
+      setFeedbackError('Could not send feedback right now. Please try again.');
+      return;
+    }
+    setFeedbackSent(true);
+    setComment('');
+  };
 
   return (
     <div
@@ -156,6 +185,58 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
             ? `Waiter ${live.claimed_by} is bringing your order`
             : live?.status || 'Awaiting Bartender confirmation...'}
         </p>
+      </div>
+
+      {/* Optional Kilimall-Style Rating & Feedback Box */}
+      <div className="relative bg-zinc-900/80 border border-zinc-800 rounded-xl p-3 space-y-2.5 text-left">
+        <p className="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-400 text-center">
+          Rate Your Service (Optional)
+        </p>
+        {feedbackSent ? (
+          <p className="text-xs font-bold text-emerald-400 text-center py-1">
+            Asante! Your feedback was sent to the Manager.
+          </p>
+        ) : (
+          <form onSubmit={handleSubmitFeedback} className="space-y-2">
+            <div className="flex justify-center gap-1.5">
+              {[1, 2, 3, 4, 5].map((star) => (
+                <button
+                  key={star}
+                  type="button"
+                  onClick={() => setRating(star)}
+                  aria-label={`Rate ${star} out of 5 stars`}
+                  className={`text-xl leading-none transition transform hover:scale-110 ${
+                    star <= rating ? 'text-amber-400' : 'text-zinc-600'
+                  }`}
+                >
+                  ★
+                </button>
+              ))}
+            </div>
+            {rating > 0 && (
+              <>
+                <textarea
+                  rows={2}
+                  maxLength={240}
+                  placeholder="Compliment a waiter or share a quick suggestion..."
+                  value={comment}
+                  onChange={(e) => setComment(e.target.value)}
+                  className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-2 text-[11px] text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500 resize-none"
+                />
+                {feedbackError && (
+                  <p className="text-[10px] text-red-400 font-bold text-center">{feedbackError}</p>
+                )}
+                <button
+                  type="submit"
+                  disabled={sendingFeedback}
+                  className="w-full bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-black font-bold py-2 rounded-lg text-[11px] transition"
+                >
+                  {sendingFeedback ? 'Sending...' : 'Send Feedback to Manager'}
+                </button>
+              </>
+            )}
+          </form>
+        )}
       </div>
 
       <button

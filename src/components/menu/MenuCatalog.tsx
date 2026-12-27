@@ -85,17 +85,18 @@ export const MenuCatalog: React.FC<MenuCatalogProps> = ({
               key={item.id}
               className="bg-zinc-900 border border-zinc-800 rounded-3xl overflow-hidden flex flex-col justify-between shadow-lg hover:border-amber-500/40 transition"
             >
-              <div className="w-full h-56 sm:h-64 bg-zinc-950 relative overflow-hidden flex items-center justify-center border-b border-zinc-800/80">
+              <div className="w-full h-72 sm:h-80 bg-zinc-950 relative overflow-hidden flex items-center justify-center border-b border-zinc-800/80">
                 {item.image_url ? (
                   <img
                     src={item.image_url}
                     alt={item.name}
-                    className="w-full h-full object-cover hover:scale-105 transition duration-300"
+                    loading="lazy"
+                    className="w-full h-full object-cover hover:scale-105 transition duration-500"
                   />
                 ) : (
-                  <span className="text-5xl">🍹</span>
+                  <span className="text-6xl">🍹</span>
                 )}
-                <span className="absolute top-3 left-3 text-[10px] uppercase tracking-widest bg-black/75 border border-white/10 text-zinc-200 px-2.5 py-1 rounded-full font-mono">
+                <span className="absolute top-3 left-3 text-[10px] uppercase tracking-widest bg-black/75 border border-white/10 text-zinc-200 px-3 py-1 rounded-full font-mono font-bold backdrop-blur-sm">
                   {item.category}
                 </span>
               </div>

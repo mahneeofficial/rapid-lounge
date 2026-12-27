@@ -82,11 +82,11 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
     return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
   };
 
-  const callWaiterMsg = tableInput.trim()
-    ? `Hello Rapid Lounge Voi! I am at table/room ${tableInput.trim()} and would like a waiter to assist me.`
-    : `Hello Rapid Lounge Voi! I am currently inside the lounge and need a waiter at my table.`;
+  const askManagerMsg = tableInput.trim()
+    ? `Hello Rapid Lounge Voi Manager! I am at table/room ${tableInput.trim()} and would like assistance.`
+    : `Hello Rapid Lounge Voi Manager! I have a question or need assistance.`;
 
-  const bookVipMsg = `Hello Rapid Lounge Voi! I would like to book a VIP booth or overnight room.`;
+  const bookVipMsg = `Hello Rapid Lounge Voi Manager! I would like to book a VIP booth or overnight room.`;
 
   const stylePos = posPct
     ? { left: `${posPct.xPct}vw`, top: `${posPct.yPct}vh`, right: 'auto', bottom: 'auto' }
@@ -102,13 +102,13 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
         <div className="w-72 bg-zinc-900 border border-zinc-800 rounded-2xl p-4 shadow-2xl space-y-3">
           <div className="flex justify-between items-center border-b border-zinc-800 pb-2">
             <h4 className="text-xs font-bold text-white uppercase tracking-wider">
-              💬 Rapid Lounge Help
+              💬 Ask Manager
             </h4>
             <button
               type="button"
               onClick={() => setOpen(false)}
               className="text-zinc-400 hover:text-white text-xs px-1"
-              aria-label="Close help menu"
+              aria-label="Close manager menu"
             >
               ✕
             </button>
@@ -124,13 +124,13 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
 
           <div className="space-y-2">
             <a
-              href={buildWhatsAppUrl(callWaiterMsg)}
+              href={buildWhatsAppUrl(askManagerMsg)}
               target="_blank"
               rel="noopener noreferrer"
               onClick={() => setOpen(false)}
               className="w-full flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-600 text-black font-bold py-2.5 rounded-xl text-xs transition"
             >
-              <span>🛎️</span> Call Waiter on WhatsApp
+              <span>💬</span> Message Manager on WhatsApp
             </a>
 
             <a
@@ -151,11 +151,11 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        aria-label="Call waiter or book on WhatsApp (drag to move)"
+        aria-label="Ask Manager on WhatsApp (drag to move)"
         className="flex items-center gap-2 px-4 py-3 rounded-full bg-emerald-500 hover:bg-emerald-600 text-black font-extrabold text-xs shadow-xl shadow-emerald-500/20 transition cursor-grab active:cursor-grabbing select-none"
       >
         <span className="text-base leading-none">💬</span>
-        <span className="hidden sm:inline">{open ? 'Close' : 'Help / Call Waiter'}</span>
+        <span className="hidden sm:inline">{open ? 'Close' : 'Ask Manager'}</span>
       </button>
     </div>
   );
