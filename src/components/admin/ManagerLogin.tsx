@@ -89,6 +89,14 @@ export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) =>
     await submitLogin(totpCode);
   };
 
+  const handleTotpChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const next = e.target.value.replace(/\D/g, '').slice(0, 6);
+    setTotpCode(next);
+    if (next.length === 6 && !loading) {
+      submitLogin(next);
+    }
+  };
+
   return (
     <div className="p-8 max-w-md mx-auto my-auto w-full text-center space-y-6">
       <div className="w-16 h-16 bg-amber-500/10 border border-amber-500/30 rounded-2xl flex items-center justify-center mx-auto text-amber-500 text-2xl font-bold">
@@ -153,18 +161,19 @@ export const ManagerLogin: React.FC<ManagerLoginProps> = ({ onLoginSuccess }) =>
           <div className="space-y-1">
             <h4 className="text-lg font-bold text-white">Two-Factor Authentication (2FA)</h4>
             <p className="text-xs text-zinc-400">
-              Open Google Authenticator / Authy and enter the 6-digit code.
+              Open Google Authenticator / Authy and enter the 6-digit code (auto-verifies).
             </p>
           </div>
 
           <input
             type="text"
+            autoFocus
             inputMode="numeric"
             autoComplete="one-time-code"
             maxLength={6}
             placeholder="123456"
             value={totpCode}
-            onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
+            onChange={handleTotpChange}
             className="w-full text-center tracking-[0.35em] text-xl font-mono bg-zinc-950 border border-amber-500/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500"
           />
 

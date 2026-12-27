@@ -1,19 +1,31 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { Navbar } from './components/Navbar';
 import { Hero } from './components/Hero';
 import { MenuSection } from './components/MenuSection';
 import { EventsSection } from './components/EventsSection';
 import { VipBooking } from './components/VipBooking';
-import { ManagerModal } from './components/ManagerModal';
-import { WaiterApp } from './components/waiter/WaiterApp';
-import { LiveStreamModal } from './components/LiveStreamModal';
-import { LegalModal } from './components/LegalModal';
-import { NotFound404 } from './components/admin/NotFound404';
 import { CookieBanner } from './components/ui/CookieBanner';
 import { Footer } from './components/ui/Footer';
 import { WhatsAppHelpButton } from './components/ui/WhatsAppHelpButton';
 import { RapidAiWidget } from './components/ai/RapidAiWidget';
 import type { CartItem } from './components/menu/types';
+
+// Lazy-load heavy portals & secondary modals to reduce initial bundle size
+const ManagerModal = lazy(() =>
+  import('./components/ManagerModal').then((m) => ({ default: m.ManagerModal }))
+);
+const WaiterApp = lazy(() =>
+  import('./components/waiter/WaiterApp').then((m) => ({ default: m.WaiterApp }))
+);
+const LiveStreamModal = lazy(() =>
+  import('./components/LiveStreamModal').then((m) => ({ default: m.LiveStreamModal }))
+);
+const LegalModal = lazy(() =>
+  import('./components/LegalModal').then((m) => ({ default: m.LegalModal }))
+);
+const NotFound404 = lazy(() =>
+  import('./components/admin/NotFound404').then((m) => ({ default: m.NotFound404 }))
+);
 
 const SECRET_ADMIN_HASH = '#rl-portal-v829';
 const SECRET_WAITER_HASH = '#rl-floor-ops-v901';
@@ -163,13 +175,15 @@ export default function App() {
 
         <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
           {is404 ? (
-            <NotFound404
-              onBackHome={() => {
-                window.location.hash = '';
-                setIs404(false);
-                setActiveTab('home');
-              }}
-            />
+            <Suspense fallback={null}>
+              <NotFound404
+                onBackHome={() => {
+                  window.location.hash = '';
+                  setIs404(false);
+                  setActiveTab('home');
+                }}
+              />
+            </Suspense>
           ) : (
             <>
               {activeTab === 'home' && <Hero setActiveTab={handleSetActiveTab} />}
@@ -225,30 +239,40 @@ export default function App() {
       {/* Compliance Cookie Banner */}
       <CookieBanner />
 
-      {/* Modals & Portals */}
-      <ManagerModal
-        showManagerModal={showManagerModal}
-        setShowManagerModal={setShowManagerModal}
-        setVibeStatus={setVibeStatus}
-      />
+      {/* Lazy-Loaded Modals & Portals */}
+      <Suspense fallback={null}>
+        {showManagerModal && (
+          <ManagerModal
+            showManagerModal={showManagerModal}
+            setShowManagerModal={setShowManagerModal}
+            setVibeStatus={setVibeStatus}
+          />
+        )}
 
-      <WaiterApp
-        isOpen={showWaiterApp}
-        onClose={() => {
-          window.location.hash = '';
-          setShowWaiterApp(false);
-        }}
-      />
+        {showWaiterApp && (
+          <WaiterApp
+            isOpen={showWaiterApp}
+            onClose={() => {
+              window.location.hash = '';
+              setShowWaiterApp(false);
+            }}
+          />
+        )}
 
-      <LiveStreamModal
-        isOpen={showLiveModal}
-        onClose={() => setShowLiveModal(false)}
-      />
+        {showLiveModal && (
+          <LiveStreamModal
+            isOpen={showLiveModal}
+            onClose={() => setShowLiveModal(false)}
+          />
+        )}
 
-      <LegalModal
-        type={legalType}
-        onClose={() => setLegalType(null)}
-      />
+        {legalType && (
+          <LegalModal
+            type={legalType}
+            onClose={() => setLegalType(null)}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }
