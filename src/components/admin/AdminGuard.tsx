@@ -89,7 +89,9 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
         setShowPassword(false);
         setTotpCode('');
         setErrorMsg(data?.error || 'Invalid admin credentials. Access Denied.');
-        setErrorPageCode('403');
+        if (response.status === 403) {
+          setErrorPageCode('403');
+        }
         return;
       }
 
