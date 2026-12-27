@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import rapidAiLogo from '../../assets/Rapid AI.png';
+import rapidAiLogo from '../../assets/rapid-ai.webp';
 import { AI_POS_STORAGE_KEY } from './types';
 import { useRapidAi, type AiLanguage } from './useRapidAi';
 import { AiHistoryDrawer } from './AiHistoryDrawer';
