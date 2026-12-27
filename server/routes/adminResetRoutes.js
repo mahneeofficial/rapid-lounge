@@ -31,6 +31,38 @@ const buildResetEmailHtml = (code) => `<!doctype html>
   </body>
 </html>`;
 
+const buildPasswordChangedEmailHtml = (ip, timestamp) => `<!doctype html>
+<html>
+  <body style="margin:0;padding:24px;background:#09090b;font-family:Arial,Helvetica,sans-serif;color:#f4f4f5;">
+    <div style="max-width:460px;margin:0 auto;background:#18181b;border:1px solid #27272a;border-radius:16px;padding:32px;text-align:center;">
+      <img src="${RESET_LOGO_URL}" alt="${BRAND_NAME}" style="width:64px;height:64px;border-radius:12px;object-fit:contain;margin-bottom:12px;" />
+      <h2 style="margin:0 0 8px;color:#10b981;font-size:20px;">Password Changed</h2>
+      <p style="margin:0 0 20px;color:#a1a1aa;font-size:13px;">${BRAND_NAME} Admin Security Alert</p>
+      <div style="background:#09090b;border:1px solid #27272a;border-radius:12px;padding:16px;text-align:left;font-size:12px;color:#d4d4d8;margin-bottom:20px;">
+        <p style="margin:0 0 6px;"><strong>Time (UTC):</strong> ${timestamp}</p>
+        <p style="margin:0;"><strong>IP Address:</strong> ${ip || 'Unknown'}</p>
+      </div>
+      <p style="margin:0 0 10px;color:#d4d4d8;font-size:12px;">All previous admin sessions have been signed out automatically.</p>
+      <p style="margin:0;color:#ef4444;font-size:11px;">If you did not make this change, reset your password immediately and review your audit logs.</p>
+    </div>
+  </body>
+</html>`;
+
+const sendResendEmail = async ({ to, subject, text, html }) => {
+  if (!RESEND_API_KEY) return;
+  await axios.post(
+    'https://api.resend.com/emails',
+    { from: RESET_FROM_EMAIL, to: [to], subject, text, html },
+    {
+      headers: {
+        Authorization: `Bearer ${RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      timeout: 8000,
+    }
+  );
+};
+
 router.post('/api/admin/forgot-password', loginLimiter, async (req, res) => {
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
     return res.status(503).json({ error: 'Server auth storage is not configured.' });
@@ -64,23 +96,12 @@ router.post('/api/admin/forgot-password', loginLimiter, async (req, res) => {
       { headers: sbHeaders(), timeout: 8000 }
     );
 
-    await axios.post(
-      'https://api.resend.com/emails',
-      {
-        from: RESET_FROM_EMAIL,
-        to: [admin.email],
-        subject: `${BRAND_NAME} — Admin Password Reset Code`,
-        text: `Your 6-digit password reset code is: ${code}\n\nThis code expires in 10 minutes. If you did not request this, ignore this email.`,
-        html: buildResetEmailHtml(code),
-      },
-      {
-        headers: {
-          Authorization: `Bearer ${RESEND_API_KEY}`,
-          'Content-Type': 'application/json',
-        },
-        timeout: 8000,
-      }
-    );
+    await sendResendEmail({
+      to: admin.email,
+      subject: `${BRAND_NAME} — Admin Password Reset Code`,
+      text: `Your 6-digit password reset code is: ${code}\n\nThis code expires in 10 minutes. If you did not request this, ignore this email.`,
+      html: buildResetEmailHtml(code),
+    });
 
     pushAuditLog({
       event: 'ADMIN_RESET_CODE_SENT',
@@ -117,7 +138,7 @@ router.post('/api/admin/reset-password', loginLimiter, async (req, res) => {
 
   try {
     const { data: adminRows } = await axios.get(
-      `${SUPABASE_URL}/rest/v1/admin_users?email=eq.${encodeURIComponent(email)}&select=id,username,token_version&limit=1`,
+      `${SUPABASE_URL}/rest/v1/admin_users?email=eq.${encodeURIComponent(email)}&select=id,username,email,token_version&limit=1`,
       { headers: sbHeaders(), timeout: 8000 }
     );
     const admin = Array.isArray(adminRows) ? adminRows[0] : null;
@@ -148,8 +169,18 @@ router.post('/api/admin/reset-password', loginLimiter, async (req, res) => {
       { headers: sbHeaders(), timeout: 8000 }
     );
 
+    const timestamp = new Date().toISOString();
     clearLockout(lockKey);
-    pushAuditLog({ event: 'ADMIN_PASSWORD_RESET_OK', name: admin.username, role: 'admin', ip: req.ip, timestamp: new Date().toISOString() });
+    pushAuditLog({ event: 'ADMIN_PASSWORD_RESET_OK', name: admin.username, role: 'admin', ip: req.ip, timestamp });
+
+    // Non-blocking security alert email
+    sendResendEmail({
+      to: admin.email || email,
+      subject: `${BRAND_NAME} — Admin Password Changed`,
+      text: `Your ${BRAND_NAME} admin password was changed at ${timestamp} from IP ${req.ip || 'Unknown'}. All previous sessions have been signed out.`,
+      html: buildPasswordChangedEmailHtml(req.ip, timestamp),
+    }).catch((err) => console.error('Reset Alert Email Error:', err.response?.data || err.message));
+
     return res.json({ ok: true, message: 'Password updated. All old sessions have been signed out.' });
   } catch (error) {
     console.error('Reset Password Error:', error.response?.data || error.message);

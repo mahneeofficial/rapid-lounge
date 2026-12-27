@@ -8,6 +8,24 @@ interface ForgotPasswordViewProps {
   onResetComplete: (email: string) => void;
 }
 
+const getPasswordStrength = (pw: string): { label: string; score: number; color: string } => {
+  if (!pw) return { label: '', score: 0, color: 'bg-zinc-800' };
+  let score = 0;
+  if (pw.length >= 8) score += 1;
+  if (/[A-Z]/.test(pw) && /[a-z]/.test(pw)) score += 1;
+  if (/\d/.test(pw)) score += 1;
+  if (/[^A-Za-z0-9]/.test(pw)) score += 1;
+  if (score <= 1) return { label: 'Weak', score: 1, color: 'bg-red-500' };
+  if (score <= 3) return { label: 'Fair', score: 2, color: 'bg-amber-500' };
+  return { label: 'Strong', score: 3, color: 'bg-emerald-500' };
+};
+
+const formatTimer = (sec: number): string => {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+};
+
 export const ForgotPasswordView: React.FC<ForgotPasswordViewProps> = ({
   apiBaseUrl,
   initialEmail = '',
@@ -18,9 +36,11 @@ export const ForgotPasswordView: React.FC<ForgotPasswordViewProps> = ({
   const [email, setEmail] = useState(initialEmail.includes('@') ? initialEmail : '');
   const [code, setCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [cooldown, setCooldown] = useState(0);
+  const [expirySec, setExpirySec] = useState(0);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
 
@@ -29,6 +49,12 @@ export const ForgotPasswordView: React.FC<ForgotPasswordViewProps> = ({
     const timer = setTimeout(() => setCooldown((c) => c - 1), 1000);
     return () => clearTimeout(timer);
   }, [cooldown]);
+
+  useEffect(() => {
+    if (step !== 'verify' || expirySec <= 0) return;
+    const timer = setTimeout(() => setExpirySec((s) => s - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [step, expirySec]);
 
   const sendCode = async () => {
     setError('');
@@ -54,7 +80,9 @@ export const ForgotPasswordView: React.FC<ForgotPasswordViewProps> = ({
       }
       setInfo(data?.message || 'If that email is registered, a 6-digit code has been sent.');
       setStep('verify');
+      setCode('');
       setCooldown(60);
+      setExpirySec(600);
     } catch {
       setLoading(false);
       setError('Connection error reaching authentication server.');
@@ -75,8 +103,16 @@ export const ForgotPasswordView: React.FC<ForgotPasswordViewProps> = ({
       setError('Enter the 6-digit code from your email.');
       return;
     }
+    if (expirySec <= 0) {
+      setError('This code has expired. Tap Resend Code for a new one.');
+      return;
+    }
     if (newPassword.trim().length < 8) {
       setError('New password must be at least 8 characters.');
+      return;
+    }
+    if (newPassword.trim() !== confirmPassword.trim()) {
+      setError('Passwords do not match.');
       return;
     }
 
@@ -103,6 +139,8 @@ export const ForgotPasswordView: React.FC<ForgotPasswordViewProps> = ({
       setError('Connection error reaching authentication server.');
     }
   };
+
+  const strength = getPasswordStrength(newPassword);
 
   return step === 'email' ? (
     <form onSubmit={handleRequestSubmit} className="space-y-4 text-left">
@@ -146,10 +184,30 @@ export const ForgotPasswordView: React.FC<ForgotPasswordViewProps> = ({
       </div>
     </form>
   ) : (
-    <form onSubmit={handleResetSubmit} className="space-y-4 text-left">
-      <div className="text-center pb-1">
+    <form onSubmit={handleResetSubmit} className="space-y-3.5 text-left">
+      <div className="text-center pb-1 space-y-1">
         <h4 className="text-lg font-bold text-white">Enter 6-Digit Code</h4>
-        <p className="text-[11px] text-zinc-400">Check your inbox for a code expiring in 10 minutes.</p>
+        <div className="flex items-center justify-center gap-2 text-[11px] text-zinc-400">
+          <span className="truncate max-w-[200px]">{email.trim().toLowerCase()}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setStep('email');
+              setError('');
+              setInfo('');
+            }}
+            className="text-amber-400 hover:text-amber-300 font-semibold shrink-0"
+          >
+            Edit email
+          </button>
+        </div>
+        <p
+          className={`text-[11px] font-mono font-bold ${
+            expirySec > 60 ? 'text-amber-400' : 'text-red-400'
+          }`}
+        >
+          {expirySec > 0 ? `Code expires in ${formatTimer(expirySec)}` : 'Code expired — resend below'}
+        </p>
       </div>
 
       {info && <p className="text-[11px] text-emerald-400 font-semibold text-center">{info}</p>}
@@ -163,10 +221,17 @@ export const ForgotPasswordView: React.FC<ForgotPasswordViewProps> = ({
         placeholder="123456"
         value={code}
         onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+        onPaste={(e) => {
+          const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
+          if (pasted) {
+            e.preventDefault();
+            setCode(pasted);
+          }
+        }}
         className="w-full text-center tracking-[0.35em] text-xl font-mono bg-zinc-950 border border-amber-500/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500"
       />
 
-      <div className="space-y-1">
+      <div className="space-y-1.5">
         <label className="text-xs text-zinc-400 font-semibold">New Manager Password:</label>
         <div className="relative flex items-center">
           <input
@@ -186,6 +251,33 @@ export const ForgotPasswordView: React.FC<ForgotPasswordViewProps> = ({
             {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
           </button>
         </div>
+        {newPassword && (
+          <div className="flex items-center gap-2 pt-0.5">
+            <div className="flex-1 grid grid-cols-3 gap-1">
+              {[1, 2, 3].map((bar) => (
+                <div
+                  key={bar}
+                  className={`h-1 rounded-full transition-colors ${
+                    strength.score >= bar ? strength.color : 'bg-zinc-800'
+                  }`}
+                />
+              ))}
+            </div>
+            <span className="text-[10px] font-mono text-zinc-400">{strength.label}</span>
+          </div>
+        )}
+      </div>
+
+      <div className="space-y-1">
+        <label className="text-xs text-zinc-400 font-semibold">Confirm New Password:</label>
+        <input
+          type={showPassword ? 'text' : 'password'}
+          autoComplete="new-password"
+          placeholder="Re-enter new password..."
+          value={confirmPassword}
+          onChange={(e) => setConfirmPassword(e.target.value)}
+          className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500"
+        />
       </div>
 
       {error && <p className="text-xs text-red-400 font-semibold text-center">{error}</p>}
