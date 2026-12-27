@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   NOTIFICATION_DEFAULTS,
   type CustomerNotificationItem,
+  type NotificationRole,
 } from './notificationCatalog';
 import {
   SOUND_PRESETS,
@@ -13,8 +14,13 @@ import {
   type SoundPresetId,
 } from '../../utils/notificationSounds';
 
-const STORAGE_KEY = 'rl_guest_notifications_v1';
-const ENABLED_KEY = 'rl_guest_notify_enabled_v1';
+type AlertMode = 'sound' | 'vibrate' | 'mute';
+
+interface NotificationBellProps {
+  role?: NotificationRole;
+  title?: string;
+}
+
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 
 const urlBase64ToUint8Array = (base64String: string): Uint8Array<ArrayBuffer> => {
@@ -29,13 +35,48 @@ const urlBase64ToUint8Array = (base64String: string): Uint8Array<ArrayBuffer> =>
   return outputArray;
 };
 
-export const NotificationBell: React.FC = () => {
+const formatDateTime = (iso: string): string => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const datePart = d.toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+  const timePart = d.toLocaleTimeString(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  return `${datePart} • ${timePart}`;
+};
+
+const triggerVibrate = () => {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([160, 80, 160]);
+    }
+  } catch {
+    // Ignore unsupported vibration API
+  }
+};
+
+export const NotificationBell: React.FC<NotificationBellProps> = ({
+  role = 'customer',
+  title = 'Notifications',
+}) => {
+  const storageKey =
+    role === 'customer' ? 'rl_guest_notifications_v1' : `rl_${role}_notifications_v1`;
+  const enabledKey =
+    role === 'customer' ? 'rl_guest_notify_enabled_v1' : `rl_${role}_notify_enabled_v1`;
+  const modeKey =
+    role === 'customer' ? 'rl_guest_alert_mode_v1' : `rl_${role}_alert_mode_v1`;
+
   const [open, setOpen] = useState(false);
   const [toast, setToast] = useState<CustomerNotificationItem | null>(null);
   const [pushStatus, setPushStatus] = useState<string>('');
   const [items, setItems] = useState<CustomerNotificationItem[]>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
+      const saved = localStorage.getItem(storageKey);
       return saved ? (JSON.parse(saved) as CustomerNotificationItem[]) : [];
     } catch {
       return [];
@@ -43,13 +84,21 @@ export const NotificationBell: React.FC = () => {
   });
   const [alertsEnabled, setAlertsEnabled] = useState<boolean>(() => {
     try {
-      const saved = localStorage.getItem(ENABLED_KEY);
+      const saved = localStorage.getItem(enabledKey);
       return saved === null ? true : saved === 'true';
     } catch {
       return true;
     }
   });
-  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => getSavedSoundEnabled());
+  const [alertMode, setAlertMode] = useState<AlertMode>(() => {
+    try {
+      const saved = localStorage.getItem(modeKey);
+      if (saved === 'sound' || saved === 'vibrate' || saved === 'mute') return saved;
+      return getSavedSoundEnabled() ? 'sound' : 'mute';
+    } catch {
+      return 'sound';
+    }
+  });
   const [soundPreset, setSoundPreset] = useState<SoundPresetId>(() => getSavedSoundPreset());
   const [permState, setPermState] = useState<NotificationPermission | 'unsupported'>(() =>
     typeof window !== 'undefined' && 'Notification' in window
@@ -58,25 +107,32 @@ export const NotificationBell: React.FC = () => {
   );
 
   const alertsEnabledRef = useRef(alertsEnabled);
-  const soundEnabledRef = useRef(soundEnabled);
+  const alertModeRef = useRef(alertMode);
   const soundPresetRef = useRef(soundPreset);
+  const roleRef = useRef(role);
   alertsEnabledRef.current = alertsEnabled;
-  soundEnabledRef.current = soundEnabled;
+  alertModeRef.current = alertMode;
   soundPresetRef.current = soundPreset;
+  roleRef.current = role;
 
   const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     try {
-      localStorage.setItem(ENABLED_KEY, String(alertsEnabled));
+      localStorage.setItem(enabledKey, String(alertsEnabled));
     } catch {
       // Ignore storage errors
     }
-  }, [alertsEnabled]);
+  }, [alertsEnabled, enabledKey]);
 
   useEffect(() => {
-    saveSoundEnabled(soundEnabled);
-  }, [soundEnabled]);
+    saveSoundEnabled(alertMode === 'sound');
+    try {
+      localStorage.setItem(modeKey, alertMode);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [alertMode, modeKey]);
 
   useEffect(() => {
     saveSoundPreset(soundPreset);
@@ -84,23 +140,28 @@ export const NotificationBell: React.FC = () => {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(items.slice(0, 40)));
+      localStorage.setItem(storageKey, JSON.stringify(items.slice(0, 40)));
     } catch {
       // Ignore storage errors
     }
-  }, [items]);
+  }, [items, storageKey]);
 
   useEffect(() => {
     const onNotify = (e: Event) => {
       const item = (e as CustomEvent<CustomerNotificationItem>).detail;
       if (!item || !alertsEnabledRef.current) return;
 
+      const targetRole = item.role || 'customer';
+      if (targetRole !== roleRef.current) return;
+
       setItems((prev) => [item, ...prev].slice(0, 40));
       setToast(item);
       setTimeout(() => setToast((t) => (t?.id === item.id ? null : t)), 5000);
 
-      if (soundEnabledRef.current) {
+      if (alertModeRef.current === 'sound') {
         playNotificationSound(soundPresetRef.current);
+      } else if (alertModeRef.current === 'vibrate') {
+        triggerVibrate();
       }
 
       if (
@@ -163,14 +224,10 @@ export const NotificationBell: React.FC = () => {
       const subRes = await fetch(`${API_BASE_URL}/api/push/subscribe`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ subscription }),
+        body: JSON.stringify({ subscription, role }),
       });
 
-      if (subRes.ok) {
-        setPushStatus('Background alerts active!');
-      } else {
-        setPushStatus('Could not save push subscription.');
-      }
+      setPushStatus(subRes.ok ? 'Background alerts active!' : 'Could not save push subscription.');
     } catch {
       setPushStatus('Could not connect to push service.');
     }
@@ -215,20 +272,30 @@ export const NotificationBell: React.FC = () => {
   };
 
   const unreadCount = items.filter((i) => !i.read).length;
+  const markRead = (id: string) =>
+    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, read: true } : i)));
+  const deleteOne = (id: string) =>
+    setItems((prev) => prev.filter((i) => i.id !== id));
   const markAllRead = () => setItems((prev) => prev.map((i) => ({ ...i, read: true })));
   const clearAll = () => setItems([]);
+
+  const bellIcon = !alertsEnabled
+    ? '🔕'
+    : alertMode === 'sound'
+      ? '🔔'
+      : alertMode === 'vibrate'
+        ? '📳'
+        : '🔕';
 
   return (
     <div ref={panelRef} className="relative">
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        aria-label="Notifications"
+        aria-label={title}
         className="relative bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 p-2.5 rounded-xl text-zinc-200 transition flex items-center justify-center"
       >
-        <span className="text-sm leading-none">
-          {!alertsEnabled ? '🔕' : soundEnabled ? '🔔' : '🔕'}
-        </span>
+        <span className="text-sm leading-none">{bellIcon}</span>
         {alertsEnabled && unreadCount > 0 && (
           <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-black text-[10px] font-black flex items-center justify-center">
             {unreadCount > 9 ? '9+' : unreadCount}
@@ -240,14 +307,14 @@ export const NotificationBell: React.FC = () => {
         <div className="fixed sm:absolute right-3 sm:right-0 top-20 sm:top-12 w-[calc(100vw-1.5rem)] max-w-xs bg-zinc-950 border border-zinc-800 rounded-2xl shadow-2xl z-50 overflow-hidden">
           <div className="p-3 border-b border-zinc-800 space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-white">Notifications</span>
+              <span className="text-xs font-bold text-white">{title}</span>
               <div className="flex gap-2 text-[10px] font-bold">
                 <button
                   type="button"
                   onClick={markAllRead}
                   className="text-amber-400 hover:underline"
                 >
-                  Mark read
+                  Mark all read
                 </button>
                 <button
                   type="button"
@@ -259,33 +326,42 @@ export const NotificationBell: React.FC = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5 text-[10px] font-bold">
-              <button
-                type="button"
-                onClick={handleToggleAlerts}
-                className={`py-1.5 rounded-lg border transition ${
-                  alertsEnabled
-                    ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40'
-                    : 'bg-zinc-900 text-zinc-400 border-zinc-800'
-                }`}
-              >
-                {alertsEnabled ? 'Alerts: ON' : 'Alerts: OFF'}
-              </button>
-              <button
-                type="button"
-                disabled={!alertsEnabled}
-                onClick={() => setSoundEnabled((prev) => !prev)}
-                className={`py-1.5 rounded-lg border transition disabled:opacity-40 ${
-                  soundEnabled
-                    ? 'bg-amber-500/15 text-amber-400 border-amber-500/40'
-                    : 'bg-zinc-900 text-zinc-400 border-zinc-800'
-                }`}
-              >
-                {soundEnabled ? 'Sound: ON' : 'Sound: Muted'}
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={handleToggleAlerts}
+              className={`w-full py-1.5 rounded-lg border text-[10px] font-bold transition ${
+                alertsEnabled
+                  ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40'
+                  : 'bg-zinc-900 text-zinc-400 border-zinc-800'
+              }`}
+            >
+              {alertsEnabled ? 'Alerts: ON' : 'Alerts: OFF'}
+            </button>
 
-            {alertsEnabled && soundEnabled && (
+            {alertsEnabled && (
+              <div className="grid grid-cols-3 gap-1 text-[10px] font-bold">
+                {(['sound', 'vibrate', 'mute'] as AlertMode[]).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => {
+                      setAlertMode(mode);
+                      if (mode === 'sound') playNotificationSound(soundPreset);
+                      if (mode === 'vibrate') triggerVibrate();
+                    }}
+                    className={`py-1.5 rounded-lg border transition capitalize ${
+                      alertMode === mode
+                        ? 'bg-amber-500/15 text-amber-400 border-amber-500/40'
+                        : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-zinc-200'
+                    }`}
+                  >
+                    {mode === 'sound' ? '🔊 Sound' : mode === 'vibrate' ? '📳 Vibrate' : '🔇 Mute'}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {alertsEnabled && alertMode === 'sound' && (
               <div className="flex gap-1.5">
                 <select
                   value={soundPreset}
@@ -341,7 +417,7 @@ export const NotificationBell: React.FC = () => {
           <div className="max-h-72 overflow-y-auto divide-y divide-zinc-900">
             {items.length === 0 ? (
               <p className="p-5 text-center text-[11px] text-zinc-500">
-                No notifications yet. Live order, payment &amp; lounge alerts appear here.
+                No notifications yet. Live alerts with date &amp; time appear here.
               </p>
             ) : (
               items.map((item) => {
@@ -349,18 +425,30 @@ export const NotificationBell: React.FC = () => {
                 return (
                   <div
                     key={item.id}
-                    className={`p-3 flex gap-2.5 text-xs ${
-                      item.read ? 'opacity-70' : 'bg-zinc-900/40'
+                    onClick={() => !item.read && markRead(item.id)}
+                    className={`p-3 flex gap-2.5 text-xs transition ${
+                      item.read ? 'opacity-70' : 'bg-zinc-900/40 cursor-pointer hover:bg-zinc-900/70'
                     }`}
                   >
                     <span className="text-base leading-none shrink-0">{icon}</span>
-                    <div className="min-w-0 space-y-0.5">
+                    <div className="min-w-0 flex-1 space-y-0.5">
                       <p className="font-bold text-white truncate">{item.title}</p>
                       <p className="text-[11px] text-zinc-400 leading-snug">{item.message}</p>
-                      <p className="text-[9px] font-mono text-zinc-600">
-                        {new Date(item.createdAt).toLocaleTimeString()}
+                      <p className="text-[9px] font-mono text-zinc-500">
+                        {formatDateTime(item.createdAt)}
                       </p>
                     </div>
+                    <button
+                      type="button"
+                      aria-label="Delete notification"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        deleteOne(item.id);
+                      }}
+                      className="text-zinc-600 hover:text-red-400 text-[11px] leading-none self-start p-0.5"
+                    >
+                      ✕
+                    </button>
                   </div>
                 );
               })

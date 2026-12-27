@@ -1,3 +1,5 @@
+export type NotificationRole = 'customer' | 'waiter' | 'admin' | 'kitchen' | 'bar';
+
 export type CustomerNotificationKey =
   | 'mpesa_stk_sent'
   | 'payment_verified'
@@ -28,7 +30,25 @@ export type CustomerNotificationKey =
   | 'loyalty_points_earned'
   | 'kitchen_closing_soon'
   | 'lost_and_found_match'
-  | 'waiter_call_acknowledged';
+  | 'waiter_call_acknowledged'
+  // Admin / Manager
+  | 'admin_new_order'
+  | 'admin_vip_booking'
+  | 'admin_low_stock'
+  | 'admin_order_voided'
+  | 'admin_staff_issue'
+  | 'admin_security_alert'
+  | 'admin_z_report_reminder'
+  // Waiter
+  | 'waiter_order_assigned'
+  | 'waiter_cash_change'
+  | 'waiter_order_ready'
+  | 'waiter_table_call'
+  | 'waiter_shift_reminder'
+  // Kitchen / Bar
+  | 'station_new_ticket'
+  | 'station_order_voided'
+  | 'station_low_stock';
 
 export interface CustomerNotificationItem {
   id: string;
@@ -38,12 +58,14 @@ export interface CustomerNotificationItem {
   createdAt: string;
   read: boolean;
   tone: 'info' | 'success' | 'warning' | 'live';
+  role?: NotificationRole;
 }
 
 export const NOTIFICATION_DEFAULTS: Record<
   CustomerNotificationKey,
   { title: string; tone: 'info' | 'success' | 'warning' | 'live'; icon: string }
 > = {
+  // Customer
   mpesa_stk_sent: { title: 'M-Pesa PIN Prompt Sent', tone: 'info', icon: '📲' },
   payment_verified: { title: 'Payment Verified!', tone: 'success', icon: '✅' },
   payment_failed: { title: 'Payment Not Completed', tone: 'warning', icon: '⚠️' },
@@ -74,12 +96,31 @@ export const NOTIFICATION_DEFAULTS: Record<
   kitchen_closing_soon: { title: 'Kitchen Last Call', tone: 'warning', icon: '🍳' },
   lost_and_found_match: { title: 'Lost & Found Desk', tone: 'info', icon: '🔎' },
   waiter_call_acknowledged: { title: 'Waiter Heading to You', tone: 'success', icon: '🙋' },
+  // Admin / Manager
+  admin_new_order: { title: 'New Order Received', tone: 'info', icon: '🛒' },
+  admin_vip_booking: { title: 'New VIP / Room Booking', tone: 'success', icon: '👑' },
+  admin_low_stock: { title: 'Low Stock Warning', tone: 'warning', icon: '📦' },
+  admin_order_voided: { title: 'Order Voided', tone: 'warning', icon: '🚫' },
+  admin_staff_issue: { title: 'Staff Issue Submitted', tone: 'warning', icon: '📝' },
+  admin_security_alert: { title: 'Admin Security Alert', tone: 'warning', icon: '🛡️' },
+  admin_z_report_reminder: { title: 'Z-Report Reminder', tone: 'info', icon: '📊' },
+  // Waiter
+  waiter_order_assigned: { title: 'New Table Assigned', tone: 'info', icon: '🍽️' },
+  waiter_cash_change: { title: 'Bring Cash Change!', tone: 'warning', icon: '💵' },
+  waiter_order_ready: { title: 'Order Ready for Pickup', tone: 'success', icon: '✅' },
+  waiter_table_call: { title: 'Table Calling Waiter', tone: 'live', icon: '🙋' },
+  waiter_shift_reminder: { title: 'Shift Cash Handover', tone: 'info', icon: '🧾' },
+  // Kitchen / Bar
+  station_new_ticket: { title: 'New Prep Ticket', tone: 'live', icon: '🔥' },
+  station_order_voided: { title: 'Ticket Voided', tone: 'warning', icon: '🛑' },
+  station_low_stock: { title: 'Station Low Stock', tone: 'warning', icon: '⚠️' },
 };
 
 export function emitCustomerNotification(
   key: CustomerNotificationKey,
   message: string,
-  customTitle?: string
+  customTitle?: string,
+  role: NotificationRole = 'customer'
 ) {
   const meta = NOTIFICATION_DEFAULTS[key];
   const detail: CustomerNotificationItem = {
@@ -90,6 +131,16 @@ export function emitCustomerNotification(
     createdAt: new Date().toISOString(),
     read: false,
     tone: meta.tone,
+    role,
   };
   window.dispatchEvent(new CustomEvent<CustomerNotificationItem>('rl-notify', { detail }));
+}
+
+export function emitStaffNotification(
+  role: Exclude<NotificationRole, 'customer'>,
+  key: CustomerNotificationKey,
+  message: string,
+  customTitle?: string
+) {
+  emitCustomerNotification(key, message, customTitle, role);
 }
