@@ -3,6 +3,7 @@ import axios from 'axios';
 import { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, TILL_NUMBER, sbHeaders } from '../config.js';
 import { callbackResults, setCallbackResult, pushAuditLog, orderLimiter } from '../store.js';
 import { resolveVerifiedAmount } from '../middleware.js';
+import { sendPushNotifications } from './pushRoutes.js';
 
 const router = express.Router();
 const smallJson = express.json({ limit: '100kb' });
@@ -12,6 +13,12 @@ const MAX_ACTIVE_CASH_ORDERS_PER_PHONE = 2;
 const MAX_NOSHOWS_24H = 2;
 const cashCooldownByPhone = new Map();
 const cashCooldownByIp = new Map();
+
+function notifyStaffRoles(roles, payload) {
+  roles.forEach((targetRole) => {
+    sendPushNotifications({ ...payload, targetRole }).catch(() => {});
+  });
+}
 
 // Prune expired cooldown entries periodically
 setInterval(() => {
@@ -48,7 +55,6 @@ async function checkCashAbuseRules(normalizedPhone, ip) {
     return { blocked: true, status: 429, error: `Too many cash orders from this connection. Try again in ${secs}s.` };
   }
 
-  // Check Supabase for repeat No-Shows & too many active cash orders for this phone
   const last9 = normalizedPhone.slice(-9);
   if (last9.length >= 9) {
     const { data: recentOrders } = await axios.get(
@@ -180,6 +186,14 @@ router.post('/api/orders/cash', orderLimiter, smallJson, async (req, res) => {
     cashCooldownByPhone.set(normalizedPhone, Date.now() + CASH_COOLDOWN_MS);
     cashCooldownByIp.set(ip, Date.now() + CASH_COOLDOWN_MS);
     pushAuditLog({ event: 'ORDER_CASH_CREATED', ticketCode, total: verifiedTotal, phone: normalizedPhone, ip, timestamp: new Date().toISOString() });
+
+    notifyStaffRoles(['admin', 'waiter', 'bartender'], {
+      title: `🧾 New Cash Order — ${tableNumber}`,
+      body: `${ticketCode} • KES ${Number(verifiedTotal).toLocaleString()} (${customerName})`,
+      url: '/#waiter',
+      tag: `order-${ticketCode}`,
+    });
+
     res.json({ ok: true, ticketCode, total: verifiedTotal, data });
   } catch (error) {
     res.status(400).json({ error: error.response?.data?.message || error.message || 'Could not dispatch order.' });
@@ -219,6 +233,14 @@ router.post('/api/orders/confirm', orderLimiter, smallJson, async (req, res) => 
     );
     await markPaymentSaved(checkoutRequestId, payment, ticketCode);
     pushAuditLog({ event: 'ORDER_MPESA_CONFIRMED', ticketCode, total: payment.expectedAmount, receiptNumber: payment.receiptNumber, timestamp: new Date().toISOString() });
+
+    notifyStaffRoles(['admin', 'waiter', 'bartender'], {
+      title: `✅ Paid M-Pesa Order — ${tableNumber}`,
+      body: `${ticketCode} • KES ${Number(payment.expectedAmount).toLocaleString()} (${customerName})`,
+      url: '/#waiter',
+      tag: `order-${ticketCode}`,
+    });
+
     res.json({ ok: true, ticketCode, total: payment.expectedAmount });
   } catch (error) {
     res.status(500).json({ error: error.response?.data?.message || 'Could not save verified order.' });
@@ -238,17 +260,19 @@ router.post('/api/reservations/confirm', orderLimiter, smallJson, async (req, re
   const ticketCode = `RL-VIP-${Math.floor(100000 + Math.random() * 900000)}`;
   const receipt = payment.receiptNumber ? `[${payment.receiptNumber}]` : '';
   const b = req.body || {};
+  const customerName = String(b.customerName || '').trim().slice(0, 80);
+  const unitBooked = String(b.unitBooked || '').slice(0, 200);
 
   try {
     await axios.post(
       `${SUPABASE_URL}/rest/v1/reservations`,
       {
-        customer_name: String(b.customerName || '').trim().slice(0, 80),
+        customer_name: customerName,
         phone: String(b.phone || '').trim().slice(0, 20),
         date: String(b.date || '').slice(0, 20),
         time: String(b.time || '9:00 PM').slice(0, 10),
         guests: String(b.guests || '').slice(0, 60),
-        unit_booked: String(b.unitBooked || '').slice(0, 200),
+        unit_booked: unitBooked,
         total_amount: payment.expectedAmount,
         ticket_code: ticketCode,
         payment_status: `Verified KES ${payment.expectedAmount} ${receipt} via Till ${TILL_NUMBER}`,
@@ -259,6 +283,14 @@ router.post('/api/reservations/confirm', orderLimiter, smallJson, async (req, re
     );
     await markPaymentSaved(checkoutRequestId, payment, ticketCode);
     pushAuditLog({ event: 'RESERVATION_CONFIRMED', ticketCode, total: payment.expectedAmount, receiptNumber: payment.receiptNumber, timestamp: new Date().toISOString() });
+
+    notifyStaffRoles(['admin', 'waiter'], {
+      title: `👑 New VIP Booking — ${unitBooked || 'Lounge'}`,
+      body: `${ticketCode} • KES ${Number(payment.expectedAmount).toLocaleString()} (${customerName})`,
+      url: '/#rl-portal-v829',
+      tag: `res-${ticketCode}`,
+    });
+
     res.json({ ok: true, ticketCode });
   } catch (error) {
     res.status(500).json({ error: error.response?.data?.message || 'Could not save verified reservation.' });

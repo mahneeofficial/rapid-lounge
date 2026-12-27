@@ -12,6 +12,7 @@ import groupPayRoutes from './server/routes/groupPayRoutes.js';
 import paymentExtrasRoutes from './server/routes/paymentExtrasRoutes.js';
 import aiRoutes from './server/routes/aiRoutes.js';
 import pushRoutes from './server/routes/pushRoutes.js';
+import opsFeaturesRoutes, { sendDailyZReportEmail } from './server/routes/opsFeaturesRoutes.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -59,12 +60,28 @@ app.use(groupPayRoutes);
 app.use(paymentExtrasRoutes);
 app.use(aiRoutes);
 app.use(pushRoutes);
+app.use(opsFeaturesRoutes);
 
 app.use((err, req, res, _next) => {
   if (err?.message === 'Blocked by CORS policy') return res.status(403).json({ error: 'Origin not allowed.' });
   if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Request payload too large.' });
   res.status(500).json({ error: 'Internal server error.' });
 });
+
+// Automatic nightly Z-Report email (runs once per day at 04:00 EAT when Resend is configured)
+let lastAutoZReportDate = '';
+setInterval(() => {
+  const eatNow = new Date(Date.now() + 3 * 60 * 60 * 1000);
+  if (eatNow.getUTCHours() === 4 && eatNow.getUTCMinutes() < 5) {
+    const yesterdayEat = new Date(eatNow.getTime() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    if (lastAutoZReportDate !== yesterdayEat && process.env.RESEND_API_KEY && (process.env.ZREPORT_EMAIL_TO || process.env.ADMIN_EMAIL)) {
+      lastAutoZReportDate = yesterdayEat;
+      sendDailyZReportEmail(yesterdayEat).catch((err) =>
+        console.error('Auto Z-Report Email Error:', err.message)
+      );
+    }
+  }
+}, 5 * 60 * 1000).unref();
 
 const server = app.listen(PORT, () =>
   console.log(`🚀 Rapid Lounge SECURED server (Shortcode ${SHORTCODE} → Till ${TILL_NUMBER}) on port ${PORT}`)
