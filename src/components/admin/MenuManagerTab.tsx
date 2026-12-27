@@ -10,6 +10,17 @@ import { PromoCountdownCard } from './menu/PromoCountdownCard';
 import { AddMenuItemForm } from './menu/AddMenuItemForm';
 import { MenuItemsList } from './menu/MenuItemsList';
 
+const inferStationFromCategory = (category: string): 'bar' | 'kitchen' => {
+  const cat = String(category || '').toLowerCase();
+  return cat.includes('food') ||
+    cat.includes('grill') ||
+    cat.includes('nyama') ||
+    cat.includes('snack') ||
+    cat.includes('kitchen')
+    ? 'kitchen'
+    : 'bar';
+};
+
 export const MenuManagerTab: React.FC = () => {
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -18,6 +29,7 @@ export const MenuManagerTab: React.FC = () => {
   const [description, setDescription] = useState('');
   const [price, setPrice] = useState('');
   const [category, setCategory] = useState('Whiskey & Spirit');
+  const [station, setStation] = useState<'bar' | 'kitchen'>('bar');
   const [stockQuantity, setStockQuantity] = useState('50');
   const [imagePreview, setImagePreview] = useState('');
 
@@ -48,6 +60,11 @@ export const MenuManagerTab: React.FC = () => {
   useEffect(() => {
     fetchMenuItems();
   }, []);
+
+  const handleCategoryChange = (nextCategory: string) => {
+    setCategory(nextCategory);
+    setStation(inferStationFromCategory(nextCategory));
+  };
 
   const fetchMenuItems = async () => {
     setLoading(true);
@@ -94,6 +111,7 @@ export const MenuManagerTab: React.FC = () => {
         description: description.trim(),
         price: parseFloat(price),
         category,
+        station,
         stock_quantity: parseInt(stockQuantity, 10) || 50,
         is_available: true,
         image_url: imagePreview || null,
@@ -110,7 +128,14 @@ export const MenuManagerTab: React.FC = () => {
       setModalConfig({
         isOpen: true,
         title: 'Item Added',
-        message: `${addedName} has been added to the live menu.`,
+        message: `${addedName} has been added to the live menu (${station.toUpperCase()} station).`,
+        type: 'alert',
+      });
+    } else {
+      setModalConfig({
+        isOpen: true,
+        title: 'Save Failed',
+        message: error.message || 'Could not add menu item.',
         type: 'alert',
       });
     }
@@ -226,7 +251,9 @@ export const MenuManagerTab: React.FC = () => {
         price={price}
         setPrice={setPrice}
         category={category}
-        setCategory={setCategory}
+        setCategory={handleCategoryChange}
+        station={station}
+        setStation={setStation}
         stockQuantity={stockQuantity}
         setStockQuantity={setStockQuantity}
         imagePreview={imagePreview}

@@ -10,6 +10,8 @@ interface AddMenuItemFormProps {
   setPrice: (val: string) => void;
   category: string;
   setCategory: (val: string) => void;
+  station: 'bar' | 'kitchen';
+  setStation: (val: 'bar' | 'kitchen') => void;
   stockQuantity: string;
   setStockQuantity: (val: string) => void;
   imagePreview: string;
@@ -27,6 +29,8 @@ export const AddMenuItemForm: React.FC<AddMenuItemFormProps> = ({
   setPrice,
   category,
   setCategory,
+  station,
+  setStation,
   stockQuantity,
   setStockQuantity,
   imagePreview,
@@ -72,7 +76,7 @@ export const AddMenuItemForm: React.FC<AddMenuItemFormProps> = ({
           />
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-3 items-center">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 items-center">
           <select
             value={category}
             onChange={(e) => setCategory(e.target.value)}
@@ -85,6 +89,16 @@ export const AddMenuItemForm: React.FC<AddMenuItemFormProps> = ({
             ))}
           </select>
 
+          <select
+            value={station}
+            onChange={(e) => setStation(e.target.value as 'bar' | 'kitchen')}
+            title="Station routing for KDS & KOT printing"
+            className="bg-zinc-900 border border-zinc-800 text-amber-400 font-bold rounded-lg sm:rounded-xl px-2.5 sm:px-3 py-2 sm:py-2.5 focus:outline-none focus:border-amber-500"
+          >
+            <option value="bar">🍹 Bar / Drinks</option>
+            <option value="kitchen">🍳 Kitchen / Food</option>
+          </select>
+
           <input
             type="number"
             placeholder="Stock Quantity (e.g. 50)"
@@ -93,10 +107,10 @@ export const AddMenuItemForm: React.FC<AddMenuItemFormProps> = ({
             className="hidden sm:block bg-zinc-900 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-amber-500 font-mono"
           />
 
-          <label className="bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 font-bold py-2 sm:py-2.5 px-2.5 sm:px-4 rounded-lg sm:rounded-xl cursor-pointer text-center transition flex items-center justify-center gap-1.5 whitespace-nowrap">
+          <label className="col-span-2 sm:col-span-1 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 font-bold py-2 sm:py-2.5 px-2.5 sm:px-4 rounded-lg sm:rounded-xl cursor-pointer text-center transition flex items-center justify-center gap-1.5 whitespace-nowrap">
             <span>📷</span>
             <span className="sm:hidden">Photo</span>
-            <span className="hidden sm:inline">Select Photo from Gallery</span>
+            <span className="hidden sm:inline">Select Photo</span>
             <input
               type="file"
               accept="image/*"
