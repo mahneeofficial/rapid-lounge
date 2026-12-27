@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { supabase } from '../../../supabaseClient';
+import { adminInsert } from '../../../utils/adminApi';
 
 interface MaintenanceSectionProps {
   todayStr: string;
@@ -22,22 +22,22 @@ export const MaintenanceSection: React.FC<MaintenanceSectionProps> = ({
   const handleAddMaint = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!mTask.trim()) return;
-    const { error } = await supabase.from('maintenance_logs').insert([
-      {
+    try {
+      await adminInsert('maintenance_logs', {
         asset_name: mAsset,
         service_date: todayStr,
         task_description: mTask.trim(),
         next_due_date: mNextDue || null,
         cost: Number(mCost) || 0,
         status: 'Completed',
-      },
-    ]);
-    if (!error) {
+      });
       setMTask('');
       setMCost('');
       setMNextDue('');
       onRefresh();
       onFlash('Maintenance record saved.');
+    } catch (err: any) {
+      onFlash(`Could not save maintenance record: ${err?.message || 'Server error.'}`);
     }
   };
 

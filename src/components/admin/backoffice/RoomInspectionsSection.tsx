@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { supabase } from '../../../supabaseClient';
+import { adminInsert } from '../../../utils/adminApi';
 
 const ROOM_CHECK_ITEMS = [
   'Towels & bedsheets intact',
@@ -53,8 +53,8 @@ export const RoomInspectionsSection: React.FC<RoomInspectionsSectionProps> = ({
     }));
 
     setSaving(true);
-    const { error } = await supabase.from('room_inspections').insert([
-      {
+    try {
+      await adminInsert('room_inspections', {
         room_name: rName.trim(),
         guest_name: rGuest.trim(),
         inspector_name: rInspector.trim() || 'Housekeeping',
@@ -62,23 +62,20 @@ export const RoomInspectionsSection: React.FC<RoomInspectionsSectionProps> = ({
         items: itemsPayload,
         damage_notes: rNotes.trim(),
         status: allChecked ? 'Cleared' : 'Issue Found',
-      },
-    ]);
-    setSaving(false);
-
-    if (error) {
-      const msg = `Could not save inspection: ${error.message}`;
+      });
+      setRName('');
+      setRGuest('');
+      setRChecked([]);
+      setRNotes('');
+      onRefresh();
+      onFlash('Room inspection saved.');
+    } catch (err: any) {
+      const msg = `Could not save inspection: ${err?.message || 'Server error.'}`;
       setSaveError(msg);
       onFlash(msg);
-      return;
+    } finally {
+      setSaving(false);
     }
-
-    setRName('');
-    setRGuest('');
-    setRChecked([]);
-    setRNotes('');
-    onRefresh();
-    onFlash('Room inspection saved.');
   };
 
   return (

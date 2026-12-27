@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { supabase } from '../../../supabaseClient';
+import { adminInsert, adminUpdate } from '../../../utils/adminApi';
 
 interface SupplierDebtsSectionProps {
   debts: any[];
@@ -25,17 +25,15 @@ export const SupplierDebtsSection: React.FC<SupplierDebtsSectionProps> = ({
     if (!dSupplier.trim() || !dItem.trim() || total <= 0) return;
 
     const status = paid >= total ? 'Settled' : paid > 0 ? 'Partial' : 'Unpaid';
-    const { error } = await supabase.from('supplier_debts').insert([
-      {
+    try {
+      await adminInsert('supplier_debts', {
         supplier_name: dSupplier.trim(),
         item_description: dItem.trim(),
         total_owed: total,
         amount_paid: paid,
         due_date: dDue || null,
         status,
-      },
-    ]);
-    if (!error) {
+      });
       setDSupplier('');
       setDItem('');
       setDTotal('');
@@ -43,15 +41,21 @@ export const SupplierDebtsSection: React.FC<SupplierDebtsSectionProps> = ({
       setDDue('');
       onRefresh();
       onFlash('Supplier debt logged.');
+    } catch (err: any) {
+      onFlash(`Could not save supplier debt: ${err?.message || 'Server error.'}`);
     }
   };
 
   const handleSettleDebt = async (row: any) => {
-    await supabase
-      .from('supplier_debts')
-      .update({ amount_paid: row.total_owed, status: 'Settled' })
-      .eq('id', row.id);
-    onRefresh();
+    try {
+      await adminUpdate('supplier_debts', row.id, {
+        amount_paid: row.total_owed,
+        status: 'Settled',
+      });
+      onRefresh();
+    } catch (err: any) {
+      onFlash(`Could not settle supplier debt: ${err?.message || 'Server error.'}`);
+    }
   };
 
   return (

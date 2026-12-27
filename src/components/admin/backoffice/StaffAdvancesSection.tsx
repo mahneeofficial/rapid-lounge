@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { supabase } from '../../../supabaseClient';
+import { adminInsert, adminUpdate } from '../../../utils/adminApi';
 
 interface StaffAdvancesSectionProps {
   todayStr: string;
@@ -22,31 +22,32 @@ export const StaffAdvancesSection: React.FC<StaffAdvancesSectionProps> = ({
   const handleAddAdvance = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!advStaff.trim()) return;
-    const { error } = await supabase.from('staff_advances').insert([
-      {
+    try {
+      await adminInsert('staff_advances', {
         staff_name: advStaff.trim(),
         entry_type: advType,
         amount: Number(advAmount) || 0,
         entry_date: todayStr,
         notes: advNotes.trim(),
         settled: false,
-      },
-    ]);
-    if (!error) {
+      });
       setAdvStaff('');
       setAdvAmount('');
       setAdvNotes('');
       onRefresh();
       onFlash('Staff log entry saved.');
+    } catch (err: any) {
+      onFlash(`Could not save staff entry: ${err?.message || 'Server error.'}`);
     }
   };
 
   const handleToggleAdvanceSettled = async (row: any) => {
-    await supabase
-      .from('staff_advances')
-      .update({ settled: !row.settled })
-      .eq('id', row.id);
-    onRefresh();
+    try {
+      await adminUpdate('staff_advances', row.id, { settled: !row.settled });
+      onRefresh();
+    } catch (err: any) {
+      onFlash(`Could not update entry: ${err?.message || 'Server error.'}`);
+    }
   };
 
   return (
