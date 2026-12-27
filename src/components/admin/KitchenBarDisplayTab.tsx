@@ -27,7 +27,7 @@ const parseUnitBooked = (unitBooked: string = '') => {
 
 const isCashOrder = (status: string = '') => status.toUpperCase().includes('CASH');
 
-const splitOrderItems = (itemsText: string) => {
+const splitOrderItems = (itemsText: string, stationMap: Record<string, 'bar' | 'kitchen'>) => {
   const rawParts = itemsText
     .split(',')
     .map((part) => part.trim())
@@ -37,18 +37,30 @@ const splitOrderItems = (itemsText: string) => {
   const bar: string[] = [];
 
   rawParts.forEach((part) => {
-    const lower = part.toLowerCase();
-    const isKitchen = KITCHEN_KEYWORDS.some((kw) => lower.includes(kw));
-    if (isKitchen) kitchen.push(part);
-    else bar.push(part);
+    const cleanName = part.replace(/^\d+x\s+/i, '').trim().toLowerCase();
+    const explicitStation = stationMap[cleanName];
+
+    if (explicitStation === 'kitchen') {
+      kitchen.push(part);
+    } else if (explicitStation === 'bar') {
+      bar.push(part);
+    } else {
+      const isKitchen = KITCHEN_KEYWORDS.some((kw) => cleanName.includes(kw));
+      if (isKitchen) kitchen.push(part);
+      else bar.push(part);
+    }
   });
 
   return { kitchen, bar };
 };
 
-const printThermalKot = (order: any, station: 'ALL' | 'BAR' | 'KITCHEN') => {
+const printThermalKot = (
+  order: any,
+  station: 'ALL' | 'BAR' | 'KITCHEN',
+  stationMap: Record<string, 'bar' | 'kitchen'>
+) => {
   const { table, items } = parseUnitBooked(order.unit_booked);
-  const { kitchen, bar } = splitOrderItems(items);
+  const { kitchen, bar } = splitOrderItems(items, stationMap);
   const cash = isCashOrder(order.status);
   const amount = Number(order.total_amount || 0).toLocaleString();
 
@@ -106,6 +118,7 @@ const printThermalKot = (order: any, station: 'ALL' | 'BAR' | 'KITCHEN') => {
 export const KitchenBarDisplayTab: React.FC = () => {
   const [orders, setOrders] = useState<any[]>([]);
   const [waiters, setWaiters] = useState<Waiter[]>([]);
+  const [stationMap, setStationMap] = useState<Record<string, 'bar' | 'kitchen'>>({});
   const [selectedWaiters, setSelectedWaiters] = useState<Record<number, string>>({});
   const [filter, setFilter] = useState<'all' | 'unassigned' | 'cash' | 'completed'>('all');
   const [station, setStation] = useState<'all' | 'bar' | 'kitchen'>('all');
@@ -128,16 +141,26 @@ export const KitchenBarDisplayTab: React.FC = () => {
   };
 
   const fetchData = async () => {
-    const [{ data: orderData }, { data: waiterData }] = await Promise.all([
+    const [{ data: orderData }, { data: waiterData }, { data: menuData }] = await Promise.all([
       supabase.from('orders').select('*').order('id', { ascending: false }),
       supabase
         .from('waiters')
         .select('id, name, badge, is_online, is_blocked')
         .order('is_online', { ascending: false }),
+      supabase.from('menu_items').select('name, station'),
     ]);
 
     if (orderData) setOrders(orderData);
     if (waiterData) setWaiters((waiterData as Waiter[]).filter((w) => !w.is_blocked));
+    if (menuData) {
+      const map: Record<string, 'bar' | 'kitchen'> = {};
+      menuData.forEach((m: any) => {
+        if (m?.name && (m.station === 'bar' || m.station === 'kitchen')) {
+          map[String(m.name).trim().toLowerCase()] = m.station;
+        }
+      });
+      setStationMap(map);
+    }
     setLoading(false);
   };
 
@@ -205,7 +228,7 @@ export const KitchenBarDisplayTab: React.FC = () => {
 
     if (station !== 'all') {
       const { items } = parseUnitBooked(order.unit_booked);
-      const { kitchen, bar } = splitOrderItems(items);
+      const { kitchen, bar } = splitOrderItems(items, stationMap);
       if (station === 'kitchen' && kitchen.length === 0) return false;
       if (station === 'bar' && bar.length === 0 && kitchen.length > 0) return false;
     }
@@ -310,7 +333,7 @@ export const KitchenBarDisplayTab: React.FC = () => {
             const isCompleted = order.status === 'Delivered & Completed';
             const cash = isCashOrder(order.status);
             const { table, items } = parseUnitBooked(order.unit_booked);
-            const { kitchen, bar } = splitOrderItems(items);
+            const { kitchen, bar } = splitOrderItems(items, stationMap);
             const amount = Number(order.total_amount || 0).toLocaleString();
 
             return (
@@ -342,7 +365,13 @@ export const KitchenBarDisplayTab: React.FC = () => {
                       </span>
                       <button
                         type="button"
-                        onClick={() => printThermalKot(order, station === 'all' ? 'ALL' : station.toUpperCase() as 'BAR' | 'KITCHEN')}
+                        onClick={() =>
+                          printThermalKot(
+                            order,
+                            station === 'all' ? 'ALL' : (station.toUpperCase() as 'BAR' | 'KITCHEN'),
+                            stationMap
+                          )
+                        }
                         className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-zinc-900 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 transition"
                         title="Print 80mm thermal KOT ticket"
                       >
