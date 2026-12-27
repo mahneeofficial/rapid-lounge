@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from '../../supabaseClient';
+import { emitCustomerNotification } from '../notifications/notificationCatalog';
 
 interface OrderSuccessCardProps {
   orderSubmitted: {
@@ -25,6 +26,11 @@ const getStepIndex = (status: string, claimedBy: string | null): number => {
   return 0;
 };
 
+const isFlaggedNoShow = (status: string): boolean => {
+  const s = (status || '').toUpperCase();
+  return s.includes('NO-SHOW') || s.includes('CANCELLED') || s.includes('VOIDED');
+};
+
 const STEPS = ['Received', 'Ready at Bar', 'On the Way', 'Delivered'];
 
 export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
@@ -38,6 +44,9 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
   const [sendingFeedback, setSendingFeedback] = useState(false);
   const [feedbackSent, setFeedbackSent] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [disputing, setDisputing] = useState(false);
+  const [disputeSent, setDisputeSent] = useState(false);
+  const [notifiedFlag, setNotifiedFlag] = useState(false);
 
   useEffect(() => {
     const clock = setInterval(() => {
@@ -56,7 +65,15 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
         .eq('ticket_code', orderSubmitted.ticketCode)
         .maybeSingle();
       if (active && data) {
-        setLive(data as LiveOrderStatus);
+        const nextLive = data as LiveOrderStatus;
+        setLive(nextLive);
+        if (isFlaggedNoShow(nextLive.status || '') && !notifiedFlag) {
+          setNotifiedFlag(true);
+          emitCustomerNotification(
+            'order_no_show_flagged',
+            `Order ${orderSubmitted.ticketCode} was flagged. If you already paid cash, tap Dispute immediately.`
+          );
+        }
       }
     };
 
@@ -72,10 +89,29 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
       clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [orderSubmitted.ticketCode]);
+  }, [orderSubmitted.ticketCode, notifiedFlag]);
 
   const currentStep = getStepIndex(live?.status || '', live?.claimed_by || null);
   const isDelivered = currentStep === 3;
+  const isNoShow = isFlaggedNoShow(live?.status || '');
+
+  const handleDisputeOrder = async () => {
+    if (disputing || disputeSent) return;
+    setDisputing(true);
+    const waiterInfo = live?.claimed_by ? ` (Waiter: ${live.claimed_by})` : '';
+    const { error } = await supabase.from('staff_issues').insert([
+      {
+        staff_name: `Guest @ ${orderSubmitted.table}`,
+        category: 'No-Show Dispute',
+        message: `[URGENT DISPUTE] Guest disputes No-Show/Void on ${orderSubmitted.ticketCode}${waiterInfo} — KES ${orderSubmitted.total.toLocaleString()}. Status was: ${live?.status || 'Unknown'}`,
+        status: 'Open',
+      },
+    ]);
+    setDisputing(false);
+    if (!error) {
+      setDisputeSent(true);
+    }
+  };
 
   const handleSubmitFeedback = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -104,7 +140,9 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
   return (
     <div
       className={`relative overflow-hidden select-none print:hidden bg-zinc-950 border p-5 rounded-2xl text-center space-y-4 ${
-        isDelivered
+        isNoShow
+          ? 'border-red-500/70'
+          : isDelivered
           ? 'border-emerald-500/60'
           : orderSubmitted.method === 'cash'
           ? 'border-amber-500/50'
@@ -121,71 +159,104 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
 
       <div
         className={`relative w-12 h-12 rounded-2xl flex items-center justify-center mx-auto text-xl font-bold border ${
-          isDelivered
+          isNoShow
+            ? 'bg-red-500/20 text-red-400 border-red-500/40'
+            : isDelivered
             ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
             : orderSubmitted.method === 'cash'
             ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
             : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
         }`}
       >
-        {isDelivered ? '🎉' : orderSubmitted.method === 'cash' ? '💵' : '✓'}
+        {isNoShow ? '🚨' : isDelivered ? '🎉' : orderSubmitted.method === 'cash' ? '💵' : '✓'}
       </div>
 
       <div className="relative space-y-1">
         <h5 className="text-sm font-bold text-white">
-          {isDelivered ? 'Order Delivered!' : 'Sent to Bartender Dispatch!'}
+          {isNoShow
+            ? 'Order Flagged as No-Show / Cancelled'
+            : isDelivered
+            ? 'Order Delivered!'
+            : 'Sent to Bartender Dispatch!'}
         </h5>
         <p className="text-[11px] text-zinc-400">
-          {orderSubmitted.method === 'cash'
+          {isNoShow
+            ? `Status: ${live?.status || 'Flagged'}`
+            : orderSubmitted.method === 'cash'
             ? `Have KES ${orderSubmitted.total.toLocaleString()} cash ready at ${orderSubmitted.table}.`
             : `Verified M-Pesa order is being prepared for ${orderSubmitted.table}.`}
         </p>
       </div>
+
+      {/* Anti-Theft Dispute Box (only visible to this exact customer if flagged) */}
+      {isNoShow && (
+        <div className="relative bg-red-500/10 border border-red-500/40 rounded-xl p-3 space-y-2 text-left">
+          <p className="text-[11px] font-bold text-red-300">
+            Already at your table or paid cash to a waiter? Alert the Manager right now:
+          </p>
+          {disputeSent ? (
+            <p className="text-[11px] font-bold text-emerald-400">
+              ✅ Urgent dispute sent to the Manager. Please stay at {orderSubmitted.table}.
+            </p>
+          ) : (
+            <button
+              type="button"
+              disabled={disputing}
+              onClick={handleDisputeOrder}
+              className="w-full bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white font-extrabold py-2 rounded-lg text-[11px] transition"
+            >
+              {disputing ? 'Alerting Manager...' : '🚨 I Paid / Dispute This'}
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="relative bg-zinc-900 p-3 rounded-xl text-amber-400 font-mono text-lg font-black tracking-widest border border-zinc-800">
         {orderSubmitted.ticketCode}
       </div>
 
       {/* Live 4-Step Order Tracker */}
-      <div className="relative bg-zinc-900/70 border border-zinc-800/80 rounded-xl p-3 space-y-2.5 text-left">
-        <div className="flex justify-between items-center text-[10px] font-mono">
-          <span className="text-zinc-400 uppercase font-bold tracking-wider">
-            Live Order Status
-          </span>
-          <span className="flex items-center gap-1.5 text-emerald-400 font-bold">
-            <span className={`w-1.5 h-1.5 rounded-full bg-emerald-400 ${isDelivered ? '' : 'animate-ping'}`} />
-            {isDelivered ? 'Complete' : `Live • ${liveTime}`}
-          </span>
-        </div>
+      {!isNoShow && (
+        <div className="relative bg-zinc-900/70 border border-zinc-800/80 rounded-xl p-3 space-y-2.5 text-left">
+          <div className="flex justify-between items-center text-[10px] font-mono">
+            <span className="text-zinc-400 uppercase font-bold tracking-wider">
+              Live Order Status
+            </span>
+            <span className="flex items-center gap-1.5 text-emerald-400 font-bold">
+              <span className={`w-1.5 h-1.5 rounded-full bg-emerald-400 ${isDelivered ? '' : 'animate-ping'}`} />
+              {isDelivered ? 'Complete' : `Live • ${liveTime}`}
+            </span>
+          </div>
 
-        <div className="grid grid-cols-4 gap-1.5">
-          {STEPS.map((label, idx) => {
-            const done = idx <= currentStep;
-            return (
-              <div key={label} className="space-y-1 text-center">
-                <div
-                  className={`h-1.5 rounded-full transition-colors duration-300 ${
-                    done ? 'bg-amber-400' : 'bg-zinc-800'
-                  }`}
-                />
-                <span
-                  className={`block text-[9px] font-mono leading-tight ${
-                    done ? 'text-white font-bold' : 'text-zinc-600'
-                  }`}
-                >
-                  {label}
-                </span>
-              </div>
-            );
-          })}
-        </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {STEPS.map((label, idx) => {
+              const done = idx <= currentStep;
+              return (
+                <div key={label} className="space-y-1 text-center">
+                  <div
+                    className={`h-1.5 rounded-full transition-colors duration-300 ${
+                      done ? 'bg-amber-400' : 'bg-zinc-800'
+                    }`}
+                  />
+                  <span
+                    className={`block text-[9px] font-mono leading-tight ${
+                      done ? 'text-white font-bold' : 'text-zinc-600'
+                    }`}
+                  >
+                    {label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
 
-        <p className="text-[10px] text-zinc-300 font-mono text-center pt-1 border-t border-zinc-800/80">
-          {live?.claimed_by && !isDelivered
-            ? `Waiter ${live.claimed_by} is bringing your order`
-            : live?.status || 'Awaiting Bartender confirmation...'}
-        </p>
-      </div>
+          <p className="text-[10px] text-zinc-300 font-mono text-center pt-1 border-t border-zinc-800/80">
+            {live?.claimed_by && !isDelivered
+              ? `Waiter ${live.claimed_by} is bringing your order`
+              : live?.status || 'Awaiting Bartender confirmation...'}
+          </p>
+        </div>
+      )}
 
       {/* Optional Kilimall-Style Rating & Feedback Box */}
       <div className="relative bg-zinc-900/80 border border-zinc-800 rounded-xl p-3 space-y-2.5 text-left">
