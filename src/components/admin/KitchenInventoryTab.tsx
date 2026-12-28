@@ -5,6 +5,8 @@ import { KitchenTableRow, type KitchenEntry } from './kitchen/KitchenTableRow';
 import { KitchenSummaryHeader } from './kitchen/KitchenSummaryHeader';
 import { isTrackedKitchenBarItem, parseSoldQuantitiesFromOrders } from './kitchen/kitchenUtils';
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
+
 export const KitchenInventoryTab: React.FC = () => {
   const todayStr = new Date().toISOString().slice(0, 10);
   const [selectedDate, setSelectedDate] = useState(todayStr);
@@ -13,6 +15,7 @@ export const KitchenInventoryTab: React.FC = () => {
   const [systemSoldMap, setSystemSoldMap] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [sendingDigest, setSendingDigest] = useState(false);
   const [filterMode, setFilterMode] = useState<'all' | 'low' | 'waste'>('all');
   const [savedBanner, setSavedBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -142,6 +145,34 @@ export const KitchenInventoryTab: React.FC = () => {
     }
   };
 
+  const handleSendDigest = async () => {
+    setSendingDigest(true);
+    setSavedBanner(null);
+    try {
+      const lowStockItems = entries
+        .map((e) => ({ name: e.name, category: e.category, remaining: Math.max(0, e.opening + e.added - e.sold - e.wasted), parLevel: e.parLevel }))
+        .filter((e) => e.remaining <= e.parLevel);
+      const wastedItems = entries
+        .filter((e) => e.wasted > 0)
+        .map((e) => ({ name: e.name, wasted: e.wasted, wasteLoss: e.wasted * e.unitCost, reason: e.wasteReason || '-' }));
+
+      const res = await fetch(`${API_BASE}/api/kitchen/send-digest`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: selectedDate, lowStockItems, wastedItems, totalWasteLoss: totals.totalWasteLoss }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) throw new Error(json?.error || 'Could not send digest email.');
+      setSavedBanner({ type: 'success', text: `Low-stock & wastage digest emailed to ${json.recipient}!` });
+      setTimeout(() => setSavedBanner(null), 4500);
+    } catch (err: any) {
+      setSavedBanner({ type: 'error', text: `Digest failed: ${err?.message || 'Server error.'}` });
+    } finally {
+      setSendingDigest(false);
+    }
+  };
+
   const handleExportCSV = () => {
     const headers = ['Date', 'Item', 'Category', 'Opening', 'Added', 'System Sold', 'Sheet Sold', 'Sold Variance', 'Wasted', 'Remaining', 'Unit Cost (KES)', 'Waste Loss (KES)', 'Expected Revenue (KES)', 'QC Passed', 'Waste Reason'];
     const rows = entries.map((e) => {
@@ -189,10 +220,12 @@ export const KitchenInventoryTab: React.FC = () => {
         selectedDate={selectedDate}
         setSelectedDate={setSelectedDate}
         saving={saving}
+        sendingDigest={sendingDigest}
         savedBanner={savedBanner}
         totals={totals}
         onSyncSystemSold={handleSyncSystemSold}
         onExportCSV={handleExportCSV}
+        onSendDigest={handleSendDigest}
         onSaveLog={handleSaveLog}
       />
 

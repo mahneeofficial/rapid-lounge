@@ -14,12 +14,14 @@ const RESET_FROM_EMAIL = process.env.RESET_FROM_EMAIL || 'Rapid Lounge <onboardi
 const ZREPORT_EMAIL_TO = process.env.ZREPORT_EMAIL_TO || process.env.ADMIN_EMAIL || '';
 const BRAND_NAME = process.env.BRAND_NAME || 'Rapid Lounge Voi';
 const FRONTEND_URL = (process.env.FRONTEND_URL || 'https://rapid-lounge.vercel.app').replace(/\/+$/, '');
+const VERCEL_WEBHOOK_SECRET = process.env.VERCEL_DEPLOY_WEBHOOK_SECRET || '';
 const QR_SIGNING_SECRET =
   process.env.QR_SIGNING_SECRET ||
   process.env.SESSION_SECRET ||
   process.env.ADMIN_KEY ||
   'rapid-lounge-voi-qr-fallback-secret';
 
+const ALL_PUSH_ROLES = ['customer', 'admin', 'waiter', 'bartender', 'chef', 'cashier', 'housekeeping'];
 const CALL_WAITER_COOLDOWN_MS = 45 * 1000;
 const callCooldownByTable = new Map();
 
@@ -45,6 +47,19 @@ function verifyTableSignature(tableCode, providedSig) {
   }
 }
 
+function safeEqual(a, b) {
+  const bufA = Buffer.from(String(a || ''), 'utf8');
+  const bufB = Buffer.from(String(b || ''), 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  try {
+    return crypto.timingSafeEqual(bufA, bufB);
+  } catch {
+    return false;
+  }
+}
+
+const fmtKes = (n) => `KES ${Number(n || 0).toLocaleString()}`;
+
 router.post('/api/qr/sign', requireAdminSession, smallJson, (req, res) => {
   const rawTable = String(req.body?.tableCode || '').trim().toUpperCase().slice(0, 30);
   if (!rawTable) return res.status(400).json({ error: 'tableCode is required.' });
@@ -58,9 +73,7 @@ router.post('/api/qr/call-waiter', smallJson, async (req, res) => {
   const sig = String(req.body?.sig || '').trim();
   const reason = String(req.body?.reason || 'Assistance requested').trim().slice(0, 80);
 
-  if (!tableCode) {
-    return res.status(400).json({ error: 'Table code is required.' });
-  }
+  if (!tableCode) return res.status(400).json({ error: 'Table code is required.' });
   if (!verifyTableSignature(tableCode, sig)) {
     return res.status(403).json({
       error: 'Invalid or missing table QR signature. Please scan the QR code on your table.',
@@ -77,13 +90,7 @@ router.post('/api/qr/call-waiter', smallJson, async (req, res) => {
   }
 
   callCooldownByTable.set(tableCode, now + CALL_WAITER_COOLDOWN_MS);
-  pushAuditLog({
-    event: 'QR_CALL_WAITER',
-    tableCode,
-    reason,
-    ip: req.ip,
-    timestamp: new Date().toISOString(),
-  });
+  pushAuditLog({ event: 'QR_CALL_WAITER', tableCode, reason, ip: req.ip, timestamp: new Date().toISOString() });
 
   const payload = {
     title: `🔔 Table ${tableCode} Needs a Waiter`,
@@ -102,39 +109,19 @@ router.post('/api/qr/call-waiter', smallJson, async (req, res) => {
 
 export async function sendDailyZReportEmail(reportDate, overrideRecipient) {
   const recipient = String(overrideRecipient || ZREPORT_EMAIL_TO || '').trim();
-  if (!RESEND_API_KEY) {
-    return { ok: false, error: 'RESEND_API_KEY is not configured on the server.' };
-  }
-  if (!recipient) {
-    return { ok: false, error: 'No recipient email configured (set ZREPORT_EMAIL_TO or ADMIN_EMAIL).' };
-  }
-  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-    return { ok: false, error: 'Supabase service credentials are missing.' };
-  }
+  if (!RESEND_API_KEY) return { ok: false, error: 'RESEND_API_KEY is not configured on the server.' };
+  if (!recipient) return { ok: false, error: 'No recipient email configured (set ZREPORT_EMAIL_TO or ADMIN_EMAIL).' };
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return { ok: false, error: 'Supabase service credentials are missing.' };
 
   const dateStr = reportDate || new Date().toISOString().slice(0, 10);
-
   const [ordersRes, resvRes, expRes] = await Promise.all([
-    axios.get(`${SUPABASE_URL}/rest/v1/orders?select=total_amount,status,created_at&order=id.desc&limit=500`, {
-      headers: sbHeaders(),
-      timeout: 8000,
-    }),
-    axios.get(`${SUPABASE_URL}/rest/v1/reservations?select=total_amount,status,date&order=id.desc&limit=300`, {
-      headers: sbHeaders(),
-      timeout: 8000,
-    }),
-    axios.get(`${SUPABASE_URL}/rest/v1/expenses?expense_date=eq.${encodeURIComponent(dateStr)}&select=amount`, {
-      headers: sbHeaders(),
-      timeout: 8000,
-    }),
+    axios.get(`${SUPABASE_URL}/rest/v1/orders?select=total_amount,status,created_at&order=id.desc&limit=500`, { headers: sbHeaders(), timeout: 8000 }),
+    axios.get(`${SUPABASE_URL}/rest/v1/reservations?select=total_amount,status,date&order=id.desc&limit=300`, { headers: sbHeaders(), timeout: 8000 }),
+    axios.get(`${SUPABASE_URL}/rest/v1/expenses?expense_date=eq.${encodeURIComponent(dateStr)}&select=amount`, { headers: sbHeaders(), timeout: 8000 }),
   ]);
 
-  const orders = (Array.isArray(ordersRes.data) ? ordersRes.data : []).filter(
-    (o) => !o.created_at || String(o.created_at).slice(0, 10) === dateStr
-  );
-  const reservations = (Array.isArray(resvRes.data) ? resvRes.data : []).filter(
-    (r) => r.status !== 'Cancelled' && (!r.date || String(r.date).slice(0, 10) === dateStr)
-  );
+  const orders = (Array.isArray(ordersRes.data) ? ordersRes.data : []).filter((o) => !o.created_at || String(o.created_at).slice(0, 10) === dateStr);
+  const reservations = (Array.isArray(resvRes.data) ? resvRes.data : []).filter((r) => r.status !== 'Cancelled' && (!r.date || String(r.date).slice(0, 10) === dateStr));
   const expenses = Array.isArray(expRes.data) ? expRes.data : [];
 
   let mpesaOrders = 0;
@@ -153,35 +140,26 @@ export async function sendDailyZReportEmail(reportDate, overrideRecipient) {
   const grossRevenue = mpesaOrders + cashOrders + bookingRev;
   const netProfit = grossRevenue - totalExpenses;
 
-  const fmt = (n) => `KES ${Number(n || 0).toLocaleString()}`;
   const html = `
     <div style="font-family:Arial,sans-serif;background:#09090b;color:#f4f4f5;padding:24px;border-radius:16px;max-width:560px;margin:auto;">
       <h2 style="color:#f59e0b;margin:0 0 4px;">${BRAND_NAME} — Z-Report</h2>
       <p style="color:#a1a1aa;margin:0 0 18px;font-size:13px;">Report Date: <strong>${dateStr}</strong></p>
       <table style="width:100%;border-collapse:collapse;font-size:14px;">
-        <tr><td style="padding:8px 0;border-bottom:1px solid #27272a;">M-Pesa Bar Orders</td><td style="text-align:right;color:#34d399;font-weight:bold;">${fmt(mpesaOrders)}</td></tr>
-        <tr><td style="padding:8px 0;border-bottom:1px solid #27272a;">Cash Bar Orders</td><td style="text-align:right;color:#fbbf24;font-weight:bold;">${fmt(cashOrders)}</td></tr>
-        <tr><td style="padding:8px 0;border-bottom:1px solid #27272a;">VIP &amp; Room Bookings</td><td style="text-align:right;font-weight:bold;">${fmt(bookingRev)}</td></tr>
-        <tr><td style="padding:8px 0;border-bottom:1px solid #27272a;">Pending / Unpaid</td><td style="text-align:right;color:#f87171;">${fmt(pendingOrders)}</td></tr>
-        <tr><td style="padding:8px 0;border-bottom:1px solid #27272a;">Expenses (${dateStr})</td><td style="text-align:right;color:#f87171;">- ${fmt(totalExpenses)}</td></tr>
-        <tr><td style="padding:12px 0;font-size:16px;font-weight:bold;color:#f59e0b;">Estimated Net Profit</td><td style="text-align:right;font-size:16px;font-weight:bold;color:#f59e0b;">${fmt(netProfit)}</td></tr>
+        <tr><td style="padding:8px 0;border-bottom:1px solid #27272a;">M-Pesa Bar Orders</td><td style="text-align:right;color:#34d399;font-weight:bold;">${fmtKes(mpesaOrders)}</td></tr>
+        <tr><td style="padding:8px 0;border-bottom:1px solid #27272a;">Cash Bar Orders</td><td style="text-align:right;color:#fbbf24;font-weight:bold;">${fmtKes(cashOrders)}</td></tr>
+        <tr><td style="padding:8px 0;border-bottom:1px solid #27272a;">VIP &amp; Room Bookings</td><td style="text-align:right;font-weight:bold;">${fmtKes(bookingRev)}</td></tr>
+        <tr><td style="padding:8px 0;border-bottom:1px solid #27272a;">Pending / Unpaid</td><td style="text-align:right;color:#f87171;">${fmtKes(pendingOrders)}</td></tr>
+        <tr><td style="padding:8px 0;border-bottom:1px solid #27272a;">Expenses (${dateStr})</td><td style="text-align:right;color:#f87171;">- ${fmtKes(totalExpenses)}</td></tr>
+        <tr><td style="padding:12px 0;font-size:16px;font-weight:bold;color:#f59e0b;">Estimated Net Profit</td><td style="text-align:right;font-size:16px;font-weight:bold;color:#f59e0b;">${fmtKes(netProfit)}</td></tr>
       </table>
-      <p style="margin:18px 0 0;font-size:11px;color:#71717a;">Gross Revenue: ${fmt(grossRevenue)} • Sent automatically by ${BRAND_NAME}</p>
+      <p style="margin:18px 0 0;font-size:11px;color:#71717a;">Gross Revenue: ${fmtKes(grossRevenue)} • Sent automatically by ${BRAND_NAME}</p>
     </div>
   `;
 
   await axios.post(
     'https://api.resend.com/emails',
-    {
-      from: RESET_FROM_EMAIL,
-      to: [recipient],
-      subject: `${BRAND_NAME} Z-Report (${dateStr}) — Net ${fmt(netProfit)}`,
-      html,
-    },
-    {
-      headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-      timeout: 8000,
-    }
+    { from: RESET_FROM_EMAIL, to: [recipient], subject: `${BRAND_NAME} Z-Report (${dateStr}) — Net ${fmtKes(netProfit)}`, html },
+    { headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' }, timeout: 8000 }
   );
 
   return { ok: true, date: dateStr, recipient, grossRevenue, totalExpenses, netProfit };
@@ -191,18 +169,106 @@ router.post('/api/zreport/send', requireAdminSession, smallJson, async (req, res
   try {
     const result = await sendDailyZReportEmail(req.body?.date, req.body?.to);
     if (!result.ok) return res.status(400).json(result);
-    pushAuditLog({
-      event: 'ZREPORT_EMAIL_SENT',
-      name: req.admin.username,
-      role: 'admin',
-      date: result.date,
-      timestamp: new Date().toISOString(),
-    });
+    pushAuditLog({ event: 'ZREPORT_EMAIL_SENT', name: req.admin.username, role: 'admin', date: result.date, timestamp: new Date().toISOString() });
     res.json(result);
   } catch (err) {
     console.error('Z-Report Email Error:', err.response?.data || err.message);
     res.status(500).json({ ok: false, error: 'Failed to send Z-Report email.' });
   }
+});
+
+export async function sendKitchenDigestEmail({ date, to, lowStockItems, wastedItems, totalWasteLoss } = {}) {
+  const recipient = String(to || ZREPORT_EMAIL_TO || '').trim();
+  if (!RESEND_API_KEY) return { ok: false, error: 'RESEND_API_KEY is not configured on the server.' };
+  if (!recipient) return { ok: false, error: 'No recipient email configured (set ZREPORT_EMAIL_TO or ADMIN_EMAIL).' };
+
+  const dateStr = date || new Date().toISOString().slice(0, 10);
+  let lowList = Array.isArray(lowStockItems) ? lowStockItems : null;
+  let wasteList = Array.isArray(wastedItems) ? wastedItems : null;
+
+  if ((!lowList || !wasteList) && SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY) {
+    const logRes = await axios.get(`${SUPABASE_URL}/rest/v1/kitchen_logs?log_date=eq.${encodeURIComponent(dateStr)}&select=*`, { headers: sbHeaders(), timeout: 8000 });
+    const rows = Array.isArray(logRes.data) ? logRes.data : [];
+    lowList = rows
+      .map((r) => ({ name: r.name, category: r.category, remaining: Math.max(0, Number(r.opening || 0) + Number(r.added || 0) - Number(r.sold || 0) - Number(r.wasted || 0)), parLevel: Number(r.par_level ?? 5) }))
+      .filter((r) => r.remaining <= r.parLevel);
+    wasteList = rows
+      .filter((r) => Number(r.wasted || 0) > 0)
+      .map((r) => ({ name: r.name, wasted: Number(r.wasted || 0), wasteLoss: Number(r.wasted || 0) * Number(r.unit_cost || 0), reason: r.waste_reason || '-' }));
+  }
+
+  lowList = lowList || [];
+  wasteList = wasteList || [];
+  const wasteTotal = Number(totalWasteLoss ?? wasteList.reduce((s, w) => s + Number(w.wasteLoss || 0), 0));
+
+  const lowRows = lowList.length
+    ? lowList.map((i) => `<tr><td style="padding:6px 0;border-bottom:1px solid #27272a;">${i.name}<br/><small style="color:#a1a1aa;">${i.category || ''}</small></td><td style="text-align:right;color:#fbbf24;font-weight:bold;">${i.remaining}</td><td style="text-align:right;color:#a1a1aa;">${i.parLevel}</td></tr>`).join('')
+    : '<tr><td colspan="3" style="padding:8px 0;color:#a1a1aa;">All items are above par level.</td></tr>';
+
+  const wasteRows = wasteList.length
+    ? wasteList.map((i) => `<tr><td style="padding:6px 0;border-bottom:1px solid #27272a;">${i.name}<br/><small style="color:#a1a1aa;">${i.reason || '-'}</small></td><td style="text-align:right;">${i.wasted}</td><td style="text-align:right;color:#f87171;font-weight:bold;">${fmtKes(i.wasteLoss)}</td></tr>`).join('')
+    : '<tr><td colspan="3" style="padding:8px 0;color:#a1a1aa;">No wastage recorded for this date.</td></tr>';
+
+  const html = `
+    <div style="font-family:Arial,sans-serif;background:#09090b;color:#f4f4f5;padding:24px;border-radius:16px;max-width:580px;margin:auto;">
+      <h2 style="color:#f59e0b;margin:0 0 4px;">${BRAND_NAME} — Low-Stock &amp; Wastage Digest</h2>
+      <p style="color:#a1a1aa;margin:0 0 18px;font-size:13px;">Shift Date: <strong>${dateStr}</strong></p>
+      <h3 style="color:#fbbf24;font-size:14px;margin:16px 0 6px;">Low-Stock Alerts (${lowList.length})</h3>
+      <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <thead><tr style="color:#a1a1aa;font-size:11px;"><th style="text-align:left;">Item</th><th style="text-align:right;">Left</th><th style="text-align:right;">Par</th></tr></thead>
+        <tbody>${lowRows}</tbody>
+      </table>
+      <h3 style="color:#f87171;font-size:14px;margin:20px 0 6px;">Wastage &amp; Breakage (${wasteList.length}) — Total ${fmtKes(wasteTotal)}</h3>
+      <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <thead><tr style="color:#a1a1aa;font-size:11px;"><th style="text-align:left;">Item &amp; Reason</th><th style="text-align:right;">Qty</th><th style="text-align:right;">Loss</th></tr></thead>
+        <tbody>${wasteRows}</tbody>
+      </table>
+      <p style="margin:18px 0 0;font-size:11px;color:#71717a;">Sent automatically by ${BRAND_NAME}</p>
+    </div>
+  `;
+
+  await axios.post(
+    'https://api.resend.com/emails',
+    { from: RESET_FROM_EMAIL, to: [recipient], subject: `${BRAND_NAME} Stock & Waste Digest (${dateStr}) — ${lowList.length} low, ${fmtKes(wasteTotal)} waste`, html },
+    { headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' }, timeout: 8000 }
+  );
+
+  return { ok: true, date: dateStr, recipient, lowCount: lowList.length, wasteCount: wasteList.length, totalWasteLoss: wasteTotal };
+}
+
+router.post('/api/kitchen/send-digest', requireAdminSession, smallJson, async (req, res) => {
+  try {
+    const result = await sendKitchenDigestEmail(req.body || {});
+    if (!result.ok) return res.status(400).json(result);
+    pushAuditLog({ event: 'KITCHEN_DIGEST_SENT', name: req.admin.username, role: 'admin', date: result.date, timestamp: new Date().toISOString() });
+    res.json(result);
+  } catch (err) {
+    console.error('Kitchen Digest Email Error:', err.response?.data || err.message);
+    res.status(500).json({ ok: false, error: 'Failed to send kitchen digest email.' });
+  }
+});
+
+router.post('/api/webhooks/vercel-deploy', smallJson, async (req, res) => {
+  if (VERCEL_WEBHOOK_SECRET) {
+    const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+    const provided = String(req.headers['x-webhook-secret'] || req.query.secret || bearer || '').trim();
+    if (!safeEqual(provided, VERCEL_WEBHOOK_SECRET)) {
+      return res.status(403).json({ ok: false, error: 'Invalid webhook secret.' });
+    }
+  }
+
+  const projectName = String(req.body?.payload?.name || BRAND_NAME);
+  const deployUrl = String(req.body?.payload?.url || '');
+  const payload = {
+    title: `🚀 ${BRAND_NAME} Updated`,
+    body: `A new version of ${projectName} is live. Open or refresh to get the latest features.`,
+    url: '/',
+    tag: 'rapid-lounge-app-update',
+  };
+
+  await Promise.allSettled(ALL_PUSH_ROLES.map((targetRole) => sendPushNotifications({ ...payload, targetRole })));
+  pushAuditLog({ event: 'VERCEL_DEPLOY_PUSH_SENT', projectName, deployUrl, timestamp: new Date().toISOString() });
+  res.json({ ok: true, broadcastedTo: ALL_PUSH_ROLES.length });
 });
 
 export default router;

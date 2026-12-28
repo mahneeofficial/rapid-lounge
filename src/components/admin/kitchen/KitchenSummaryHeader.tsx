@@ -13,10 +13,12 @@ interface KitchenSummaryHeaderProps {
   selectedDate: string;
   setSelectedDate: (date: string) => void;
   saving: boolean;
+  sendingDigest: boolean;
   savedBanner: { type: 'success' | 'error'; text: string } | null;
   totals: KitchenTotals;
   onSyncSystemSold: () => void;
   onExportCSV: () => void;
+  onSendDigest: () => void;
   onSaveLog: () => void;
 }
 
@@ -24,10 +26,12 @@ export const KitchenSummaryHeader: React.FC<KitchenSummaryHeaderProps> = ({
   selectedDate,
   setSelectedDate,
   saving,
+  sendingDigest,
   savedBanner,
   totals,
   onSyncSystemSold,
   onExportCSV,
+  onSendDigest,
   onSaveLog,
 }) => {
   return (
@@ -53,6 +57,13 @@ export const KitchenSummaryHeader: React.FC<KitchenSummaryHeaderProps> = ({
             className="bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/40 font-bold px-3.5 py-2 rounded-xl text-xs transition"
           >
             ↻ Sync System Sold
+          </button>
+          <button
+            onClick={onSendDigest}
+            disabled={sendingDigest}
+            className="bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-50 text-emerald-300 border border-emerald-500/40 font-bold px-3.5 py-2 rounded-xl text-xs transition"
+          >
+            {sendingDigest ? 'Sending...' : 'Send Digest'}
           </button>
           <button
             onClick={onExportCSV}
