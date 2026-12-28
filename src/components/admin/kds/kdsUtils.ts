@@ -39,6 +39,35 @@ export const isCompletedStatus = (status: string = '') => {
 
 export const isNoShowStatus = (status: string = '') => status.toUpperCase().includes('NO-SHOW');
 
+export const getOrderSlaInfo = (createdAt?: string, nowMs: number = Date.now()) => {
+  if (!createdAt) return null;
+  const createdMs = new Date(createdAt).getTime();
+  if (Number.isNaN(createdMs)) return null;
+
+  const mins = Math.max(0, Math.floor((nowMs - createdMs) / 60000));
+  const label = mins < 1 ? 'Just now' : mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h ${mins % 60}m`;
+
+  if (mins >= 15) {
+    return {
+      mins,
+      label: `🔥 ${label}`,
+      className: 'bg-red-500/20 text-red-400 border-red-500/50 animate-pulse',
+    };
+  }
+  if (mins >= 8) {
+    return {
+      mins,
+      label: `⏱ ${label}`,
+      className: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+    };
+  }
+  return {
+    mins,
+    label: `⏱ ${label}`,
+    className: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+  };
+};
+
 export const splitOrderItems = (itemsText: string, stationMap: Record<string, 'bar' | 'kitchen'>) => {
   const rawParts = itemsText
     .split(',')

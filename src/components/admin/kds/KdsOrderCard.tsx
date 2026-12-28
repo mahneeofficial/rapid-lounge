@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  getOrderSlaInfo,
   getPaymentKind,
   isCompletedStatus,
   isNoShowStatus,
@@ -41,7 +42,16 @@ export const KdsOrderCard: React.FC<KdsOrderCardProps> = ({
 }) => {
   const isCompleted = isCompletedStatus(order.status);
   const isNoShow = isNoShowStatus(order.status);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (isCompleted || isNoShow) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, [isCompleted, isNoShow]);
+
   const payment = getPaymentKind(order);
+  const sla = !isCompleted && !isNoShow ? getOrderSlaInfo(order.created_at, nowMs) : null;
   const { table, items, cashChangeNote } = parseUnitBooked(order.unit_booked);
   const { kitchen, bar } = splitOrderItems(items, stationMap);
   const amount = Number(order.total_amount || 0).toLocaleString();
@@ -70,9 +80,16 @@ export const KdsOrderCard: React.FC<KdsOrderCardProps> = ({
     >
       <div className="space-y-3">
         <div className="flex justify-between items-start gap-2">
-          <span className="text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/30 px-2 py-0.5 rounded font-mono font-bold">
-            {order.ticket_code}
-          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/30 px-2 py-0.5 rounded font-mono font-bold">
+              {order.ticket_code}
+            </span>
+            {sla && (
+              <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${sla.className}`}>
+                {sla.label}
+              </span>
+            )}
+          </div>
           <div className="flex items-center gap-1.5">
             <span className={`text-[10px] font-black uppercase font-mono px-2 py-0.5 rounded-lg border ${badgeClass}`}>
               {badgeText}
