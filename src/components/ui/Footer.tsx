@@ -12,6 +12,7 @@ interface FooterProps {
 }
 
 const HIDE_FOOTER_KEY = 'rl_footer_hidden';
+const INSTALL_DISMISS_KEY = 'rl_install_banner_dismissed';
 
 const DEFAULT_SOCIAL_LINKS = {
   instagram: 'https://www.instagram.com/rapidloungevoi/',
@@ -70,6 +71,16 @@ export const Footer: React.FC<FooterProps> = ({
     }
     setPermanentlyHidden(true);
     setShowConfirm(false);
+    setMobileOpen(false);
+  };
+
+  const handleOpenInstall = () => {
+    try {
+      localStorage.removeItem(INSTALL_DISMISS_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    window.dispatchEvent(new CustomEvent('rl-open-install-banner'));
     setMobileOpen(false);
   };
 
@@ -169,6 +180,15 @@ export const Footer: React.FC<FooterProps> = ({
           {t('footerConnect')}
         </h5>
         <ul className="space-y-2 text-zinc-400">
+          <li>
+            <button
+              type="button"
+              onClick={handleOpenInstall}
+              className="hover:text-amber-400 font-semibold text-amber-400/90 transition"
+            >
+              📲 Install App
+            </button>
+          </li>
           <li>
             <button
               type="button"

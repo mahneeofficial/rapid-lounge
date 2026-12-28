@@ -100,13 +100,6 @@ export const InstallAppBanner: React.FC = () => {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
   useEffect(() => {
-    if (isRunningStandalone()) return;
-    try {
-      if (localStorage.getItem(DISMISS_KEY) === '1') return;
-    } catch {
-      // Ignore storage errors
-    }
-
     const detected = detectPlatform();
     setPlatform(detected);
 
@@ -120,30 +113,25 @@ export const InstallAppBanner: React.FC = () => {
         .catch(() => {});
     }
 
-    let promptReceived = false;
-
-    if (
-      detected.os === 'ios' ||
-      detected.browser === 'in-app' ||
-      detected.browser === 'firefox' ||
-      detected.browser === 'samsung'
-    ) {
+    const handleOpenManual = () => {
+      if (isRunningStandalone()) return;
+      setInstalled(false);
+      setInstalling(false);
       setVisible(true);
-    }
-
-    // Fallback: if Chrome/Edge/Brave/Opera hasn't fired beforeinstallprompt after 3s,
-    // still show the banner with manual install steps so testers can always find it.
-    const fallbackTimer = window.setTimeout(() => {
-      if (!promptReceived && !isRunningStandalone()) {
-        setVisible(true);
-      }
-    }, 3000);
+      setShowSteps(true);
+    };
+    window.addEventListener('rl-open-install-banner', handleOpenManual);
 
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
-      promptReceived = true;
       setDeferredPrompt(e as BeforeInstallPromptEvent);
-      setVisible(true);
+      if (!isRunningStandalone()) {
+        try {
+          if (localStorage.getItem(DISMISS_KEY) !== '1') setVisible(true);
+        } catch {
+          setVisible(true);
+        }
+      }
     };
 
     const handleAppInstalled = () => {
@@ -160,8 +148,35 @@ export const InstallAppBanner: React.FC = () => {
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
     window.addEventListener('appinstalled', handleAppInstalled);
+
+    let fallbackTimer: number | undefined;
+    if (!isRunningStandalone()) {
+      let dismissed = false;
+      try {
+        dismissed = localStorage.getItem(DISMISS_KEY) === '1';
+      } catch {
+        dismissed = false;
+      }
+
+      if (!dismissed) {
+        if (
+          detected.os === 'ios' ||
+          detected.browser === 'in-app' ||
+          detected.browser === 'firefox' ||
+          detected.browser === 'samsung'
+        ) {
+          setVisible(true);
+        } else {
+          fallbackTimer = window.setTimeout(() => {
+            if (!isRunningStandalone()) setVisible(true);
+          }, 3000);
+        }
+      }
+    }
+
     return () => {
-      window.clearTimeout(fallbackTimer);
+      if (fallbackTimer) window.clearTimeout(fallbackTimer);
+      window.removeEventListener('rl-open-install-banner', handleOpenManual);
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
     };
@@ -194,7 +209,6 @@ export const InstallAppBanner: React.FC = () => {
         const { outcome } = await deferredPrompt.userChoice;
         if (outcome === 'accepted') {
           setDeferredPrompt(null);
-          // Fallback auto-hide if browser doesn't fire appinstalled immediately
           window.setTimeout(() => {
             setInstalling(false);
             setInstalled(true);
