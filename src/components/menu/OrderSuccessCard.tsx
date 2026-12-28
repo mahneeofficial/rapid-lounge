@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from '../../supabaseClient';
 import { emitCustomerNotification } from '../notifications/notificationCatalog';
+import { openWhatsAppReceipt, printCustomerReceipt } from './receiptUtils';
 
 interface OrderSuccessCardProps {
   orderSubmitted: {
@@ -16,6 +17,9 @@ interface LiveOrderStatus {
   status: string;
   claimed_by: string | null;
   delivered_at: string | null;
+  unit_booked?: string | null;
+  customer_name?: string | null;
+  created_at?: string | null;
 }
 
 const getStepIndex = (status: string, claimedBy: string | null): number => {
@@ -61,7 +65,7 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
       if (document.hidden) return;
       const { data } = await supabase
         .from('orders')
-        .select('status, claimed_by, delivered_at')
+        .select('status, claimed_by, delivered_at, unit_booked, customer_name, created_at')
         .eq('ticket_code', orderSubmitted.ticketCode)
         .maybeSingle();
       if (active && data) {
@@ -95,6 +99,18 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
   const isDelivered = currentStep === 3;
   const isNoShow = isFlaggedNoShow(live?.status || '');
 
+  const receiptData = {
+    ticketCode: orderSubmitted.ticketCode,
+    table: orderSubmitted.table,
+    method: orderSubmitted.method,
+    total: orderSubmitted.total,
+    customerName: live?.customer_name,
+    unitBooked: live?.unit_booked,
+    status: live?.status,
+    claimedBy: live?.claimed_by,
+    createdAt: live?.created_at,
+  };
+
   const handleDisputeOrder = async () => {
     if (disputing || disputeSent) return;
     setDisputing(true);
@@ -108,9 +124,7 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
       },
     ]);
     setDisputing(false);
-    if (!error) {
-      setDisputeSent(true);
-    }
+    if (!error) setDisputeSent(true);
   };
 
   const handleSubmitFeedback = async (e: React.FormEvent) => {
@@ -150,7 +164,6 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
       }`}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {/* Subtle Diagonal Anti-Screenshot Watermark */}
       <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.05] rotate-[-24deg]">
         <p className="text-2xl font-black tracking-widest text-amber-400 whitespace-nowrap font-mono">
           RAPID VOI • {orderSubmitted.ticketCode}
@@ -188,7 +201,6 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
         </p>
       </div>
 
-      {/* Anti-Theft Dispute Box (only visible to this exact customer if flagged) */}
       {isNoShow && (
         <div className="relative bg-red-500/10 border border-red-500/40 rounded-xl p-3 space-y-2 text-left">
           <p className="text-[11px] font-bold text-red-300">
@@ -215,13 +227,27 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
         {orderSubmitted.ticketCode}
       </div>
 
-      {/* Live 4-Step Order Tracker */}
+      <div className="relative grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => printCustomerReceipt(receiptData)}
+          className="bg-zinc-900 hover:bg-zinc-800 text-amber-400 border border-amber-500/30 font-bold py-2 rounded-xl text-[11px] transition"
+        >
+          Print E-Receipt
+        </button>
+        <button
+          type="button"
+          onClick={() => openWhatsAppReceipt(receiptData)}
+          className="bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 font-bold py-2 rounded-xl text-[11px] transition"
+        >
+          WhatsApp Receipt
+        </button>
+      </div>
+
       {!isNoShow && (
         <div className="relative bg-zinc-900/70 border border-zinc-800/80 rounded-xl p-3 space-y-2.5 text-left">
           <div className="flex justify-between items-center text-[10px] font-mono">
-            <span className="text-zinc-400 uppercase font-bold tracking-wider">
-              Live Order Status
-            </span>
+            <span className="text-zinc-400 uppercase font-bold tracking-wider">Live Order Status</span>
             <span className="flex items-center gap-1.5 text-emerald-400 font-bold">
               <span className={`w-1.5 h-1.5 rounded-full bg-emerald-400 ${isDelivered ? '' : 'animate-ping'}`} />
               {isDelivered ? 'Complete' : `Live • ${liveTime}`}
@@ -233,16 +259,8 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
               const done = idx <= currentStep;
               return (
                 <div key={label} className="space-y-1 text-center">
-                  <div
-                    className={`h-1.5 rounded-full transition-colors duration-300 ${
-                      done ? 'bg-amber-400' : 'bg-zinc-800'
-                    }`}
-                  />
-                  <span
-                    className={`block text-[9px] font-mono leading-tight ${
-                      done ? 'text-white font-bold' : 'text-zinc-600'
-                    }`}
-                  >
+                  <div className={`h-1.5 rounded-full transition-colors duration-300 ${done ? 'bg-amber-400' : 'bg-zinc-800'}`} />
+                  <span className={`block text-[9px] font-mono leading-tight ${done ? 'text-white font-bold' : 'text-zinc-600'}`}>
                     {label}
                   </span>
                 </div>
@@ -258,7 +276,6 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
         </div>
       )}
 
-      {/* Optional Kilimall-Style Rating & Feedback Box */}
       <div className="relative bg-zinc-900/80 border border-zinc-800 rounded-xl p-3 space-y-2.5 text-left">
         <p className="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-400 text-center">
           Rate Your Service (Optional)
@@ -276,9 +293,7 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
                   type="button"
                   onClick={() => setRating(star)}
                   aria-label={`Rate ${star} out of 5 stars`}
-                  className={`text-xl leading-none transition transform hover:scale-110 ${
-                    star <= rating ? 'text-amber-400' : 'text-zinc-600'
-                  }`}
+                  className={`text-xl leading-none transition transform hover:scale-110 ${star <= rating ? 'text-amber-400' : 'text-zinc-600'}`}
                 >
                   ★
                 </button>
