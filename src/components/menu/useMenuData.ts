@@ -8,6 +8,8 @@ import {
   type MenuItem,
 } from './types';
 
+const PROMO_SETTING_KEY = 'happy_hour_promo';
+
 export function useMenuData() {
   const [items, setItems] = useState<MenuItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -27,12 +29,19 @@ export function useMenuData() {
 
   useEffect(() => {
     fetchLiveMenu();
+    fetchRemotePromo();
 
     const handleCurrencyChange = (e: Event) => {
       const custom = e as CustomEvent<AppCurrency>;
       if (custom.detail) setCurrency(custom.detail);
     };
+    const handlePromoChange = (e: Event) => {
+      const custom = e as CustomEvent<HappyHourPromo | null>;
+      setPromo(custom.detail || null);
+    };
+
     window.addEventListener('rl-currency-change', handleCurrencyChange);
+    window.addEventListener('rl-promo-change', handlePromoChange);
 
     try {
       const rawPromo = localStorage.getItem(PROMO_STORAGE_KEY);
@@ -41,7 +50,13 @@ export function useMenuData() {
       setPromo(null);
     }
 
-    return () => window.removeEventListener('rl-currency-change', handleCurrencyChange);
+    const promoPoll = window.setInterval(fetchRemotePromo, 60000);
+
+    return () => {
+      window.removeEventListener('rl-currency-change', handleCurrencyChange);
+      window.removeEventListener('rl-promo-change', handlePromoChange);
+      window.clearInterval(promoPoll);
+    };
   }, []);
 
   useEffect(() => {
@@ -84,6 +99,33 @@ export function useMenuData() {
       setItems([]);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const fetchRemotePromo = async () => {
+    try {
+      const { data } = await supabase
+        .from('lounge_settings')
+        .select('setting_value')
+        .eq('setting_key', PROMO_SETTING_KEY)
+        .maybeSingle();
+
+      if (!data?.setting_value) {
+        setPromo(null);
+        localStorage.removeItem(PROMO_STORAGE_KEY);
+        return;
+      }
+
+      const parsed = JSON.parse(String(data.setting_value)) as HappyHourPromo;
+      if (parsed?.active && parsed.endsAt) {
+        setPromo(parsed);
+        localStorage.setItem(PROMO_STORAGE_KEY, JSON.stringify(parsed));
+      } else {
+        setPromo(null);
+        localStorage.removeItem(PROMO_STORAGE_KEY);
+      }
+    } catch {
+      // Keep cached local promo if offline
     }
   };
 

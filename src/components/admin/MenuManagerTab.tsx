@@ -11,6 +11,8 @@ import { PromoCountdownCard } from './menu/PromoCountdownCard';
 import { AddMenuItemForm } from './menu/AddMenuItemForm';
 import { MenuItemsList } from './menu/MenuItemsList';
 
+const PROMO_SETTING_KEY = 'happy_hour_promo';
+
 const inferStationFromCategory = (category: string): 'bar' | 'kitchen' => {
   const cat = String(category || '').toLowerCase();
   return cat.includes('food') ||
@@ -37,6 +39,7 @@ export const MenuManagerTab: React.FC = () => {
   const [editingPriceId, setEditingPriceId] = useState<number | null>(null);
   const [editingPriceValue, setEditingPriceValue] = useState('');
 
+  const [promoSettingId, setPromoSettingId] = useState<number | string | null>(null);
   const [promoTitle, setPromoTitle] = useState('Happy Hour Special');
   const [promoDiscount, setPromoDiscount] = useState('20');
   const [promoCategory, setPromoCategory] = useState('Cocktails');
@@ -60,6 +63,7 @@ export const MenuManagerTab: React.FC = () => {
 
   useEffect(() => {
     fetchMenuItems();
+    fetchActivePromo();
   }, []);
 
   const handleCategoryChange = (nextCategory: string) => {
@@ -77,16 +81,53 @@ export const MenuManagerTab: React.FC = () => {
     setLoading(false);
   };
 
+  const fetchActivePromo = async () => {
+    const { data } = await supabase
+      .from('lounge_settings')
+      .select('id, setting_value')
+      .eq('setting_key', PROMO_SETTING_KEY)
+      .maybeSingle();
+
+    if (!data) return;
+    if (data.id !== undefined && data.id !== null) setPromoSettingId(data.id);
+    if (!data.setting_value) {
+      setActivePromo(null);
+      localStorage.removeItem(PROMO_STORAGE_KEY);
+      return;
+    }
+    try {
+      const parsed = JSON.parse(String(data.setting_value)) as HappyHourPromo;
+      if (parsed?.active) {
+        setActivePromo(parsed);
+        localStorage.setItem(PROMO_STORAGE_KEY, JSON.stringify(parsed));
+      } else {
+        setActivePromo(null);
+        localStorage.removeItem(PROMO_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore malformed JSON
+    }
+  };
+
+  const syncPromoToSupabase = async (promoData: HappyHourPromo | null) => {
+    const valueStr = promoData ? JSON.stringify(promoData) : '';
+    if (promoSettingId !== null) {
+      await adminUpdate('lounge_settings', promoSettingId, { setting_value: valueStr });
+    } else {
+      const inserted = await adminInsert<any>('lounge_settings', {
+        setting_key: PROMO_SETTING_KEY,
+        setting_value: valueStr,
+      });
+      const row = Array.isArray(inserted) ? inserted[0] : inserted;
+      if (row?.id !== undefined && row?.id !== null) setPromoSettingId(row.id);
+    }
+  };
+
   const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 2 * 1024 * 1024) {
-      setModalConfig({
-        isOpen: true,
-        title: 'Image Too Large',
-        message: 'Please select an image file under 2MB.',
-        type: 'alert',
-      });
+      setModalConfig({ isOpen: true, title: 'Image Too Large', message: 'Please select an image file under 2MB.', type: 'alert' });
       return;
     }
     const reader = new FileReader();
@@ -97,12 +138,7 @@ export const MenuManagerTab: React.FC = () => {
   const handleAddItem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !price) {
-      setModalConfig({
-        isOpen: true,
-        title: 'Missing Details',
-        message: 'Please enter item name and price.',
-        type: 'alert',
-      });
+      setModalConfig({ isOpen: true, title: 'Missing Details', message: 'Please enter item name and price.', type: 'alert' });
       return;
     }
 
@@ -131,30 +167,17 @@ export const MenuManagerTab: React.FC = () => {
         type: 'alert',
       });
     } catch (err: any) {
-      setModalConfig({
-        isOpen: true,
-        title: 'Save Failed',
-        message: err?.message || 'Could not add menu item.',
-        type: 'alert',
-      });
+      setModalConfig({ isOpen: true, title: 'Save Failed', message: err?.message || 'Could not add menu item.', type: 'alert' });
     }
   };
 
   const handleQuickRestock = async (item: any, delta: number) => {
     const updated = Math.max(0, Number(item.stock_quantity ?? 50) + delta);
     try {
-      await adminUpdate('menu_items', item.id, {
-        stock_quantity: updated,
-        is_available: updated > 0,
-      });
+      await adminUpdate('menu_items', item.id, { stock_quantity: updated, is_available: updated > 0 });
       fetchMenuItems();
     } catch (err: any) {
-      setModalConfig({
-        isOpen: true,
-        title: 'Update Failed',
-        message: err?.message || 'Could not update stock quantity.',
-        type: 'alert',
-      });
+      setModalConfig({ isOpen: true, title: 'Update Failed', message: err?.message || 'Could not update stock quantity.', type: 'alert' });
     }
   };
 
@@ -163,12 +186,7 @@ export const MenuManagerTab: React.FC = () => {
       await adminUpdate('menu_items', item.id, { is_available: !item.is_available });
       fetchMenuItems();
     } catch (err: any) {
-      setModalConfig({
-        isOpen: true,
-        title: 'Update Failed',
-        message: err?.message || 'Could not toggle item availability.',
-        type: 'alert',
-      });
+      setModalConfig({ isOpen: true, title: 'Update Failed', message: err?.message || 'Could not toggle item availability.', type: 'alert' });
     }
   };
 
@@ -184,16 +202,11 @@ export const MenuManagerTab: React.FC = () => {
       setEditingPriceValue('');
       fetchMenuItems();
     } catch (err: any) {
-      setModalConfig({
-        isOpen: true,
-        title: 'Price Update Failed',
-        message: err?.message || 'Could not save new price.',
-        type: 'alert',
-      });
+      setModalConfig({ isOpen: true, title: 'Price Update Failed', message: err?.message || 'Could not save new price.', type: 'alert' });
     }
   };
 
-  const handleStartPromo = (e: React.FormEvent) => {
+  const handleStartPromo = async (e: React.FormEvent) => {
     e.preventDefault();
     const hours = Math.max(0.5, parseFloat(promoHours) || 3);
     const discount = Math.min(90, Math.max(1, parseInt(promoDiscount, 10) || 20));
@@ -205,19 +218,31 @@ export const MenuManagerTab: React.FC = () => {
       endsAt: new Date(Date.now() + hours * 3600000).toISOString(),
     };
 
-    localStorage.setItem(PROMO_STORAGE_KEY, JSON.stringify(promoData));
-    setActivePromo(promoData);
-    setModalConfig({
-      isOpen: true,
-      title: 'Happy Hour Activated',
-      message: `${promoData.title} (${discount}% OFF ${promoCategory}) is now live on the digital menu for ${hours} hour(s).`,
-      type: 'alert',
-    });
+    try {
+      await syncPromoToSupabase(promoData);
+      localStorage.setItem(PROMO_STORAGE_KEY, JSON.stringify(promoData));
+      setActivePromo(promoData);
+      window.dispatchEvent(new CustomEvent('rl-promo-change', { detail: promoData }));
+      setModalConfig({
+        isOpen: true,
+        title: 'Happy Hour Synced Live',
+        message: `${promoData.title} (${discount}% OFF ${promoCategory}) is now live across all customer devices for ${hours} hour(s).`,
+        type: 'alert',
+      });
+    } catch (err: any) {
+      setModalConfig({ isOpen: true, title: 'Promo Sync Failed', message: err?.message || 'Could not activate Happy Hour on Supabase.', type: 'alert' });
+    }
   };
 
-  const handleStopPromo = () => {
-    localStorage.removeItem(PROMO_STORAGE_KEY);
-    setActivePromo(null);
+  const handleStopPromo = async () => {
+    try {
+      await syncPromoToSupabase(null);
+      localStorage.removeItem(PROMO_STORAGE_KEY);
+      setActivePromo(null);
+      window.dispatchEvent(new CustomEvent('rl-promo-change', { detail: null }));
+    } catch (err: any) {
+      setModalConfig({ isOpen: true, title: 'Stop Failed', message: err?.message || 'Could not stop Happy Hour on Supabase.', type: 'alert' });
+    }
   };
 
   const handleToggleSelectAll = () => {
@@ -225,11 +250,7 @@ export const MenuManagerTab: React.FC = () => {
   };
 
   const handleToggleSelect = (id: number) => {
-    setSelectedIds(
-      selectedIds.includes(id)
-        ? selectedIds.filter((item) => item !== id)
-        : [...selectedIds, id]
-    );
+    setSelectedIds(selectedIds.includes(id) ? selectedIds.filter((item) => item !== id) : [...selectedIds, id]);
   };
 
   const executeBatchDelete = async () => {
@@ -240,12 +261,7 @@ export const MenuManagerTab: React.FC = () => {
       fetchMenuItems();
       setModalConfig({ isOpen: false, title: '', message: '', type: 'alert' });
     } catch (err: any) {
-      setModalConfig({
-        isOpen: true,
-        title: 'Delete Failed',
-        message: err?.message || 'Could not delete selected menu items.',
-        type: 'alert',
-      });
+      setModalConfig({ isOpen: true, title: 'Delete Failed', message: err?.message || 'Could not delete selected menu items.', type: 'alert' });
     }
   };
 
