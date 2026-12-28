@@ -4,6 +4,7 @@ import { verifySecret, signSessionToken } from '../../security.js';
 import { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, ACTIVE_SESSION_WINDOW_MS, sbHeaders } from '../config.js';
 import { pushAuditLog, loginLimiter, checkLockout, recordFail, clearLockout } from '../store.js';
 import { requireStaffAuth } from '../middleware.js';
+import { sendPushNotifications } from './pushRoutes.js';
 
 const router = express.Router();
 const smallJson = express.json({ limit: '100kb' });
@@ -36,19 +37,61 @@ router.patch('/api/staff/orders/:id', requireStaffAuth, smallJson, async (req, r
   }
 
   try {
+    const isAdmin = String(req.staff.role || '').toLowerCase() === 'admin';
+    const { data: existingRows } = await axios.get(
+      `${SUPABASE_URL}/rest/v1/orders?id=eq.${encodeURIComponent(id)}&select=id,ticket_code,status,is_redeemed,total_amount,claimed_by&limit=1`,
+      { headers: sbHeaders(), timeout: 8000 }
+    );
+    const existing = Array.isArray(existingRows) ? existingRows[0] : null;
+    if (!existing) {
+      return res.status(404).json({ error: 'Order not found.' });
+    }
+
+    // Prevent non-admin staff from un-redeeming tickets or reopening completed orders
+    if (!isAdmin) {
+      if (existing.is_redeemed && allowed.is_redeemed === false) {
+        return res.status(403).json({ error: 'Redeemed tickets cannot be reversed without a Manager.' });
+      }
+      const prevStatus = String(existing.status || '').toUpperCase();
+      if (prevStatus.includes('DELIVERED & COMPLETED') && allowed.status && allowed.status.toUpperCase() !== prevStatus) {
+        return res.status(403).json({ error: 'Completed orders are locked and require a Manager to edit.' });
+      }
+    }
+
     const { data } = await axios.patch(
       `${SUPABASE_URL}/rest/v1/orders?id=eq.${encodeURIComponent(id)}`,
       allowed,
       { headers: { ...sbHeaders(), Prefer: 'return=representation' }, timeout: 10000 }
     );
+
+    const nextStatusUpper = String(allowed.status || '').toUpperCase();
+    const isFlagged =
+      nextStatusUpper.includes('NO-SHOW') ||
+      nextStatusUpper.includes('CANCELLED') ||
+      nextStatusUpper.includes('VOIDED');
+
     pushAuditLog({
-      event: 'STAFF_UPDATE_ORDER',
+      event: isFlagged ? 'ORDER_FLAGGED_ALERT' : 'STAFF_UPDATE_ORDER',
       name: req.staff.name,
       role: req.staff.role,
       orderId: id,
+      ticketCode: existing.ticket_code,
+      previousStatus: existing.status,
       updates: allowed,
       timestamp: new Date().toISOString(),
     });
+
+    if (isFlagged) {
+      sendPushNotifications({
+        targetRole: 'admin',
+        title: `🚨 Order Flagged — ${existing.ticket_code}`,
+        body: `${req.staff.name} set KES ${Number(existing.total_amount || 0).toLocaleString()} order to: ${allowed.status}`,
+        url: '/#rl-portal-v829',
+        tag: `flag-${existing.ticket_code}`,
+        requireInteraction: true,
+      }).catch(() => {});
+    }
+
     res.json({ data });
   } catch (error) {
     res.status(500).json({ error: error.response?.data?.message || 'Failed to update order.' });
