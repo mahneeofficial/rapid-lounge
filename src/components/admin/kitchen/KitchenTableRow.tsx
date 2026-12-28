@@ -21,6 +21,12 @@ interface KitchenTableRowProps {
   onUpdate: <K extends keyof KitchenEntry>(id: number, field: K, value: KitchenEntry[K]) => void;
 }
 
+const parseNonNegativeInt = (raw: string) => {
+  if (raw.trim() === '') return 0;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
+};
+
 export const KitchenTableRow: React.FC<KitchenTableRowProps> = ({ row, onUpdate }) => {
   const remaining = row.opening + row.added - row.sold - row.wasted;
   const isLow = remaining <= row.parLevel;
@@ -35,36 +41,40 @@ export const KitchenTableRow: React.FC<KitchenTableRowProps> = ({ row, onUpdate 
         <input
           type="number"
           min={0}
-          value={row.opening}
-          onChange={(e) => onUpdate(row.id, 'opening', Math.max(0, Number(e.target.value)))}
-          className="w-16 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-center font-mono text-white"
+          placeholder="0"
+          value={row.opening === 0 ? '' : row.opening}
+          onChange={(e) => onUpdate(row.id, 'opening', parseNonNegativeInt(e.target.value))}
+          className="w-16 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-center font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-amber-500"
         />
       </td>
       <td className="p-2 text-center">
         <input
           type="number"
           min={0}
-          value={row.added}
-          onChange={(e) => onUpdate(row.id, 'added', Math.max(0, Number(e.target.value)))}
-          className="w-16 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-center font-mono text-emerald-300"
+          placeholder="0"
+          value={row.added === 0 ? '' : row.added}
+          onChange={(e) => onUpdate(row.id, 'added', parseNonNegativeInt(e.target.value))}
+          className="w-16 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-center font-mono text-emerald-300 placeholder-zinc-600 focus:outline-none focus:border-emerald-500"
         />
       </td>
       <td className="p-2 text-center">
         <input
           type="number"
           min={0}
-          value={row.sold}
-          onChange={(e) => onUpdate(row.id, 'sold', Math.max(0, Number(e.target.value)))}
-          className="w-16 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-center font-mono text-amber-300"
+          placeholder="0"
+          value={row.sold === 0 ? '' : row.sold}
+          onChange={(e) => onUpdate(row.id, 'sold', parseNonNegativeInt(e.target.value))}
+          className="w-16 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-center font-mono text-amber-300 placeholder-zinc-600 focus:outline-none focus:border-amber-500"
         />
       </td>
       <td className="p-2 text-center">
         <input
           type="number"
           min={0}
-          value={row.wasted}
-          onChange={(e) => onUpdate(row.id, 'wasted', Math.max(0, Number(e.target.value)))}
-          className="w-16 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-center font-mono text-red-400"
+          placeholder="0"
+          value={row.wasted === 0 ? '' : row.wasted}
+          onChange={(e) => onUpdate(row.id, 'wasted', parseNonNegativeInt(e.target.value))}
+          className="w-16 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-center font-mono text-red-400 placeholder-zinc-600 focus:outline-none focus:border-red-500"
         />
       </td>
       <td className="p-2 text-center font-mono font-black">
@@ -84,9 +94,10 @@ export const KitchenTableRow: React.FC<KitchenTableRowProps> = ({ row, onUpdate 
         <input
           type="number"
           min={0}
-          value={row.unitCost}
-          onChange={(e) => onUpdate(row.id, 'unitCost', Math.max(0, Number(e.target.value)))}
-          className="w-20 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-center font-mono text-zinc-200"
+          placeholder="0"
+          value={row.unitCost === 0 ? '' : row.unitCost}
+          onChange={(e) => onUpdate(row.id, 'unitCost', parseNonNegativeInt(e.target.value))}
+          className="w-20 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-center font-mono text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-amber-500"
         />
       </td>
       <td className="p-2 space-y-1.5">
