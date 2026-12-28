@@ -129,93 +129,105 @@ export const MenuSection: React.FC<MenuSectionProps> = ({ cart, addToCart, remov
               <p className="text-xs text-zinc-500">{t('menuEmptySub')}</p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
               {filteredAndSortedItems.map((item) => {
                 const stock = item.stock_quantity ?? 50;
                 const isOut = !item.is_available || stock <= 0;
                 const cartMatch = cart.find((c) => c.name === item.name);
                 const finalPrice = getEffectivePrice(item);
                 const isDiscounted = finalPrice < item.price;
+
                 return (
                   <div
                     key={item.id}
-                    className={`p-4 sm:p-5 rounded-3xl border transition flex flex-col justify-between space-y-4 ${
+                    className={`rounded-3xl border overflow-hidden transition flex flex-col justify-between group ${
                       isOut
                         ? 'bg-zinc-950/40 border-zinc-900/80 opacity-50'
-                        : 'bg-zinc-900/60 border-zinc-800/80 hover:border-amber-500/50'
+                        : 'bg-zinc-900/60 border-zinc-800/80 hover:border-amber-500/50 shadow-xl'
                     }`}
                   >
-                    <div className="space-y-3">
-                      <div className="w-full h-36 sm:h-40 rounded-2xl bg-zinc-950 border border-zinc-800/80 overflow-hidden relative flex items-center justify-center">
-                        {item.image_url ? (
-                          <img
-                            src={item.image_url}
-                            alt={item.name}
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <span className="text-3xl opacity-50">🍸</span>
-                        )}
-                        {isDiscounted && promo && (
-                          <span className="absolute top-2.5 left-2.5 text-[9px] px-2.5 py-0.5 rounded-full font-bold uppercase font-mono bg-amber-500 text-black">
-                            -{promo.discountPercent}% {t('menuOff')}
+                    <div className="w-full h-52 sm:h-56 bg-zinc-950 border-b border-zinc-800/80 overflow-hidden relative flex items-center justify-center">
+                      {item.image_url ? (
+                        <img
+                          src={item.image_url}
+                          alt={item.name}
+                          className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
+                        />
+                      ) : (
+                        <div className="flex flex-col items-center justify-center gap-2 text-zinc-500">
+                          <span className="text-4xl opacity-60">🍸</span>
+                          <span className="text-[10px] font-mono uppercase tracking-widest opacity-60">
+                            {item.category}
                           </span>
-                        )}
-                        <span
-                          className={`absolute top-2.5 right-2.5 text-[9px] px-2.5 py-0.5 rounded-full font-mono font-bold uppercase ${
-                            !isOut
-                              ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
-                              : 'bg-red-500/20 text-red-400 border border-red-500/40'
-                          }`}
-                        >
-                          {!isOut ? `${t('menuInStock')} (${stock})` : t('menuOutOfStock')}
+                        </div>
+                      )}
+                      {isDiscounted && promo && (
+                        <span className="absolute top-3 left-3 text-[10px] px-2.5 py-1 rounded-full font-bold uppercase font-mono bg-amber-500 text-black shadow-lg">
+                          -{promo.discountPercent}% {t('menuOff')}
                         </span>
-                      </div>
+                      )}
+                      <span
+                        className={`absolute top-3 right-3 text-[10px] px-2.5 py-1 rounded-full font-mono font-bold uppercase shadow-lg ${
+                          !isOut
+                            ? 'bg-black/75 text-emerald-400 border border-emerald-500/40'
+                            : 'bg-black/75 text-red-400 border border-red-500/40'
+                        }`}
+                      >
+                        {!isOut ? `${t('menuInStock')} (${stock})` : t('menuOutOfStock')}
+                      </span>
+                    </div>
+
+                    <div className="p-5 flex-1 flex flex-col justify-between gap-4">
                       <div>
                         <span className="text-[10px] text-amber-400 font-mono uppercase font-bold tracking-wider">
                           {item.category}
                         </span>
-                        <h4 className="text-base font-bold text-white mt-0.5">{item.name}</h4>
+                        <h4 className="text-base sm:text-lg font-bold text-white mt-0.5">
+                          {item.name}
+                        </h4>
                         {item.description && (
-                          <p className="text-[11px] text-zinc-400 line-clamp-2 mt-1">
+                          <p className="text-xs text-zinc-400 line-clamp-2 mt-1">
                             {item.description}
                           </p>
                         )}
                       </div>
-                    </div>
-                    <div className="flex justify-between items-center pt-3 border-t border-zinc-800/80 gap-2">
-                      <div>
-                        {isDiscounted && (
-                          <span className="block text-[10px] text-zinc-500 line-through font-mono">
-                            KES {item.price.toLocaleString()}
+
+                      <div className="flex justify-between items-center pt-3 border-t border-zinc-800/80 gap-2">
+                        <div>
+                          {isDiscounted && (
+                            <span className="block text-[10px] text-zinc-500 line-through font-mono">
+                              KES {item.price.toLocaleString()}
+                            </span>
+                          )}
+                          <span className="text-sm sm:text-base font-black text-amber-400 font-mono">
+                            {formatPrice(finalPrice)}
+                          </span>
+                        </div>
+                        {!isOut ? (
+                          <div className="flex items-center gap-2 shrink-0">
+                            {cartMatch && (
+                              <button
+                                onClick={() => removeFromCart(item.name)}
+                                className="w-8 h-8 bg-zinc-800 hover:bg-zinc-700 text-white rounded-xl font-bold text-xs"
+                              >
+                                -
+                              </button>
+                            )}
+                            <button
+                              onClick={() =>
+                                addToCart(item.name, finalPrice, item.image_url, item.id)
+                              }
+                              className="bg-amber-500 hover:bg-amber-600 text-black font-extrabold px-4 py-2 rounded-xl text-xs transition"
+                            >
+                              {cartMatch ? `${cartMatch.qty} ${t('menuInCart')}` : t('menuAddBtn')}
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-[10px] text-red-400 font-bold uppercase font-mono">
+                            {t('menuUnavailable')}
                           </span>
                         )}
-                        <span className="text-sm sm:text-base font-black text-amber-400 font-mono">
-                          {formatPrice(finalPrice)}
-                        </span>
                       </div>
-                      {!isOut ? (
-                        <div className="flex items-center gap-2 shrink-0">
-                          {cartMatch && (
-                            <button
-                              onClick={() => removeFromCart(item.name)}
-                              className="w-8 h-8 bg-zinc-800 hover:bg-zinc-700 text-white rounded-xl font-bold text-xs"
-                            >
-                              -
-                            </button>
-                          )}
-                          <button
-                            onClick={() => addToCart(item.name, finalPrice, item.image_url, item.id)}
-                            className="bg-amber-500 hover:bg-amber-600 text-black font-extrabold px-4 py-2 rounded-xl text-xs transition"
-                          >
-                            {cartMatch ? `${cartMatch.qty} ${t('menuInCart')}` : t('menuAddBtn')}
-                          </button>
-                        </div>
-                      ) : (
-                        <span className="text-[10px] text-red-400 font-bold uppercase font-mono">
-                          {t('menuUnavailable')}
-                        </span>
-                      )}
                     </div>
                   </div>
                 );
