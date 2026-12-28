@@ -2,20 +2,14 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../../supabaseClient';
 import { AuditMpesaView, type MpesaTransaction } from './audit/AuditMpesaView';
 import { AuditLogsView, type AuditLogEntry } from './audit/AuditLogsView';
+import {
+  computeZReportTotals,
+  openWhatsAppZReport,
+  printZReport,
+  type ZReportShiftSummary,
+} from './audit/zReportUtils';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
-
-interface WaiterShiftSummary {
-  id: number;
-  name: string;
-  badge: string;
-  claimedCount: number;
-  deliveredCount: number;
-  cashSettlement: number;
-  mpesaSettlement: number;
-  cardSettlement: number;
-  totalSettlements: number;
-}
 
 const isDeliveredStatus = (status: string = '') => {
   const up = status.toUpperCase();
@@ -33,7 +27,7 @@ const getPaymentKind = (order: any): 'cash' | 'card' | 'mpesa' => {
 
 export const AuditReconciliationTab: React.FC = () => {
   const [view, setView] = useState<'shifts' | 'mpesa' | 'logs'>('shifts');
-  const [shiftSummaries, setShiftSummaries] = useState<WaiterShiftSummary[]>([]);
+  const [shiftSummaries, setShiftSummaries] = useState<ZReportShiftSummary[]>([]);
   const [closedIds, setClosedIds] = useState<number[]>(() => {
     try {
       const saved = localStorage.getItem('rl_closed_shifts_today');
@@ -44,7 +38,7 @@ export const AuditReconciliationTab: React.FC = () => {
       return [];
     }
   });
-  const [confirmTarget, setConfirmTarget] = useState<WaiterShiftSummary | null>(null);
+  const [confirmTarget, setConfirmTarget] = useState<ZReportShiftSummary | null>(null);
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
 
@@ -151,18 +145,20 @@ export const AuditReconciliationTab: React.FC = () => {
     setTimeout(() => setNotice(''), 5000);
   };
 
-  const handleReopenShift = (shift: WaiterShiftSummary) => {
+  const handleReopenShift = (shift: ZReportShiftSummary) => {
     persistClosedIds(closedIds.filter((id) => id !== shift.id));
     setNotice(`Shift reopened for ${shift.name}.`);
     setTimeout(() => setNotice(''), 4000);
   };
+
+  const totals = computeZReportTotals(shiftSummaries, closedIds);
 
   return (
     <div className="space-y-5">
       <div className="bg-zinc-950 border border-zinc-800 p-5 rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
         <div className="space-y-1">
           <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider">SHIFT CLOSING, M-PESA TXNS &amp; AUDIT LOGS</h4>
-          <p className="text-xs text-zinc-400">Reconcile waiter shift totals, verify M-Pesa callbacks, or inspect the admin audit trail.</p>
+          <p className="text-xs text-zinc-400">Reconcile waiter shift totals, print/share Z-Report, verify M-Pesa callbacks, or inspect audit logs.</p>
         </div>
         <div className="flex flex-wrap gap-2 shrink-0">
           {[{ key: 'shifts', label: 'Shift Closing' }, { key: 'mpesa', label: 'M-Pesa Txns' }, { key: 'logs', label: 'Audit Logs' }].map((btn) => (
@@ -181,39 +177,78 @@ export const AuditReconciliationTab: React.FC = () => {
         ) : shiftSummaries.length === 0 ? (
           <div className="p-8 bg-zinc-950 border border-zinc-900 rounded-2xl text-center text-xs text-zinc-500">No waiter shifts recorded yet. Create staff accounts in Staff Roster to begin tracking shifts.</div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {shiftSummaries.map((shift) => {
-              const isClosed = closedIds.includes(shift.id);
-              return (
-                <div key={shift.id} className="bg-zinc-950 border border-zinc-800 p-5 rounded-2xl space-y-4">
-                  <div className="flex justify-between items-center">
-                    <div>
-                      <h5 className="text-sm font-bold text-white">{shift.name}</h5>
-                      <p className="text-[10px] text-amber-400 font-mono">{shift.badge}</p>
-                    </div>
-                    <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold border ${isClosed ? 'bg-zinc-800 text-zinc-300 border-zinc-700' : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'}`}>
-                      {isClosed ? 'CLOSED' : 'ACTIVE SHIFT'}
-                    </span>
-                  </div>
-                  <div className="space-y-2 text-xs text-zinc-300 pt-2 border-t border-zinc-900 font-mono">
-                    <div className="flex justify-between"><span className="text-zinc-500">Orders Claimed:</span><span className="font-bold">{shift.claimedCount}</span></div>
-                    <div className="flex justify-between"><span className="text-zinc-500">Delivered &amp; Verified:</span><span className="font-bold text-emerald-400">{shift.deliveredCount}</span></div>
-                    <div className="flex justify-between"><span className="text-zinc-500">Cash to Hand Over:</span><span className="font-bold text-amber-300">KES {shift.cashSettlement.toLocaleString()}</span></div>
-                    <div className="flex justify-between"><span className="text-zinc-500">M-Pesa Served:</span><span className="font-bold text-emerald-300">KES {shift.mpesaSettlement.toLocaleString()}</span></div>
-                    {shift.cardSettlement > 0 && <div className="flex justify-between"><span className="text-zinc-500">Card (PDQ):</span><span className="font-bold text-sky-300">KES {shift.cardSettlement.toLocaleString()}</span></div>}
-                    <div className="flex justify-between pt-2 border-t border-zinc-900"><span className="text-zinc-400 font-bold">Total Till Settlement:</span><span className="font-black text-amber-400 text-sm">KES {shift.totalSettlements.toLocaleString()}</span></div>
-                  </div>
-                  {isClosed ? (
-                    <div className="flex gap-2">
-                      <span className="flex-1 text-center bg-zinc-900 text-zinc-400 border border-zinc-800 font-bold py-2.5 rounded-xl text-xs">✓ Reconciled</span>
-                      <button type="button" onClick={() => handleReopenShift(shift)} className="px-3.5 py-2.5 rounded-xl text-xs font-bold bg-zinc-800 hover:bg-zinc-700 text-amber-400 border border-zinc-700 transition">Undo</button>
-                    </div>
-                  ) : (
-                    <button type="button" onClick={() => setConfirmTarget(shift)} className="w-full font-bold py-2.5 rounded-xl text-xs bg-amber-500 hover:bg-amber-600 text-black transition">Audit &amp; Close Shift</button>
-                  )}
+          <div className="space-y-4">
+            <div className="bg-zinc-950 border border-amber-500/30 p-4 rounded-2xl flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 w-full lg:w-auto font-mono text-xs">
+                <div>
+                  <p className="text-[10px] text-zinc-500 uppercase">Cash</p>
+                  <p className="font-bold text-amber-300">KES {totals.cash.toLocaleString()}</p>
                 </div>
-              );
-            })}
+                <div>
+                  <p className="text-[10px] text-zinc-500 uppercase">M-Pesa</p>
+                  <p className="font-bold text-emerald-400">KES {totals.mpesa.toLocaleString()}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-zinc-500 uppercase">Card (PDQ)</p>
+                  <p className="font-bold text-sky-300">KES {totals.card.toLocaleString()}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-zinc-500 uppercase">Grand Total</p>
+                  <p className="font-black text-amber-400">KES {totals.grandTotal.toLocaleString()}</p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2 w-full lg:w-auto justify-end shrink-0">
+                <button
+                  type="button"
+                  onClick={() => printZReport(shiftSummaries, closedIds)}
+                  className="px-3.5 py-2 rounded-xl text-xs font-bold bg-zinc-900 hover:bg-zinc-800 text-amber-400 border border-amber-500/40 transition"
+                >
+                  Print Z-Report
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openWhatsAppZReport(shiftSummaries, closedIds)}
+                  className="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition"
+                >
+                  WhatsApp Z-Report
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {shiftSummaries.map((shift) => {
+                const isClosed = closedIds.includes(shift.id);
+                return (
+                  <div key={shift.id} className="bg-zinc-950 border border-zinc-800 p-5 rounded-2xl space-y-4">
+                    <div className="flex justify-between items-center">
+                      <div>
+                        <h5 className="text-sm font-bold text-white">{shift.name}</h5>
+                        <p className="text-[10px] text-amber-400 font-mono">{shift.badge}</p>
+                      </div>
+                      <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold border ${isClosed ? 'bg-zinc-800 text-zinc-300 border-zinc-700' : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'}`}>
+                        {isClosed ? 'CLOSED' : 'ACTIVE SHIFT'}
+                      </span>
+                    </div>
+                    <div className="space-y-2 text-xs text-zinc-300 pt-2 border-t border-zinc-900 font-mono">
+                      <div className="flex justify-between"><span className="text-zinc-500">Orders Claimed:</span><span className="font-bold">{shift.claimedCount}</span></div>
+                      <div className="flex justify-between"><span className="text-zinc-500">Delivered &amp; Verified:</span><span className="font-bold text-emerald-400">{shift.deliveredCount}</span></div>
+                      <div className="flex justify-between"><span className="text-zinc-500">Cash to Hand Over:</span><span className="font-bold text-amber-300">KES {shift.cashSettlement.toLocaleString()}</span></div>
+                      <div className="flex justify-between"><span className="text-zinc-500">M-Pesa Served:</span><span className="font-bold text-emerald-300">KES {shift.mpesaSettlement.toLocaleString()}</span></div>
+                      {shift.cardSettlement > 0 && <div className="flex justify-between"><span className="text-zinc-500">Card (PDQ):</span><span className="font-bold text-sky-300">KES {shift.cardSettlement.toLocaleString()}</span></div>}
+                      <div className="flex justify-between pt-2 border-t border-zinc-900"><span className="text-zinc-400 font-bold">Total Till Settlement:</span><span className="font-black text-amber-400 text-sm">KES {shift.totalSettlements.toLocaleString()}</span></div>
+                    </div>
+                    {isClosed ? (
+                      <div className="flex gap-2">
+                        <span className="flex-1 text-center bg-zinc-900 text-zinc-400 border border-zinc-800 font-bold py-2.5 rounded-xl text-xs">✓ Reconciled</span>
+                        <button type="button" onClick={() => handleReopenShift(shift)} className="px-3.5 py-2.5 rounded-xl text-xs font-bold bg-zinc-800 hover:bg-zinc-700 text-amber-400 border border-zinc-700 transition">Undo</button>
+                      </div>
+                    ) : (
+                      <button type="button" onClick={() => setConfirmTarget(shift)} className="w-full font-bold py-2.5 rounded-xl text-xs bg-amber-500 hover:bg-amber-600 text-black transition">Audit &amp; Close Shift</button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )
       ) : view === 'mpesa' ? (
