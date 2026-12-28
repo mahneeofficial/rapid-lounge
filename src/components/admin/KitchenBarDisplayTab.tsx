@@ -10,13 +10,24 @@ import {
 } from './kds/kdsUtils';
 import { KdsOrderCard, type KdsWaiter } from './kds/KdsOrderCard';
 
+interface KdsMenuItem {
+  id: number;
+  name: string;
+  station?: 'bar' | 'kitchen' | string;
+  is_available?: boolean;
+}
+
 export const KitchenBarDisplayTab: React.FC = () => {
   const [orders, setOrders] = useState<any[]>([]);
   const [waiters, setWaiters] = useState<KdsWaiter[]>([]);
+  const [menuItems, setMenuItems] = useState<KdsMenuItem[]>([]);
   const [stationMap, setStationMap] = useState<Record<string, 'bar' | 'kitchen'>>({});
   const [selectedWaiters, setSelectedWaiters] = useState<Record<number, string>>({});
   const [filter, setFilter] = useState<'all' | 'unassigned' | 'cash' | 'completed'>('all');
   const [station, setStation] = useState<'all' | 'bar' | 'kitchen'>('all');
+  const [show86Panel, setShow86Panel] = useState(false);
+  const [stockSearch, setStockSearch] = useState('');
+  const [togglingId, setTogglingId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -48,12 +59,13 @@ export const KitchenBarDisplayTab: React.FC = () => {
     const [{ data: orderData }, { data: waiterData }, { data: menuData }] = await Promise.all([
       supabase.from('orders').select('*').order('id', { ascending: false }),
       supabase.from('waiters').select('id, name, badge, is_online, is_blocked').order('is_online', { ascending: false }),
-      supabase.from('menu_items').select('name, station'),
+      supabase.from('menu_items').select('id, name, station, is_available').order('name', { ascending: true }),
     ]);
 
     if (orderData) setOrders(orderData);
     if (waiterData) setWaiters((waiterData as KdsWaiter[]).filter((w) => !w.is_blocked));
     if (menuData) {
+      setMenuItems(menuData as KdsMenuItem[]);
       const map: Record<string, 'bar' | 'kitchen'> = {};
       menuData.forEach((m: any) => {
         if (m?.name && (m.station === 'bar' || m.station === 'kitchen')) {
@@ -63,6 +75,22 @@ export const KitchenBarDisplayTab: React.FC = () => {
       setStationMap(map);
     }
     setLoading(false);
+  };
+
+  const handleToggle86 = async (item: KdsMenuItem) => {
+    const nextAvailable = !item.is_available;
+    setTogglingId(item.id);
+    try {
+      await adminUpdate('menu_items', item.id, { is_available: nextAvailable });
+      setMenuItems((prev) =>
+        prev.map((m) => (m.id === item.id ? { ...m, is_available: nextAvailable } : m))
+      );
+      flash('ok', `${item.name} marked ${nextAvailable ? 'BACK IN STOCK' : '86 / SOLD OUT'}.`);
+    } catch (err: any) {
+      flash('err', err?.message || 'Could not update item availability.');
+    } finally {
+      setTogglingId(null);
+    }
   };
 
   const assignWaiterToOrder = async (order: any) => {
@@ -138,6 +166,13 @@ export const KitchenBarDisplayTab: React.FC = () => {
     return true;
   });
 
+  const soldOutCount = menuItems.filter((m) => m.is_available === false).length;
+  const visibleMenuItems = menuItems.filter((m) => {
+    if (station !== 'all' && m.station && m.station !== station) return false;
+    const q = stockSearch.trim().toLowerCase();
+    return !q || String(m.name || '').toLowerCase().includes(q);
+  });
+
   const activeCount = orders.filter((o) => !isCompletedStatus(o.status) && !isNoShowStatus(o.status)).length;
   const unassignedCount = orders.filter((o) => !o.claimed_by && !isCompletedStatus(o.status) && !isNoShowStatus(o.status)).length;
   const cashPendingCount = orders.filter((o) => getPaymentKind(o) === 'cash' && !isCompletedStatus(o.status) && !isNoShowStatus(o.status)).length;
@@ -147,14 +182,66 @@ export const KitchenBarDisplayTab: React.FC = () => {
       <div className="bg-zinc-950 border border-zinc-800 p-6 rounded-2xl flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div className="space-y-1">
           <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider">BARTENDER &amp; KITCHEN DISPATCH COMMAND (KDS)</h4>
-          <p className="text-xs text-zinc-400">Split orders by Bar vs. Kitchen station, print 80mm thermal KOT tickets, dispatch waiters, or void test orders.</p>
+          <p className="text-xs text-zinc-400">Split orders by Bar vs. Kitchen station, print 80mm thermal KOT tickets, toggle sold-out items, dispatch waiters, or void test orders.</p>
         </div>
         <div className="flex flex-wrap gap-2 text-[10px] font-mono font-bold">
           <span className="bg-amber-500/10 text-amber-400 border border-amber-500/30 px-3 py-1.5 rounded-xl">ACTIVE: {activeCount}</span>
           <span className="bg-blue-500/10 text-blue-400 border border-blue-500/30 px-3 py-1.5 rounded-xl">UNASSIGNED: {unassignedCount}</span>
           <span className="bg-red-500/10 text-red-400 border border-red-500/30 px-3 py-1.5 rounded-xl">CASH TO COLLECT: {cashPendingCount}</span>
+          <button
+            type="button"
+            onClick={() => setShow86Panel((v) => !v)}
+            className={`px-3 py-1.5 rounded-xl border transition ${
+              show86Panel || soldOutCount > 0
+                ? 'bg-red-500/20 text-red-300 border-red-500/50'
+                : 'bg-zinc-900 text-zinc-300 border-zinc-700 hover:border-amber-500/40'
+            }`}
+          >
+            86 / OUT OF STOCK ({soldOutCount})
+          </button>
         </div>
       </div>
+
+      {show86Panel && (
+        <div className="bg-zinc-950 border border-amber-500/30 p-5 rounded-2xl space-y-3">
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+            <div>
+              <h5 className="text-xs font-bold text-amber-400 uppercase tracking-wider">Instant 86 / Sold-Out Toggle</h5>
+              <p className="text-[11px] text-zinc-400">One tap hides or restores an item on the customer menu immediately.</p>
+            </div>
+            <input
+              type="text"
+              placeholder="Search drink or dish..."
+              value={stockSearch}
+              onChange={(e) => setStockSearch(e.target.value)}
+              className="w-full sm:w-56 bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500"
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 max-h-60 overflow-y-auto pr-1">
+            {visibleMenuItems.map((item) => {
+              const available = item.is_available !== false;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={togglingId === item.id}
+                  onClick={() => handleToggle86(item)}
+                  className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-left text-xs transition disabled:opacity-50 ${
+                    available
+                      ? 'bg-zinc-900 border-zinc-800 text-zinc-200 hover:border-red-500/40'
+                      : 'bg-red-500/15 border-red-500/40 text-red-300'
+                  }`}
+                >
+                  <span className="truncate font-semibold">{item.name}</span>
+                  <span className={`text-[10px] font-mono font-black shrink-0 ${available ? 'text-emerald-400' : 'text-red-400'}`}>
+                    {available ? 'IN' : '86'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {notice && (
         <div className={`text-xs font-semibold px-4 py-3 rounded-xl border ${notice.type === 'ok' ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-300' : 'bg-red-500/10 border-red-500/40 text-red-300'}`}>
