@@ -34,18 +34,32 @@ export const KitchenInventoryTab: React.FC = () => {
     });
     setExistingLogIds(idMap);
 
-    const foodItems = (menuData || []).filter((item: any) => {
+    const trackedItems = (menuData || []).filter((item: any) => {
       const cat = String(item.category || '').toLowerCase();
       return (
         cat.includes('grill') ||
         cat.includes('nyama') ||
         cat.includes('food') ||
         cat.includes('snack') ||
+        cat.includes('bar') ||
+        cat.includes('drink') ||
+        cat.includes('cocktail') ||
+        cat.includes('beer') ||
+        cat.includes('spirit') ||
+        cat.includes('wine') ||
+        cat.includes('whisk') ||
+        cat.includes('vodka') ||
+        cat.includes('gin') ||
+        cat.includes('rum') ||
+        cat.includes('shot') ||
+        cat.includes('bottle') ||
+        cat.includes('beverage') ||
+        cat.includes('soft') ||
         savedMap[item.id]
       );
     });
 
-    const sourceList = foodItems.length > 0 ? foodItems : menuData || [];
+    const sourceList = trackedItems.length > 0 ? trackedItems : menuData || [];
 
     const hydrated: KitchenEntry[] = sourceList.map((item: any) => {
       const prev = savedMap[item.id] || {};
@@ -53,7 +67,7 @@ export const KitchenInventoryTab: React.FC = () => {
       return {
         id: item.id,
         name: item.name,
-        category: item.category || 'Kitchen / Food',
+        category: item.category || 'Kitchen / Bar',
         unitCost: prev.unit_cost !== undefined ? Number(prev.unit_cost) : Math.round(sellPrice * 0.55),
         sellingPrice: sellPrice,
         opening: prev.opening !== undefined ? Number(prev.opening) : Number(item.stock_quantity ?? 20),
@@ -118,13 +132,13 @@ export const KitchenInventoryTab: React.FC = () => {
       setExistingLogIds(updatedIds);
       setSavedBanner({
         type: 'success',
-        text: `Synced kitchen stock sheet for ${selectedDate} to Supabase!`,
+        text: `Synced kitchen & bar stock sheet for ${selectedDate} to Supabase!`,
       });
       setTimeout(() => setSavedBanner(null), 3500);
     } catch (err: any) {
       setSavedBanner({
         type: 'error',
-        text: `Save failed: ${err?.message || 'Could not sync kitchen log.'}`,
+        text: `Save failed: ${err?.message || 'Could not sync kitchen & bar log.'}`,
       });
     } finally {
       setSaving(false);
@@ -168,7 +182,7 @@ export const KitchenInventoryTab: React.FC = () => {
     const csv = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.join('\n')].join('\n');
     const a = document.createElement('a');
     a.href = encodeURI(csv);
-    a.download = `Rapid_Kitchen_Log_${selectedDate}.csv`;
+    a.download = `Rapid_Kitchen_Bar_Log_${selectedDate}.csv`;
     a.click();
   };
 
@@ -204,10 +218,10 @@ export const KitchenInventoryTab: React.FC = () => {
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
           <div>
             <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider">
-              Kitchen Quantity, Waste &amp; Quality Control (Supabase Synced)
+              Kitchen &amp; Bar Quantity, Waste &amp; Quality Control (Supabase Synced)
             </h4>
             <p className="text-xs text-zinc-400 mt-1">
-              Track daily opening portions, restocks, portions sold, spoilage/waste loss in KES, and chef quality checks across all devices.
+              Track daily opening portions/bottles, restocks, sales, spoilage/breakage loss in KES, and quality checks across all devices.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -247,7 +261,7 @@ export const KitchenInventoryTab: React.FC = () => {
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
           <div className="bg-zinc-900 border border-zinc-800 p-3.5 rounded-xl">
-            <p className="text-[10px] text-zinc-500 font-mono uppercase">Portions Sold</p>
+            <p className="text-[10px] text-zinc-500 font-mono uppercase">Sold</p>
             <p className="text-lg font-black text-white font-mono mt-0.5">{totals.totalSold}</p>
           </div>
           <div className="bg-emerald-500/10 border border-emerald-500/30 p-3.5 rounded-xl">
@@ -257,7 +271,7 @@ export const KitchenInventoryTab: React.FC = () => {
             </p>
           </div>
           <div className="bg-red-500/10 border border-red-500/30 p-3.5 rounded-xl">
-            <p className="text-[10px] text-red-400 font-mono uppercase">Waste Loss</p>
+            <p className="text-[10px] text-red-400 font-mono uppercase">Waste / Breakage Loss</p>
             <p className="text-lg font-black text-red-300 font-mono mt-0.5">
               KES {totals.totalWasteLoss.toLocaleString()}
             </p>
@@ -292,7 +306,7 @@ export const KitchenInventoryTab: React.FC = () => {
       </div>
 
       {loading ? (
-        <p className="text-xs text-zinc-500 font-mono text-center py-8">Loading kitchen sheet...</p>
+        <p className="text-xs text-zinc-500 font-mono text-center py-8">Loading kitchen &amp; bar sheet...</p>
       ) : visibleEntries.length === 0 ? (
         <div className="p-8 bg-zinc-950 border border-zinc-800 rounded-2xl text-center text-xs text-zinc-500 font-mono">
           No items match this filter.

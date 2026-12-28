@@ -4,7 +4,17 @@ export interface BlockedPhone {
   reason: string;
 }
 
-export const isCashOrder = (status: string = '') => status.toUpperCase().includes('CASH');
+export const isCashOrder = (status: string = '') => {
+  const upper = status.toUpperCase();
+  if (
+    upper.includes('NO-SHOW') ||
+    upper.includes('CANCELLED') ||
+    upper.includes('VOIDED')
+  ) {
+    return false;
+  }
+  return upper.includes('CASH');
+};
 
 export const normalizePhoneTail = (raw: string = '') => {
   const digits = String(raw || '').replace(/\D/g, '');
