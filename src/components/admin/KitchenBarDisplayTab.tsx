@@ -10,6 +10,8 @@ interface Waiter {
   is_blocked: boolean;
 }
 
+type PaymentKind = 'cash' | 'card' | 'mpesa';
+
 const KITCHEN_KEYWORDS = [
   'nyama', 'choma', 'chicken', 'beef', 'pork', 'mutton', 'goat', 'fish', 'tilapia',
   'fries', 'chips', 'ugali', 'rice', 'pilau', 'biryani', 'burger', 'pizza', 'wings',
@@ -19,12 +21,35 @@ const KITCHEN_KEYWORDS = [
 ];
 
 const parseUnitBooked = (unitBooked: string = '') => {
-  const match = unitBooked.match(/^(.*?)\s*\[(.*)\]$/);
-  if (match) return { table: match[1].trim(), items: match[2].trim() };
-  return { table: unitBooked || 'Counter / Walk-in', items: '' };
+  const cashChangeMatch = unitBooked.match(/\[CASH:[^\]]+\]/i);
+  const cashChangeNote = cashChangeMatch ? cashChangeMatch[0].replace(/^[|]$/g, '').trim() : '';
+  const cleaned = unitBooked.replace(/\s*\[CASH:[^\]]+\]/gi, '').trim();
+
+  const match = cleaned.match(/^(.*?)\s*\[(.*)\]$/);
+  if (match) return { table: match[1].trim(), items: match[2].trim(), cashChangeNote };
+  return { table: cleaned || 'Counter / Walk-in', items: '', cashChangeNote };
 };
 
-const isCashOrder = (status: string = '') => status.toUpperCase().includes('CASH');
+const getPaymentKind = (order: any): PaymentKind => {
+  const method = String(order?.payment_method || '').toUpperCase();
+  const status = String(order?.status || '').toUpperCase();
+  const desc = String(order?.unit_booked || '').toUpperCase();
+
+  if (method.includes('CARD') || method.includes('PDQ') || status.includes('CARD') || status.includes('PDQ')) {
+    return 'card';
+  }
+  if (method.includes('CASH') || status.includes('CASH') || desc.includes('[CASH:')) {
+    return 'cash';
+  }
+  return 'mpesa';
+};
+
+const isCompletedStatus = (status: string = '') => {
+  const up = status.toUpperCase();
+  return up.includes('DELIVERED') || up.includes('COMPLETED');
+};
+
+const isNoShowStatus = (status: string = '') => status.toUpperCase().includes('NO-SHOW');
 
 const splitOrderItems = (itemsText: string, stationMap: Record<string, 'bar' | 'kitchen'>) => {
   const rawParts = itemsText
@@ -58,14 +83,21 @@ const printThermalKot = (
   station: 'ALL' | 'BAR' | 'KITCHEN',
   stationMap: Record<string, 'bar' | 'kitchen'>
 ) => {
-  const { table, items } = parseUnitBooked(order.unit_booked);
+  const { table, items, cashChangeNote } = parseUnitBooked(order.unit_booked);
   const { kitchen, bar } = splitOrderItems(items, stationMap);
-  const cash = isCashOrder(order.status);
+  const payment = getPaymentKind(order);
   const amount = Number(order.total_amount || 0).toLocaleString();
 
   const chosenItems =
     station === 'BAR' ? bar : station === 'KITCHEN' ? kitchen : [...kitchen, ...bar];
   const displayItems = chosenItems.length > 0 ? chosenItems : [items || table];
+
+  const paymentBoxText =
+    payment === 'cash'
+      ? `CASH ON DELIVERY - COLLECT KES ${amount}${cashChangeNote ? `<br/><small>${cashChangeNote}</small>` : ''}`
+      : payment === 'card'
+      ? `CARD (PDQ) - KES ${amount}`
+      : `PAID M-PESA - KES ${amount}`;
 
   const html = `<!doctype html>
 <html>
@@ -92,12 +124,9 @@ const printThermalKot = (
   <div><strong>Table:</strong> ${table}</div>
   <div><strong>Guest:</strong> ${order.customer_name || 'Walk-in'}</div>
   <div><strong>Time:</strong> ${new Date().toLocaleString()}</div>
-  ${order.claimed_by ? `<div><strong>Waiter:</strong> ${order.claimed_by}</div>` : ''}
+  ${order.claimed_by ? `<div><strong>Waiter:</strong> ${order.claimed_by}</div>` : ''} <div class="line"></div> <div class="bold">ITEMS:</div> <ul>${displayItems.map((i) => `<li>${i}</li>`).join('')}</ul>
   <div class="line"></div>
-  <div class="bold">ITEMS:</div>
-  <ul>${displayItems.map((i) => `<li>${i}</li>`).join('')}</ul>
-  <div class="line"></div>
-  <div class="box">${cash ? `CASH ON DELIVERY - COLLECT KES ${amount}` : `PAID M-PESA - KES ${amount}`}</div>
+  <div class="box">${paymentBoxText}</div>
   <div class="center" style="margin-top: 10px; font-size: 10px;">--- END OF TICKET ---</div>
 </body>
 </html>`;
@@ -179,11 +208,14 @@ export const KitchenBarDisplayTab: React.FC = () => {
       return;
     }
 
-    const cash = isCashOrder(order.status);
+    const payment = getPaymentKind(order);
     const amount = Number(order.total_amount || 0).toLocaleString();
-    const newStatus = cash
-      ? `CASH - Collect KES ${amount} (Dispatched)`
-      : 'PAID (M-Pesa) - Dispatched to Waiter';
+    const newStatus =
+      payment === 'cash'
+        ? `CASH - Collect KES ${amount} (Dispatched)`
+        : payment === 'card'
+        ? 'CARD (PDQ) - Dispatched to Waiter'
+        : 'PAID (M-Pesa) - Dispatched to Waiter';
 
     try {
       await adminUpdate('orders', order.id, { claimed_by: waiterName, status: newStatus });
@@ -195,10 +227,13 @@ export const KitchenBarDisplayTab: React.FC = () => {
   };
 
   const markOrderReady = async (order: any) => {
-    const cash = isCashOrder(order.status);
-    const newStatus = cash
-      ? 'CASH ON DELIVERY - Ready at Bar'
-      : 'PAID (M-Pesa) - Ready at Bar';
+    const payment = getPaymentKind(order);
+    const newStatus =
+      payment === 'cash'
+        ? 'CASH ON DELIVERY - Ready at Bar'
+        : payment === 'card'
+        ? 'CARD (PDQ) - Ready at Bar'
+        : 'PAID (M-Pesa) - Ready at Bar';
 
     try {
       await adminUpdate('orders', order.id, { status: newStatus });
@@ -226,11 +261,12 @@ export const KitchenBarDisplayTab: React.FC = () => {
   };
 
   const filteredOrders = orders.filter((order) => {
-    const isCompleted = order.status === 'Delivered & Completed';
-    const isCash = isCashOrder(order.status);
-    if (filter === 'unassigned' && (order.claimed_by || isCompleted)) return false;
-    if (filter === 'cash' && (!isCash || isCompleted)) return false;
-    if (filter === 'completed' && !isCompleted) return false;
+    const completed = isCompletedStatus(order.status);
+    const noShow = isNoShowStatus(order.status);
+    const payment = getPaymentKind(order);
+    if (filter === 'unassigned' && (order.claimed_by || completed || noShow)) return false;
+    if (filter === 'cash' && (payment !== 'cash' || completed || noShow)) return false;
+    if (filter === 'completed' && !completed) return false;
 
     if (station !== 'all') {
       const { items } = parseUnitBooked(order.unit_booked);
@@ -242,10 +278,17 @@ export const KitchenBarDisplayTab: React.FC = () => {
     return true;
   });
 
-  const activeCount = orders.filter((o) => o.status !== 'Delivered & Completed').length;
-  const unassignedCount = orders.filter((o) => !o.claimed_by && o.status !== 'Delivered & Completed').length;
+  const activeCount = orders.filter(
+    (o) => !isCompletedStatus(o.status) && !isNoShowStatus(o.status)
+  ).length;
+  const unassignedCount = orders.filter(
+    (o) => !o.claimed_by && !isCompletedStatus(o.status) && !isNoShowStatus(o.status)
+  ).length;
   const cashPendingCount = orders.filter(
-    (o) => isCashOrder(o.status) && o.status !== 'Delivered & Completed'
+    (o) =>
+      getPaymentKind(o) === 'cash' &&
+      !isCompletedStatus(o.status) &&
+      !isNoShowStatus(o.status)
   ).length;
 
   return (
@@ -338,20 +381,37 @@ export const KitchenBarDisplayTab: React.FC = () => {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredOrders.map((order) => {
-            const isCompleted = order.status === 'Delivered & Completed';
-            const cash = isCashOrder(order.status);
-            const { table, items } = parseUnitBooked(order.unit_booked);
+            const isCompleted = isCompletedStatus(order.status);
+            const isNoShow = isNoShowStatus(order.status);
+            const payment = getPaymentKind(order);
+            const { table, items, cashChangeNote } = parseUnitBooked(order.unit_booked);
             const { kitchen, bar } = splitOrderItems(items, stationMap);
             const amount = Number(order.total_amount || 0).toLocaleString();
+
+            const badgeClass =
+              payment === 'cash'
+                ? 'bg-red-500/20 text-red-400 border-red-500/40'
+                : payment === 'card'
+                ? 'bg-sky-500/20 text-sky-400 border-sky-500/40'
+                : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40';
+
+            const badgeText =
+              payment === 'cash'
+                ? `CASH ${amount}`
+                : payment === 'card'
+                ? `CARD ${amount}`
+                : `PAID ${amount}`;
 
             return (
               <div
                 key={order.id}
                 className={`p-5 rounded-2xl border space-y-4 transition flex flex-col justify-between ${
-                  isCompleted
+                  isCompleted || isNoShow
                     ? 'bg-zinc-950/60 border-zinc-800 opacity-75'
-                    : cash
+                    : payment === 'cash'
                     ? 'bg-zinc-950 border-red-500/50 shadow-lg shadow-red-500/5 ring-1 ring-red-500/20'
+                    : payment === 'card'
+                    ? 'bg-zinc-950 border-sky-500/40 shadow-lg shadow-sky-500/5 ring-1 ring-sky-500/20'
                     : 'bg-zinc-950 border-emerald-500/40 shadow-lg shadow-emerald-500/5 ring-1 ring-emerald-500/20'
                 }`}
               >
@@ -362,13 +422,9 @@ export const KitchenBarDisplayTab: React.FC = () => {
                     </span>
                     <div className="flex items-center gap-1.5">
                       <span
-                        className={`text-[10px] font-black uppercase font-mono px-2 py-0.5 rounded-lg border ${
-                          cash
-                            ? 'bg-red-500/20 text-red-400 border-red-500/40'
-                            : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
-                        }`}
+                        className={`text-[10px] font-black uppercase font-mono px-2 py-0.5 rounded-lg border ${badgeClass}`}
                       >
-                        {cash ? `CASH ${amount}` : `PAID ${amount}`}
+                        {badgeText}
                       </span>
                       <button
                         type="button"
@@ -403,6 +459,12 @@ export const KitchenBarDisplayTab: React.FC = () => {
                     <h5 className="font-black text-white text-base">{table}</h5>
                   </div>
 
+                  {cashChangeNote && (
+                    <div className="p-2 rounded-xl text-[10px] font-black font-mono bg-amber-500/15 text-amber-300 border border-amber-500/40">
+                      {cashChangeNote}
+                    </div>
+                  )}
+
                   {items && (
                     <div className="space-y-2">
                       {kitchen.length > 0 && (station === 'all' || station === 'kitchen') && (
@@ -431,16 +493,20 @@ export const KitchenBarDisplayTab: React.FC = () => {
                     <p className="text-[11px] text-zinc-400 font-mono">Phone: {order.phone}</p>
                   </div>
 
-                  {!isCompleted && (
+                  {!isCompleted && !isNoShow && (
                     <div
                       className={`p-2.5 rounded-xl text-[11px] font-bold border ${
-                        cash
+                        payment === 'cash'
                           ? 'bg-red-500/10 text-red-300 border-red-500/30'
+                          : payment === 'card'
+                          ? 'bg-sky-500/10 text-sky-300 border-sky-500/30'
                           : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
                       }`}
                     >
-                      {cash
+                      {payment === 'cash'
                         ? `Tell waiter: Take this to ${table} and COLLECT KES ${amount} cash.`
+                        : payment === 'card'
+                        ? `Tell waiter: CARD (PDQ) payment of KES ${amount}. Verify slip before delivery.`
                         : `Tell waiter: Already PAID via M-Pesa. Deliver to ${table}.`}
                     </div>
                   )}
@@ -451,20 +517,22 @@ export const KitchenBarDisplayTab: React.FC = () => {
                     <span className="text-zinc-500">Status:</span>
                     <span
                       className={`font-bold px-2 py-0.5 rounded ${
-                        isCompleted
+                        isNoShow
+                          ? 'bg-red-500/20 text-red-400'
+                          : isCompleted
                           ? 'bg-emerald-500/20 text-emerald-400'
                           : order.claimed_by
                           ? 'bg-blue-500/20 text-blue-400'
                           : 'bg-amber-500/20 text-amber-400'
                       }`}
                     >
-                      {order.claimed_by && !isCompleted
+                      {order.claimed_by && !isCompleted && !isNoShow
                         ? `Assigned ${order.claimed_by}`
                         : order.status || 'PREPARING'}
                     </span>
                   </div>
 
-                  {!isCompleted && (
+                  {!isCompleted && !isNoShow && (
                     <div className="space-y-2">
                       <div className="flex gap-2">
                         <select

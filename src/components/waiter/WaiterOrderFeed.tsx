@@ -8,9 +8,29 @@ interface WaiterOrderFeedProps {
   onAuthExpired: () => void;
 }
 
+type PaymentKind = 'cash' | 'card' | 'mpesa';
+
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 
-const isCashOrder = (status: string = '') => status.toUpperCase().includes('CASH');
+const getPaymentKind = (order: any): PaymentKind => {
+  const method = String(order?.payment_method || '').toUpperCase();
+  const status = String(order?.status || '').toUpperCase();
+  const desc = String(order?.unit_booked || '').toUpperCase();
+
+  if (method.includes('CARD') || method.includes('PDQ') || status.includes('CARD') || status.includes('PDQ')) {
+    return 'card';
+  }
+  if (method.includes('CASH') || status.includes('CASH') || desc.includes('[CASH:')) {
+    return 'cash';
+  }
+  return 'mpesa';
+};
+
+const isDeliveredStatus = (status: string = '') => {
+  const up = status.toUpperCase();
+  return up.includes('DELIVERED') || up.includes('COMPLETED');
+};
+
 const isNoShowOrder = (status: string = '') => status.toUpperCase().includes('NO-SHOW');
 
 const NO_SHOW_REASONS = [
@@ -50,7 +70,6 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
-
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
@@ -95,24 +114,35 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
       return;
     }
 
-    const cash = isCashOrder(order.status);
+    const payment = getPaymentKind(order);
     const amount = Number(order.total_amount || 0).toLocaleString();
-    const newStatus = cash
-      ? `CASH - Collect KES ${amount} (Claimed)`
-      : 'PAID (M-Pesa) - Claimed by Waiter';
+    const newStatus =
+      payment === 'cash'
+        ? `CASH - Collect KES ${amount} (Claimed)`
+        : payment === 'card'
+        ? 'CARD (PDQ) - Claimed by Waiter'
+        : 'PAID (M-Pesa) - Claimed by Waiter';
 
     const ok = await patchOrder(order.id, { claimed_by: session.username, status: newStatus });
     if (ok) onRefresh();
   };
 
-  const handleDeliverOrder = async (orderId: number) => {
+  const handleDeliverOrder = async (order: any) => {
     if (!isOnline) {
       alert('Offline mode: Reconnect to mark delivery complete.');
       return;
     }
 
-    const ok = await patchOrder(orderId, {
-      status: 'Delivered & Completed',
+    const payment = getPaymentKind(order);
+    const finalStatus =
+      payment === 'cash'
+        ? 'CASH - Delivered & Completed'
+        : payment === 'card'
+        ? 'CARD (PDQ) - Delivered & Completed'
+        : 'PAID (M-Pesa) - Delivered & Completed';
+
+    const ok = await patchOrder(order.id, {
+      status: finalStatus,
       is_redeemed: true,
       delivered_at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     });
@@ -126,7 +156,7 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
     }
 
     const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const nextStatus = `NO-SHOW [PENDING CHECK] — ${noShowReason} (${timeStr})`;
+    const nextStatus = `NO-SHOW [PENDING CHECK] - ${noShowReason} (${timeStr})`;
     const ok = await patchOrder(order.id, {
       status: nextStatus,
       is_redeemed: false,
@@ -146,18 +176,16 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
   const myActiveOrders = orders.filter(
     (o) =>
       o.claimed_by === session.username &&
-      o.status !== 'Delivered & Completed' &&
+      !isDeliveredStatus(String(o.status || '')) &&
       !isNoShowOrder(String(o.status || ''))
   );
   const myCompletedOrders = orders.filter(
-    (o) => o.claimed_by === session.username && o.status === 'Delivered & Completed'
+    (o) => o.claimed_by === session.username && isDeliveredStatus(String(o.status || ''))
   );
   const myCashCollected = myCompletedOrders
-    .filter((o) => isCashOrder(String(o.payment_method || o.status || '')))
+    .filter((o) => getPaymentKind(o) === 'cash')
     .reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
-  const myMpesaDelivered =
-    myCompletedOrders.length -
-    myCompletedOrders.filter((o) => isCashOrder(String(o.payment_method || o.status || ''))).length;
+  const myMpesaDelivered = myCompletedOrders.filter((o) => getPaymentKind(o) === 'mpesa').length;
 
   const visibleOrders =
     viewMode === 'mine'
@@ -170,7 +198,7 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
     <div className="space-y-4">
       {!isOnline && (
         <div className="p-2.5 rounded-xl text-xs font-bold flex justify-between items-center bg-red-500/10 text-red-400 border border-red-500/30 animate-pulse">
-          <span>🔴 Offline Mode — reconnect to claim or complete orders</span>
+          <span>Offline Mode - reconnect to claim or complete orders</span>
         </div>
       )}
 
@@ -201,7 +229,7 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
       <div className="bg-zinc-900 border border-zinc-800 p-5 rounded-2xl space-y-4">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
           <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider">
-            🛵 {viewMode === 'shift' ? 'MY SHIFT HISTORY' : 'LIVE FLOOR DISPATCH QUEUE'} ({visibleOrders.length})
+            {viewMode === 'shift' ? 'MY SHIFT HISTORY' : 'LIVE FLOOR DISPATCH QUEUE'} ({visibleOrders.length})
           </h4>
 
           <div className="flex flex-wrap gap-1.5">
@@ -250,9 +278,9 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
           <div className="space-y-3">
             {visibleOrders.map((order) => {
               const isClaimedByMe = order.claimed_by === session.username;
-              const isDelivered = order.status === 'Delivered & Completed';
+              const isDelivered = isDeliveredStatus(String(order.status || ''));
               const isNoShow = isNoShowOrder(String(order.status || ''));
-              const cash = isCashOrder(order.status);
+              const payment = getPaymentKind(order);
               const { table, items, cashChangeNote } = parseUnitBooked(order.unit_booked);
               const amount = Number(order.total_amount || 0).toLocaleString();
 
@@ -274,6 +302,17 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/30 px-2 py-0.5 rounded font-mono font-bold">
                           {order.ticket_code}
+                        </span>
+                        <span
+                          className={`text-[10px] px-2 py-0.5 rounded font-mono font-bold border ${
+                            payment === 'cash'
+                              ? 'bg-red-500/15 text-red-400 border-red-500/40'
+                              : payment === 'card'
+                              ? 'bg-sky-500/15 text-sky-400 border-sky-500/40'
+                              : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40'
+                          }`}
+                        >
+                          {payment === 'cash' ? 'CASH' : payment === 'card' ? 'CARD' : 'M-PESA'}
                         </span>
                         {isClaimedByMe && !isDelivered && !isNoShow && (
                           <span className="text-[10px] bg-blue-500/20 text-blue-400 border border-blue-500/40 px-2 py-0.5 rounded font-mono font-bold">
@@ -305,21 +344,25 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
 
                   {!isDelivered && !isNoShow && cashChangeNote && (
                     <div className="p-2.5 rounded-lg text-[11px] font-black font-mono bg-amber-500/15 text-amber-300 border border-amber-500/50">
-                      💵 {cashChangeNote}
+                      {cashChangeNote}
                     </div>
                   )}
 
                   {!isDelivered && !isNoShow && (
                     <div
                       className={`p-2.5 rounded-lg text-[11px] font-bold border ${
-                        cash
+                        payment === 'cash'
                           ? 'bg-red-500/15 text-red-300 border-red-500/40'
+                          : payment === 'card'
+                          ? 'bg-sky-500/15 text-sky-300 border-sky-500/40'
                           : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
                       }`}
                     >
-                      {cash
-                        ? `💵 COLLECT CASH (KES ${amount}): Confirm the guest is seated before pouring expensive drinks.`
-                        : '✅ ALREADY PAID (M-Pesa): Deliver order only — do NOT collect payment.'}
+                      {payment === 'cash'
+                        ? `COLLECT CASH (KES ${amount}): Confirm the guest is seated before pouring expensive drinks.`
+                        : payment === 'card'
+                        ? `CARD (PDQ) ORDER (KES ${amount}): Confirm PDQ receipt slip before completing delivery.`
+                        : 'ALREADY PAID (M-Pesa): Deliver order only - do NOT collect payment.'}
                     </div>
                   )}
 
@@ -358,7 +401,7 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
                     </div>
                   )}
 
-                  <div className="flex flex-wrap justify-between items-center gap-2 pt-2 border-t border-zinc-900 text-[11px]">
+                  <div className="flex flex-wrap justify-between items-center gap-2 pt-2 border-t border-zinc-900">
                     <span className="text-zinc-500 font-mono">
                       {order.claimed_by ? (
                         <>
@@ -376,7 +419,7 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
                       {!order.claimed_by && !isDelivered && !isNoShow && (
                         <button
                           onClick={() => handleClaimOrder(order)}
-                          className="bg-amber-500 hover:bg-amber-600 text-black font-bold px-3 py-1.5 rounded-lg transition"
+                          className="bg-amber-500 hover:bg-amber-600 text-black font-bold px-3 py-1.5 rounded-lg text-[11px] transition"
                         >
                           Claim Order
                         </button>
@@ -386,15 +429,15 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
                         <>
                           <button
                             onClick={() => setNoShowTargetId(order.id)}
-                            className="bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/40 font-bold px-3 py-1.5 rounded-lg transition"
+                            className="bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/40 font-bold px-3 py-1.5 rounded-lg text-[11px] transition"
                           >
                             Mark No-Show
                           </button>
                           <button
-                            onClick={() => handleDeliverOrder(order.id)}
-                            className="bg-emerald-500 hover:bg-emerald-600 text-black font-bold px-3 py-1.5 rounded-lg transition"
+                            onClick={() => handleDeliverOrder(order)}
+                            className="bg-emerald-500 hover:bg-emerald-600 text-black font-bold px-3 py-1.5 rounded-lg text-[11px] transition"
                           >
-                            {cash ? 'Cash Collected & Delivered ✓' : 'Mark Delivered ✓'}
+                            {payment === 'cash' ? 'Cash Collected & Delivered' : 'Mark Delivered'}
                           </button>
                         </>
                       )}
@@ -402,7 +445,6 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
                       {isDelivered && (
                         <span className="text-emerald-400 font-bold font-mono">✓ Completed</span>
                       )}
-
                       {isNoShow && (
                         <span className="text-red-400 font-bold font-mono">✕ Flagged for Check</span>
                       )}

@@ -9,6 +9,9 @@ interface WaiterShiftSummary {
   badge: string;
   claimedCount: number;
   deliveredCount: number;
+  cashSettlement: number;
+  mpesaSettlement: number;
+  cardSettlement: number;
   totalSettlements: number;
 }
 
@@ -36,6 +39,25 @@ interface MpesaTransaction {
   ticketCode: string | null;
   updatedAt: string;
 }
+
+const isDeliveredStatus = (status: string = '') => {
+  const up = status.toUpperCase();
+  return up.includes('DELIVERED') || up.includes('COMPLETED');
+};
+
+const getPaymentKind = (order: any): 'cash' | 'card' | 'mpesa' => {
+  const method = String(order?.payment_method || '').toUpperCase();
+  const status = String(order?.status || '').toUpperCase();
+  const desc = String(order?.unit_booked || '').toUpperCase();
+
+  if (method.includes('CARD') || method.includes('PDQ') || status.includes('CARD') || status.includes('PDQ')) {
+    return 'card';
+  }
+  if (method.includes('CASH') || status.includes('CASH') || desc.includes('[CASH:')) {
+    return 'cash';
+  }
+  return 'mpesa';
+};
 
 export const AuditReconciliationTab: React.FC = () => {
   const [view, setView] = useState<'shifts' | 'mpesa' | 'logs'>('shifts');
@@ -79,7 +101,7 @@ export const AuditReconciliationTab: React.FC = () => {
     setLoading(true);
     const [waiterRes, orderRes] = await Promise.all([
       supabase.from('waiters').select('id, name, badge'),
-      supabase.from('orders').select('claimed_by, status, total_amount'),
+      supabase.from('orders').select('claimed_by, status, total_amount, unit_booked'),
     ]);
 
     const waiters = waiterRes.data || [];
@@ -87,8 +109,19 @@ export const AuditReconciliationTab: React.FC = () => {
 
     const summaries: WaiterShiftSummary[] = waiters.map((w) => {
       const waiterOrders = orders.filter((o) => o.claimed_by === w.name);
-      const deliveredOrders = waiterOrders.filter((o) => o.status === 'Delivered & Completed');
-      const totalAmount = deliveredOrders.reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
+      const deliveredOrders = waiterOrders.filter((o) => isDeliveredStatus(String(o.status || '')));
+
+      let cashSettlement = 0;
+      let mpesaSettlement = 0;
+      let cardSettlement = 0;
+
+      deliveredOrders.forEach((o) => {
+        const amt = Number(o.total_amount || 0);
+        const kind = getPaymentKind(o);
+        if (kind === 'cash') cashSettlement += amt;
+        else if (kind === 'card') cardSettlement += amt;
+        else mpesaSettlement += amt;
+      });
 
       return {
         id: w.id,
@@ -96,7 +129,10 @@ export const AuditReconciliationTab: React.FC = () => {
         badge: w.badge,
         claimedCount: waiterOrders.length,
         deliveredCount: deliveredOrders.length,
-        totalSettlements: totalAmount,
+        cashSettlement,
+        mpesaSettlement,
+        cardSettlement,
+        totalSettlements: cashSettlement + mpesaSettlement + cardSettlement,
       };
     });
 
@@ -158,7 +194,7 @@ export const AuditReconciliationTab: React.FC = () => {
       : [...closedIds, confirmTarget.id];
     persistClosedIds(nextIds);
     setNotice(
-      `Shift closed for ${confirmTarget.name} — KES ${confirmTarget.totalSettlements.toLocaleString()} reconciled (${confirmTarget.deliveredCount} delivered).`
+      `Shift closed for ${confirmTarget.name} - KES ${confirmTarget.totalSettlements.toLocaleString()} reconciled (${confirmTarget.deliveredCount} delivered).`
     );
     setConfirmTarget(null);
     setTimeout(() => setNotice(''), 5000);
@@ -219,7 +255,7 @@ export const AuditReconciliationTab: React.FC = () => {
       <div className="bg-zinc-950 border border-zinc-800 p-5 rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
         <div className="space-y-1">
           <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider">
-            📑 SHIFT CLOSING, M-PESA TXNS &amp; AUDIT LOGS
+            SHIFT CLOSING, M-PESA TXNS &amp; AUDIT LOGS
           </h4>
           <p className="text-xs text-zinc-400">
             Reconcile waiter shift totals, verify M-Pesa callbacks, or inspect the admin audit trail.
@@ -297,6 +333,26 @@ export const AuditReconciliationTab: React.FC = () => {
                       <span className="text-zinc-500">Delivered &amp; Verified:</span>
                       <span className="font-bold text-emerald-400">{shift.deliveredCount}</span>
                     </div>
+                    <div className="flex justify-between">
+                      <span className="text-zinc-500">Cash to Hand Over:</span>
+                      <span className="font-bold text-amber-300">
+                        KES {shift.cashSettlement.toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-zinc-500">M-Pesa Served:</span>
+                      <span className="font-bold text-emerald-300">
+                        KES {shift.mpesaSettlement.toLocaleString()}
+                      </span>
+                    </div>
+                    {shift.cardSettlement > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-zinc-500">Card (PDQ):</span>
+                        <span className="font-bold text-sky-300">
+                          KES {shift.cardSettlement.toLocaleString()}
+                        </span>
+                      </div>
+                    )}
                     <div className="flex justify-between pt-2 border-t border-zinc-900">
                       <span className="text-zinc-400 font-bold">Total Till Settlement:</span>
                       <span className="font-black text-amber-400 text-sm">
@@ -324,7 +380,7 @@ export const AuditReconciliationTab: React.FC = () => {
                       onClick={() => setConfirmTarget(shift)}
                       className="w-full font-bold py-2.5 rounded-xl text-xs bg-amber-500 hover:bg-amber-600 text-black transition"
                     >
-                      🔒 Audit &amp; Close Shift
+                      Audit &amp; Close Shift
                     </button>
                   )}
                 </div>
@@ -382,6 +438,7 @@ export const AuditReconciliationTab: React.FC = () => {
                 type="button"
                 onClick={fetchMpesaTransactions}
                 className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-bold text-zinc-200"
+                title="Refresh M-Pesa transactions"
               >
                 ↻
               </button>
@@ -401,6 +458,10 @@ export const AuditReconciliationTab: React.FC = () => {
               {filteredTxns.map((t) => {
                 const isPaid = t.status === 'paid';
                 const isPending = t.status === 'pending';
+                const displayPaid = isPaid
+                  ? Number(t.paidAmount || t.expectedAmount || 0)
+                  : Number(t.paidAmount || 0);
+
                 return (
                   <div
                     key={t.checkoutRequestId}
@@ -429,7 +490,8 @@ export const AuditReconciliationTab: React.FC = () => {
                         )}
                       </div>
                       <p className="text-[11px] text-zinc-400 font-mono truncate">
-                        Expected: KES {t.expectedAmount.toLocaleString()} • Paid: KES {t.paidAmount.toLocaleString()}
+                        Expected: KES {Number(t.expectedAmount || 0).toLocaleString()} • Paid: KES{' '}
+                        {displayPaid.toLocaleString()}
                         {t.resultDesc ? ` • ${t.resultDesc}` : ''}
                       </p>
                     </div>
@@ -488,10 +550,10 @@ export const AuditReconciliationTab: React.FC = () => {
                     </div>
                     {(entry.reason || entry.ticketCode || entry.orderId || entry.id !== undefined) && (
                       <p className="text-[11px] text-zinc-400 font-mono truncate">
-                        {entry.ticketCode ? `Ticket: ${entry.ticketCode} • ` : ''}
-                        {entry.orderId ? `Order #${entry.orderId} • ` : ''}
-                        {entry.id !== undefined ? `Record #${entry.id} • ` : ''}
-                        {entry.total !== undefined ? `KES ${Number(entry.total).toLocaleString()} • ` : ''}
+                        {entry.ticketCode ? `Ticket: ${entry.ticketCode} ` : ''}
+                        {entry.orderId ? `Order #${entry.orderId} ` : ''}
+                        {entry.id !== undefined ? `Record #${entry.id} ` : ''}
+                        {entry.total !== undefined ? `KES ${Number(entry.total).toLocaleString()} ` : ''}
                         {entry.reason ? `Reason: ${entry.reason}` : ''}
                       </p>
                     )}
@@ -511,7 +573,7 @@ export const AuditReconciliationTab: React.FC = () => {
           <div className="w-full max-w-sm bg-zinc-950 border border-zinc-800 rounded-2xl p-5 space-y-4 shadow-2xl">
             <div>
               <h5 className="text-sm font-bold text-white">
-                Close Shift — {confirmTarget.name}?
+                Close Shift - {confirmTarget.name}?
               </h5>
               <p className="text-[11px] text-zinc-400 mt-1">
                 Marks today&apos;s shift as reconciled (KES {confirmTarget.totalSettlements.toLocaleString()} across{' '}
