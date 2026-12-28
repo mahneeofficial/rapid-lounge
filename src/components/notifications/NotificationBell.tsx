@@ -86,6 +86,35 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
   const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    let active = true;
+    const checkExistingPush = async () => {
+      if (
+        !alertsEnabled ||
+        permState !== 'granted' ||
+        typeof navigator === 'undefined' ||
+        !('serviceWorker' in navigator) ||
+        !('PushManager' in window)
+      ) {
+        return;
+      }
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        const existingSub = await reg.pushManager.getSubscription();
+        if (active && existingSub) {
+          setPushStatus('Background alerts active!');
+        }
+      } catch {
+        // Ignore service worker check errors
+      }
+    };
+
+    checkExistingPush();
+    return () => {
+      active = false;
+    };
+  }, [alertsEnabled, permState]);
+
+  useEffect(() => {
     try {
       localStorage.setItem(enabledKey, String(alertsEnabled));
     } catch {
