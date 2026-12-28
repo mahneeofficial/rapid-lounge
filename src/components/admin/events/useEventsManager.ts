@@ -3,6 +3,14 @@ import { supabase } from '../../../supabaseClient';
 import { adminInsert, adminUpdate, adminDelete } from '../../../utils/adminApi';
 import type { EventItem } from './types';
 
+const extractMissingColumn = (message: string): string | null => {
+  const singleQuote = message.match(/'([^']+)'\s+column/i);
+  if (singleQuote?.[1]) return singleQuote[1];
+  const doubleQuote = message.match(/column\s+"([^"]+)"/i);
+  if (doubleQuote?.[1]) return doubleQuote[1];
+  return null;
+};
+
 export const useEventsManager = () => {
   const [events, setEvents] = useState<EventItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -73,33 +81,44 @@ export const useEventsManager = () => {
     setTicketsSold('');
   };
 
-  const insertWithFallback = async (fullPayload: Record<string, any>) => {
-    try {
-      await adminInsert('events', fullPayload);
-    } catch (err: any) {
-      const msg = String(err?.message || '').toLowerCase();
-      if (msg.includes('column') || msg.includes('schema cache')) {
-        const { ticket_price, ticket_cap, tickets_sold, ...corePayload } = fullPayload;
-        await adminInsert('events', corePayload);
+  const runWithColumnFallback = async (
+    action: (payload: Record<string, any>) => Promise<unknown>,
+    initialPayload: Record<string, any>
+  ) => {
+    const payload = { ...initialPayload };
+    for (let attempt = 0; attempt < 8; attempt++) {
+      try {
+        await action(payload);
         return;
+      } catch (err: any) {
+        const msg = String(err?.message || '');
+        const lower = msg.toLowerCase();
+        if (lower.includes('column') || lower.includes('schema cache')) {
+          const missingCol = extractMissingColumn(msg);
+          if (missingCol && missingCol !== 'title' && missingCol in payload) {
+            delete payload[missingCol];
+            continue;
+          }
+          if (attempt === 0) {
+            delete payload.ticket_price;
+            delete payload.ticket_cap;
+            delete payload.tickets_sold;
+            delete payload.event_date;
+            delete payload.time_slot;
+            continue;
+          }
+        }
+        throw err;
       }
-      throw err;
     }
+    throw new Error('Could not save event due to schema mismatch.');
   };
 
-  const updateWithFallback = async (id: number, fullPayload: Record<string, any>) => {
-    try {
-      await adminUpdate('events', id, fullPayload);
-    } catch (err: any) {
-      const msg = String(err?.message || '').toLowerCase();
-      if (msg.includes('column') || msg.includes('schema cache')) {
-        const { ticket_price, ticket_cap, tickets_sold, ...corePayload } = fullPayload;
-        await adminUpdate('events', id, corePayload);
-        return;
-      }
-      throw err;
-    }
-  };
+  const insertWithFallback = (fullPayload: Record<string, any>) =>
+    runWithColumnFallback((p) => adminInsert('events', p), fullPayload);
+
+  const updateWithFallback = (id: number, fullPayload: Record<string, any>) =>
+    runWithColumnFallback((p) => adminUpdate('events', id, p), fullPayload);
 
   const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

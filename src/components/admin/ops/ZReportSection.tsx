@@ -10,6 +10,38 @@ interface ZReportSectionProps {
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 
+const classifyOrderPayment = (
+  order: any
+): 'mpesa' | 'cash' | 'card' | 'pending' | 'excluded' => {
+  const st = String(order?.status || '').toUpperCase();
+  if (st.includes('NO-SHOW') || st.includes('CANCELLED') || st.includes('VOIDED')) {
+    return 'excluded';
+  }
+  const method = String(order?.payment_method || '').toUpperCase();
+  const desc = String(order?.unit_booked || order?.items_description || '').toUpperCase();
+
+  if (method.includes('CARD') || method.includes('PDQ') || st.includes('CARD') || st.includes('PDQ')) {
+    return 'card';
+  }
+  if (method.includes('CASH') || st.includes('CASH') || desc.includes('[CASH:')) {
+    return 'cash';
+  }
+  if (
+    method.includes('MPESA') ||
+    method.includes('M-PESA') ||
+    st.includes('PAID') ||
+    st.includes('MPESA') ||
+    st.includes('M-PESA') ||
+    st.includes('DELIVERED') ||
+    st.includes('COMPLETED') ||
+    st.includes('DISPATCHED') ||
+    st.includes('ASSIGNED')
+  ) {
+    return 'mpesa';
+  }
+  return 'pending';
+};
+
 export const ZReportSection: React.FC<ZReportSectionProps> = ({
   reportDate,
   setReportDate,
@@ -23,14 +55,16 @@ export const ZReportSection: React.FC<ZReportSectionProps> = ({
   const zTotals = useMemo(() => {
     let mpesaOrders = 0;
     let cashOrders = 0;
+    let cardOrders = 0;
     let pendingOrders = 0;
 
     orders.forEach((o) => {
       const amt = Number(o.total_amount || 0);
-      const st = String(o.status || '').toUpperCase();
-      if (st.includes('CASH')) cashOrders += amt;
-      else if (st.includes('PAID')) mpesaOrders += amt;
-      else pendingOrders += amt;
+      const bucket = classifyOrderPayment(o);
+      if (bucket === 'cash') cashOrders += amt;
+      else if (bucket === 'card') cardOrders += amt;
+      else if (bucket === 'mpesa') mpesaOrders += amt;
+      else if (bucket === 'pending') pendingOrders += amt;
     });
 
     const bookingRev = reservations
@@ -41,10 +75,11 @@ export const ZReportSection: React.FC<ZReportSectionProps> = ({
       .filter((e) => e.expense_date === reportDate)
       .reduce((sum, e) => sum + Number(e.amount || 0), 0);
 
-    const grossRevenue = mpesaOrders + cashOrders + bookingRev;
+    const grossRevenue = mpesaOrders + cashOrders + cardOrders + bookingRev;
     return {
       mpesaOrders,
       cashOrders,
+      cardOrders,
       pendingOrders,
       bookingRev,
       totalExpenses,
@@ -59,6 +94,7 @@ export const ZReportSection: React.FC<ZReportSectionProps> = ({
       `Report Date,${reportDate}`,
       `M-Pesa Bar Orders,${zTotals.mpesaOrders}`,
       `Cash Bar Orders,${zTotals.cashOrders}`,
+      `Card (PDQ) Orders,${zTotals.cardOrders}`,
       `VIP & Room Bookings,${zTotals.bookingRev}`,
       `Pending/Unpaid Orders,${zTotals.pendingOrders}`,
       `Gross Revenue,${zTotals.grossRevenue}`,
@@ -105,7 +141,7 @@ export const ZReportSection: React.FC<ZReportSectionProps> = ({
             📊 1-Click End-of-Night Z-Report
           </h4>
           <p className="text-[11px] text-zinc-400 mt-0.5">
-            Live breakdown of M-Pesa Till, Cash orders, VIP bookings, expenses, and estimated net profit.
+            Live breakdown of M-Pesa Till, Cash orders, Card (PDQ), VIP bookings, expenses, and estimated net profit.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -156,6 +192,12 @@ export const ZReportSection: React.FC<ZReportSectionProps> = ({
             KES {zTotals.cashOrders.toLocaleString()}
           </p>
         </div>
+        <div className="bg-sky-500/10 border border-sky-500/30 p-4 rounded-xl">
+          <p className="text-[10px] font-mono text-sky-400 uppercase">Card (PDQ) Orders</p>
+          <p className="text-lg font-black text-sky-300 font-mono">
+            KES {zTotals.cardOrders.toLocaleString()}
+          </p>
+        </div>
         <div className="bg-zinc-900 border border-zinc-800 p-4 rounded-xl">
           <p className="text-[10px] font-mono text-zinc-400 uppercase">VIP &amp; Room Bookings</p>
           <p className="text-lg font-black text-white font-mono">
@@ -174,12 +216,18 @@ export const ZReportSection: React.FC<ZReportSectionProps> = ({
             - KES {zTotals.totalExpenses.toLocaleString()}
           </p>
         </div>
-        <div className="bg-amber-500 text-black p-4 rounded-xl">
-          <p className="text-[10px] font-mono font-bold uppercase opacity-80">Net Profit</p>
-          <p className="text-lg font-black font-mono">
-            KES {zTotals.netProfit.toLocaleString()}
+      </div>
+
+      <div className="bg-amber-500 text-black p-4 rounded-xl flex justify-between items-center">
+        <div>
+          <p className="text-[10px] font-mono font-bold uppercase opacity-80">
+            Gross: KES {zTotals.grossRevenue.toLocaleString()}
           </p>
+          <p className="text-xs font-extrabold uppercase">Estimated Net Profit</p>
         </div>
+        <p className="text-xl font-black font-mono">
+          KES {zTotals.netProfit.toLocaleString()}
+        </p>
       </div>
     </div>
   );

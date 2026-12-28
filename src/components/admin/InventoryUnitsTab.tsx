@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../supabaseClient';
-import { adminInsert, adminDelete } from '../../utils/adminApi';
+import { adminInsert, adminUpdate, adminDelete } from '../../utils/adminApi';
 import { CustomModal } from '../ui/CustomModal';
 import { InventoryUnitForm } from './inventory/InventoryUnitForm';
 import { InventoryUnitList } from './inventory/InventoryUnitList';
@@ -8,6 +8,7 @@ import { InventoryUnitList } from './inventory/InventoryUnitList';
 export const InventoryUnitsTab: React.FC = () => {
   const [units, setUnits] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [editingId, setEditingId] = useState<number | null>(null);
 
   const [name, setName] = useState('');
   const [unitId, setUnitId] = useState('');
@@ -45,6 +46,38 @@ export const InventoryUnitsTab: React.FC = () => {
     setLoading(false);
   };
 
+  const resetForm = () => {
+    setEditingId(null);
+    setName('');
+    setUnitId('');
+    setZone('DJ Deck Zone');
+    setCategory('table');
+    setPrice('');
+    setTotalSeats('4');
+    setGalleryUrls([]);
+    setVideoUrl('');
+  };
+
+  const handleStartEdit = (unit: any) => {
+    setEditingId(Number(unit.id));
+    setName(unit.name || '');
+    setUnitId(unit.unit_id || '');
+    setZone(unit.zone || 'DJ Deck Zone');
+    setCategory(unit.category === 'room' ? 'room' : 'table');
+    setPrice(unit.price !== undefined && unit.price !== null ? String(unit.price) : '');
+    setTotalSeats(
+      unit.total_seats !== undefined && unit.total_seats !== null ? String(unit.total_seats) : '4'
+    );
+    const existingGallery = Array.isArray(unit.gallery_urls)
+      ? unit.gallery_urls
+      : unit.image_url
+      ? [unit.image_url]
+      : [];
+    setGalleryUrls(existingGallery);
+    setVideoUrl(unit.video_url || '');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleImageFilesChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
@@ -72,7 +105,7 @@ export const InventoryUnitsTab: React.FC = () => {
     e.target.value = '';
   };
 
-  const handleAddUnit = async (e: React.FormEvent) => {
+  const handleSubmitUnit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !price) {
       setModalConfig({
@@ -84,9 +117,9 @@ export const InventoryUnitsTab: React.FC = () => {
       return;
     }
 
-    const addedName = name.trim();
-    const newUnit = {
-      name: addedName,
+    const cleanName = name.trim();
+    const payload = {
+      name: cleanName,
       unit_id: unitId.trim() || `UNIT-${Math.floor(100 + Math.random() * 900)}`,
       zone,
       category,
@@ -98,24 +131,32 @@ export const InventoryUnitsTab: React.FC = () => {
     };
 
     try {
-      await adminInsert('inventory_units', newUnit);
-      setName('');
-      setUnitId('');
-      setPrice('');
-      setGalleryUrls([]);
-      setVideoUrl('');
-      fetchUnits();
-      setModalConfig({
-        isOpen: true,
-        title: 'Unit Added Successfully',
-        message: `${addedName} has been published to the VIP booking platform.`,
-        type: 'alert',
-      });
+      if (editingId !== null) {
+        await adminUpdate('inventory_units', editingId, payload);
+        resetForm();
+        fetchUnits();
+        setModalConfig({
+          isOpen: true,
+          title: 'Unit Updated Successfully',
+          message: `${cleanName} has been updated on the VIP booking platform.`,
+          type: 'alert',
+        });
+      } else {
+        await adminInsert('inventory_units', payload);
+        resetForm();
+        fetchUnits();
+        setModalConfig({
+          isOpen: true,
+          title: 'Unit Added Successfully',
+          message: `${cleanName} has been published to the VIP booking platform.`,
+          type: 'alert',
+        });
+      }
     } catch (err: any) {
       setModalConfig({
         isOpen: true,
         title: 'Database Error',
-        message: err?.message || 'Could not add inventory unit.',
+        message: err?.message || 'Could not save inventory unit.',
         type: 'alert',
       });
     }
@@ -124,6 +165,7 @@ export const InventoryUnitsTab: React.FC = () => {
   const handleDelete = async (id: number) => {
     try {
       await adminDelete('inventory_units', id);
+      if (editingId === id) resetForm();
       fetchUnits();
       setModalConfig({ isOpen: false, title: '', message: '', type: 'alert' });
     } catch (err: any) {
@@ -149,6 +191,7 @@ export const InventoryUnitsTab: React.FC = () => {
   return (
     <div className="space-y-3 sm:space-y-5">
       <InventoryUnitForm
+        editingId={editingId}
         name={name}
         setName={setName}
         unitId={unitId}
@@ -166,12 +209,14 @@ export const InventoryUnitsTab: React.FC = () => {
         videoUrl={videoUrl}
         setVideoUrl={setVideoUrl}
         onImageFilesChange={handleImageFilesChange}
-        onSubmit={handleAddUnit}
+        onSubmit={handleSubmitUnit}
+        onCancelEdit={resetForm}
       />
 
       <InventoryUnitList
         units={units}
         loading={loading}
+        onEdit={handleStartEdit}
         onConfirmDelete={confirmDelete}
       />
 

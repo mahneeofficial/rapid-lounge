@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 
 interface InventoryUnitFormProps {
+  editingId: number | null;
   name: string;
   setName: (val: string) => void;
   unitId: string;
@@ -19,9 +20,11 @@ interface InventoryUnitFormProps {
   setVideoUrl: (val: string) => void;
   onImageFilesChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onSubmit: (e: React.FormEvent) => void;
+  onCancelEdit: () => void;
 }
 
 export const InventoryUnitForm: React.FC<InventoryUnitFormProps> = ({
+  editingId,
   name,
   setName,
   unitId,
@@ -40,6 +43,7 @@ export const InventoryUnitForm: React.FC<InventoryUnitFormProps> = ({
   setVideoUrl,
   onImageFilesChange,
   onSubmit,
+  onCancelEdit,
 }) => {
   const [photoUrlInput, setPhotoUrlInput] = useState('');
 
@@ -56,9 +60,22 @@ export const InventoryUnitForm: React.FC<InventoryUnitFormProps> = ({
 
   return (
     <div className="bg-zinc-950 border border-zinc-800 p-3.5 sm:p-6 rounded-xl sm:rounded-2xl space-y-3 sm:space-y-4">
-      <h4 className="text-[11px] sm:text-xs font-bold text-amber-400 uppercase tracking-wider">
-        🏢 Room, VIP Booth &amp; Table Creator
-      </h4>
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="text-[11px] sm:text-xs font-bold text-amber-400 uppercase tracking-wider">
+          {editingId !== null
+            ? '✏️ Edit Room, VIP Booth or Table'
+            : '🏢 Room, VIP Booth & Table Creator'}
+        </h4>
+        {editingId !== null && (
+          <button
+            type="button"
+            onClick={onCancelEdit}
+            className="text-[10px] sm:text-xs font-bold text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-700 px-2.5 py-1 rounded-lg transition"
+          >
+            Cancel Edit
+          </button>
+        )}
+      </div>
 
       <form onSubmit={onSubmit} className="space-y-2.5 sm:space-y-3.5 text-[11px] sm:text-xs">
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-3">
@@ -185,12 +202,25 @@ export const InventoryUnitForm: React.FC<InventoryUnitFormProps> = ({
           className="w-full bg-zinc-900 border border-zinc-800 rounded-lg sm:rounded-xl px-3 py-2 sm:py-2.5 text-white focus:outline-none focus:border-amber-500"
         />
 
-        <button
-          type="submit"
-          className="w-full bg-amber-500 hover:bg-amber-600 text-black font-extrabold py-2.5 sm:py-3 rounded-xl transition shadow-lg"
-        >
-          + Publish Room or Table to Booking Platform
-        </button>
+        <div className="flex gap-2">
+          <button
+            type="submit"
+            className="flex-1 bg-amber-500 hover:bg-amber-600 text-black font-extrabold py-2.5 sm:py-3 rounded-xl transition shadow-lg"
+          >
+            {editingId !== null
+              ? 'Save Changes to Room / Table'
+              : '+ Publish Room or Table to Booking Platform'}
+          </button>
+          {editingId !== null && (
+            <button
+              type="button"
+              onClick={onCancelEdit}
+              className="px-4 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-bold rounded-xl transition"
+            >
+              Cancel
+            </button>
+          )}
+        </div>
       </form>
     </div>
   );

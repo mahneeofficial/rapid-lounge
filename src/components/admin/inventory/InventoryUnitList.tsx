@@ -3,12 +3,14 @@ import React from 'react';
 interface InventoryUnitListProps {
   units: any[];
   loading: boolean;
+  onEdit: (unit: any) => void;
   onConfirmDelete: (id: number, unitName: string) => void;
 }
 
 export const InventoryUnitList: React.FC<InventoryUnitListProps> = ({
   units,
   loading,
+  onEdit,
   onConfirmDelete,
 }) => {
   return (
@@ -61,11 +63,19 @@ export const InventoryUnitList: React.FC<InventoryUnitListProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t border-zinc-800/70 sm:border-t-0 shrink-0">
-                  <span className="font-mono font-bold text-amber-400 text-xs sm:text-sm">
+                <div className="flex items-center justify-between sm:justify-end gap-2.5 pt-2 sm:pt-0 border-t border-zinc-800/70 sm:border-t-0 shrink-0">
+                  <span className="font-mono font-bold text-amber-400 text-xs sm:text-sm mr-1">
                     KES {Number(unit.price).toLocaleString()}
                   </span>
                   <button
+                    type="button"
+                    onClick={() => onEdit(unit)}
+                    className="text-amber-400 hover:text-amber-300 bg-zinc-950 sm:bg-amber-500/10 border border-amber-500/30 text-[11px] sm:text-xs font-bold px-2.5 py-1 rounded-lg transition whitespace-nowrap"
+                  >
+                    ✏️ Edit
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => onConfirmDelete(unit.id, unit.name)}
                     className="text-zinc-400 hover:text-red-400 bg-zinc-950 sm:bg-transparent border border-zinc-800 sm:border-0 text-[11px] sm:text-xs px-2.5 sm:px-2 py-1 rounded-lg transition whitespace-nowrap"
                   >
