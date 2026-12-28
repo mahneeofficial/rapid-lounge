@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { supabase } from '../../supabaseClient';
 import { adminUpdate, adminDelete } from '../../utils/adminApi';
 
@@ -19,6 +19,25 @@ const ROLE_LABELS: Record<string, string> = {
   chef: 'Kitchen Manager',
   cashier: 'Cashier',
   housekeeping: 'Room Checker',
+  customer: 'Guest',
+  guest: 'Guest',
+};
+
+const isGuestRatingRow = (row: StaffIssueRow): boolean => {
+  const role = String(row.staff_role || '').toLowerCase();
+  const cat = String(row.category || '').toLowerCase();
+  return (
+    role === 'customer' ||
+    role === 'guest' ||
+    cat.includes('rating') ||
+    cat.includes('guest feedback') ||
+    cat.includes('service rating')
+  );
+};
+
+const extractStarScore = (message: string): number | null => {
+  const match = String(message || '').match(/\b([1-5])\s*(?:\/\s*5|stars?|★)/i);
+  return match ? Number(match[1]) : null;
 };
 
 const formatTime = (iso?: string): string => {
@@ -38,6 +57,7 @@ const formatTime = (iso?: string): string => {
 
 export const StaffIssuesTab: React.FC = () => {
   const [rows, setRows] = useState<StaffIssueRow[]>([]);
+  const [viewMode, setViewMode] = useState<'staff' | 'ratings'>('staff');
   const [filter, setFilter] = useState<'open' | 'resolved' | 'all'>('open');
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [loading, setLoading] = useState(true);
@@ -70,66 +90,125 @@ export const StaffIssuesTab: React.FC = () => {
     try {
       await adminUpdate('staff_issues', id, { status: nextStatus });
       setRows((prev) => prev.map((r) => (r.id === id ? { ...r, status: nextStatus } : r)));
-      setMsg({ type: 'ok', text: `Issue #${id} marked as ${nextStatus.toUpperCase()}.` });
+      setMsg({ type: 'ok', text: `Entry #${id} marked as ${nextStatus.toUpperCase()}.` });
     } catch (err: any) {
-      setMsg({ type: 'err', text: err?.message || 'Could not update issue status.' });
+      setMsg({ type: 'err', text: err?.message || 'Could not update status.' });
     } finally {
       setBusyId(null);
     }
   };
 
   const deleteIssue = async (id: number) => {
-    if (!window.confirm('Delete this staff issue report permanently?')) return;
+    if (!window.confirm('Delete this report permanently?')) return;
     setBusyId(id);
     try {
       await adminDelete('staff_issues', id);
       setRows((prev) => prev.filter((r) => r.id !== id));
     } catch (err: any) {
-      setMsg({ type: 'err', text: err?.message || 'Could not delete issue report.' });
+      setMsg({ type: 'err', text: err?.message || 'Could not delete report.' });
     } finally {
       setBusyId(null);
     }
   };
 
-  const visible = rows.filter((r) => {
+  const { staffRows, ratingRows, avgRating } = useMemo(() => {
+    const staff: StaffIssueRow[] = [];
+    const ratings: StaffIssueRow[] = [];
+    let scoreSum = 0;
+    let scoreCount = 0;
+
+    rows.forEach((r) => {
+      if (isGuestRatingRow(r)) {
+        ratings.push(r);
+        const s = extractStarScore(r.message);
+        if (s !== null) {
+          scoreSum += s;
+          scoreCount += 1;
+        }
+      } else {
+        staff.push(r);
+      }
+    });
+
+    return {
+      staffRows: staff,
+      ratingRows: ratings,
+      avgRating: scoreCount > 0 ? (scoreSum / scoreCount).toFixed(1) : null,
+    };
+  }, [rows]);
+
+  const activeSource = viewMode === 'ratings' ? ratingRows : staffRows;
+  const visible = activeSource.filter((r) => {
     const statusOk = filter === 'all' ? true : (r.status || 'open') === filter;
-    const roleOk = roleFilter === 'all' ? true : r.staff_role === roleFilter;
+    const roleOk = viewMode === 'ratings' || roleFilter === 'all' ? true : r.staff_role === roleFilter;
     return statusOk && roleOk;
   });
 
-  const openCount = rows.filter((r) => (r.status || 'open') === 'open').length;
+  const openStaffCount = staffRows.filter((r) => (r.status || 'open') === 'open').length;
+  const openRatingCount = ratingRows.filter((r) => (r.status || 'open') === 'open').length;
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3 bg-zinc-950/80 border border-zinc-800 p-5 rounded-3xl">
         <div>
           <span className="text-[10px] text-amber-400 font-mono font-bold uppercase tracking-wider">
-            Internal Staff Reports
+            {viewMode === 'ratings' ? 'Customer Experience' : 'Internal Staff Reports'}
           </span>
-          <h3 className="text-xl font-serif font-black text-white">STAFF ISSUES &amp; REPORTS</h3>
+          <h3 className="text-xl font-serif font-black text-white">
+            {viewMode === 'ratings' ? 'GUEST SERVICE RATINGS' : 'STAFF ISSUES & REPORTS'}
+          </h3>
           <p className="text-xs text-zinc-400">
-            Issues submitted from Waiter, Bartender, Kitchen Manager, Cashier, and Room Checker portals.
+            {viewMode === 'ratings'
+              ? 'Post-order guest ratings and service feedback separated from internal staff reports.'
+              : 'Issues submitted from Waiter, Bartender, Kitchen Manager, Cashier, and Room Checker portals.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl px-4 py-2 text-center">
-            <p className="text-[10px] text-zinc-500 font-mono uppercase">Open</p>
-            <p className="text-sm font-black text-amber-400 font-mono">{openCount}</p>
+          <div className="flex bg-zinc-900 border border-zinc-800 p-1 rounded-xl">
+            <button
+              type="button"
+              onClick={() => { setViewMode('staff'); setFilter('open'); }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                viewMode === 'staff' ? 'bg-amber-500 text-black' : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              Staff Issues ({openStaffCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => { setViewMode('ratings'); setFilter('all'); }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                viewMode === 'ratings' ? 'bg-amber-500 text-black' : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              Guest Ratings ({ratingRows.length})
+            </button>
           </div>
 
-          <select
-            value={roleFilter}
-            onChange={(e) => setRoleFilter(e.target.value)}
-            className="bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-bold text-zinc-200 focus:outline-none focus:border-amber-500"
-          >
-            <option value="all">All Roles</option>
-            <option value="waiter">Waiter</option>
-            <option value="bartender">Bartender</option>
-            <option value="chef">Kitchen Manager</option>
-            <option value="cashier">Cashier</option>
-            <option value="housekeeping">Room Checker</option>
-          </select>
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl px-4 py-2 text-center">
+            <p className="text-[10px] text-zinc-500 font-mono uppercase">
+              {viewMode === 'ratings' ? 'Avg Score' : 'Open'}
+            </p>
+            <p className="text-sm font-black text-amber-400 font-mono">
+              {viewMode === 'ratings' ? (avgRating ? `${avgRating} ★` : `${openRatingCount}`) : openStaffCount}
+            </p>
+          </div>
+
+          {viewMode === 'staff' && (
+            <select
+              value={roleFilter}
+              onChange={(e) => setRoleFilter(e.target.value)}
+              className="bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-bold text-zinc-200 focus:outline-none focus:border-amber-500"
+            >
+              <option value="all">All Roles</option>
+              <option value="waiter">Waiter</option>
+              <option value="bartender">Bartender</option>
+              <option value="chef">Kitchen Manager</option>
+              <option value="cashier">Cashier</option>
+              <option value="housekeeping">Room Checker</option>
+            </select>
+          )}
 
           <select
             value={filter}
@@ -164,16 +243,17 @@ export const StaffIssuesTab: React.FC = () => {
       )}
 
       {loading ? (
-        <div className="p-10 text-center text-xs text-zinc-500 font-mono">Loading staff issues...</div>
+        <div className="p-10 text-center text-xs text-zinc-500 font-mono">Loading entries...</div>
       ) : visible.length === 0 ? (
         <div className="p-10 bg-zinc-950/60 border border-zinc-800 rounded-3xl text-center text-xs text-zinc-500 font-mono">
-          No {filter === 'all' ? '' : `${filter} `}staff issues found.
+          No {filter === 'all' ? '' : `${filter} `}{viewMode === 'ratings' ? 'guest service ratings' : 'staff issues'} found.
         </div>
       ) : (
         <div className="space-y-3">
           {visible.map((item) => {
             const isOpen = (item.status || 'open') === 'open';
             const roleLabel = ROLE_LABELS[item.staff_role] || item.staff_role;
+            const stars = viewMode === 'ratings' ? extractStarScore(item.message) : null;
 
             return (
               <div
@@ -185,8 +265,13 @@ export const StaffIssuesTab: React.FC = () => {
                     <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/40 text-amber-400 text-[10px] font-mono font-bold uppercase">
                       {roleLabel}
                     </span>
+                    {stars !== null && (
+                      <span className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-mono font-bold">
+                        {'★'.repeat(stars)}{'☆'.repeat(5 - stars)}
+                      </span>
+                    )}
                     <span className="px-2 py-0.5 rounded-md bg-zinc-950 border border-zinc-800 text-zinc-300 text-[10px] font-mono">
-                      {item.category || 'General'}
+                      {item.category || (viewMode === 'ratings' ? 'Service Rating' : 'General')}
                     </span>
                     <span
                       className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase border ${
