@@ -8,6 +8,7 @@ import {
   type BlockedPhone,
 } from './cashier/cashierUtils';
 import { CashierOrderRow } from './cashier/CashierOrderRow';
+import { CashierDrawerPanel } from './cashier/CashierDrawerPanel';
 
 const DRAWER_STORAGE_KEY = 'rl_cashier_drawer_today';
 
@@ -174,18 +175,14 @@ export const CashierCounterTab: React.FC = () => {
       if (kind === 'cash') {
         cashTotal += amt;
         if (findFlaggedPhone(o.phone, blockedPhones)) flaggedCount++;
-        if (handedOverIds.includes(Number(o.id))) {
-          cashCollectedAtTill += amt;
-        } else {
+        if (handedOverIds.includes(Number(o.id))) cashCollectedAtTill += amt;
+        else {
           cashOutstanding += amt;
           const waiter = o.claimed_by || 'Unassigned';
           byWaiter[waiter] = (byWaiter[waiter] || 0) + amt;
         }
-      } else if (kind === 'card') {
-        cardTotal += amt;
-      } else {
-        mpesaTotal += amt;
-      }
+      } else if (kind === 'card') cardTotal += amt;
+      else mpesaTotal += amt;
     });
 
     const floatVal = Math.max(0, Number(openingFloat) || 0);
@@ -193,38 +190,18 @@ export const CashierCounterTab: React.FC = () => {
     const expectedDrawer = floatVal + cashCollectedAtTill - pettyVal;
     const hasCounted = countedCash.trim() !== '';
     const actualDrawer = hasCounted ? Number(countedCash) || 0 : 0;
-    const variance = hasCounted ? actualDrawer - expectedDrawer : 0;
 
     return {
-      mpesaTotal,
-      cardTotal,
-      cashTotal,
-      cashCollectedAtTill,
-      cashOutstanding,
-      flaggedCount,
+      mpesaTotal, cardTotal, cashTotal, cashCollectedAtTill, cashOutstanding, flaggedCount,
       grandTotal: mpesaTotal + cardTotal + cashTotal,
-      byWaiter,
-      floatVal,
-      pettyVal,
-      expectedDrawer,
-      hasCounted,
-      actualDrawer,
-      variance,
+      byWaiter, floatVal, pettyVal, expectedDrawer, hasCounted, actualDrawer,
+      variance: hasCounted ? actualDrawer - expectedDrawer : 0,
     };
   }, [orders, handedOverIds, blockedPhones, openingFloat, pettyCash, countedCash]);
 
   const handleExportCSV = () => {
     const cashOrdersList = orders.filter((o) => isCashOrder(o));
-    const headers = [
-      'Ticket Code',
-      'Customer',
-      'Phone',
-      'Waiter',
-      'Items/Table',
-      'Amount (KES)',
-      'Cash Handed Over',
-      'Flagged',
-    ];
+    const headers = ['Ticket Code', 'Customer', 'Phone', 'Waiter', 'Items/Table', 'Amount (KES)', 'Cash Handed Over', 'Flagged'];
     const rows = cashOrdersList.map((o) => [
       o.ticket_code,
       `"${String(o.customer_name || '').replace(/"/g, '""')}"`,
@@ -235,7 +212,6 @@ export const CashierCounterTab: React.FC = () => {
       handedOverIds.includes(Number(o.id)) ? 'Yes' : 'No',
       findFlaggedPhone(o.phone, blockedPhones) ? 'YES' : 'No',
     ]);
-
     const footer = [
       '',
       `Opening Float (KES),${summary.floatVal}`,
@@ -248,10 +224,7 @@ export const CashierCounterTab: React.FC = () => {
       `M-Pesa Total (KES),${summary.mpesaTotal}`,
       `Grand Shift Revenue (KES),${summary.grandTotal}`,
     ];
-
-    const csv =
-      'data:text/csv;charset=utf-8,' +
-      [headers.join(','), ...rows.map((r) => r.join(',')), ...footer].join('\n');
+    const csv = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(',')), ...footer].join('\n');
     const link = document.createElement('a');
     link.href = encodeURI(csv);
     link.download = `Rapid_Lounge_Cashier_${new Date().toISOString().slice(0, 10)}.csv`;
@@ -260,22 +233,20 @@ export const CashierCounterTab: React.FC = () => {
 
   const cashOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return orders
-      .filter((o) => isCashOrder(o))
-      .filter((o) => {
-        const received = handedOverIds.includes(Number(o.id));
-        const flagged = Boolean(findFlaggedPhone(o.phone, blockedPhones));
-        if (filterMode === 'pending' && received) return false;
-        if (filterMode === 'received' && !received) return false;
-        if (filterMode === 'flagged' && !flagged) return false;
-        if (!q) return true;
-        return (
-          String(o.ticket_code || '').toLowerCase().includes(q) ||
-          String(o.customer_name || '').toLowerCase().includes(q) ||
-          String(o.phone || '').toLowerCase().includes(q) ||
-          String(o.claimed_by || '').toLowerCase().includes(q)
-        );
-      });
+    return orders.filter((o) => isCashOrder(o)).filter((o) => {
+      const received = handedOverIds.includes(Number(o.id));
+      const flagged = Boolean(findFlaggedPhone(o.phone, blockedPhones));
+      if (filterMode === 'pending' && received) return false;
+      if (filterMode === 'received' && !received) return false;
+      if (filterMode === 'flagged' && !flagged) return false;
+      if (!q) return true;
+      return (
+        String(o.ticket_code || '').toLowerCase().includes(q) ||
+        String(o.customer_name || '').toLowerCase().includes(q) ||
+        String(o.phone || '').toLowerCase().includes(q) ||
+        String(o.claimed_by || '').toLowerCase().includes(q)
+      );
+    });
   }, [orders, handedOverIds, blockedPhones, searchQuery, filterMode]);
 
   return (
@@ -291,158 +262,60 @@ export const CashierCounterTab: React.FC = () => {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              onClick={handleExportCSV}
-              className="bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/40 font-bold px-3 py-2 rounded-xl text-xs"
-            >
-              ⬇️ Export CSV
-            </button>
-            <button
-              onClick={fetchAll}
-              className="bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold px-3.5 py-2 rounded-xl text-xs"
-            >
-              ↻ Refresh Totals
-            </button>
+            <button onClick={handleExportCSV} className="bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/40 font-bold px-3 py-2 rounded-xl text-xs">⬇️ Export CSV</button>
+            <button onClick={fetchAll} className="bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold px-3.5 py-2 rounded-xl text-xs">↻ Refresh Totals</button>
           </div>
         </div>
 
-        {errorMsg && (
-          <div className="bg-red-500/15 border border-red-500/40 text-red-300 text-xs font-bold p-3 rounded-xl">
-            Error: {errorMsg}
-          </div>
-        )}
+        {errorMsg && <div className="bg-red-500/15 border border-red-500/40 text-red-300 text-xs font-bold p-3 rounded-xl">Error: {errorMsg}</div>}
 
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
           <div className="bg-emerald-500/10 border border-emerald-500/30 p-3.5 rounded-xl">
             <p className="text-[10px] text-emerald-400 font-mono uppercase">M-Pesa Sales</p>
-            <p className="text-base font-black text-emerald-300 font-mono mt-0.5">
-              KES {summary.mpesaTotal.toLocaleString()}
-            </p>
+            <p className="text-base font-black text-emerald-300 font-mono mt-0.5">KES {summary.mpesaTotal.toLocaleString()}</p>
           </div>
           <div className="bg-sky-500/10 border border-sky-500/30 p-3.5 rounded-xl">
             <p className="text-[10px] text-sky-400 font-mono uppercase">Card (PDQ)</p>
-            <p className="text-base font-black text-sky-300 font-mono mt-0.5">
-              KES {summary.cardTotal.toLocaleString()}
-            </p>
+            <p className="text-base font-black text-sky-300 font-mono mt-0.5">KES {summary.cardTotal.toLocaleString()}</p>
           </div>
           <div className="bg-amber-500/10 border border-amber-500/30 p-3.5 rounded-xl">
             <p className="text-[10px] text-amber-400 font-mono uppercase">Total Cash Orders</p>
-            <p className="text-base font-black text-amber-300 font-mono mt-0.5">
-              KES {summary.cashTotal.toLocaleString()}
-            </p>
+            <p className="text-base font-black text-amber-300 font-mono mt-0.5">KES {summary.cashTotal.toLocaleString()}</p>
           </div>
           <div className="bg-red-500/10 border border-red-500/30 p-3.5 rounded-xl">
             <p className="text-[10px] text-red-400 font-mono uppercase">Waiters Still Owe</p>
-            <p className="text-base font-black text-red-300 font-mono mt-0.5">
-              KES {summary.cashOutstanding.toLocaleString()}
-            </p>
+            <p className="text-base font-black text-red-300 font-mono mt-0.5">KES {summary.cashOutstanding.toLocaleString()}</p>
           </div>
           <div className="bg-zinc-900 border border-zinc-800 p-3.5 rounded-xl col-span-2 lg:col-span-1">
             <p className="text-[10px] text-zinc-400 font-mono uppercase">Total Shift Revenue</p>
-            <p className="text-base font-black text-white font-mono mt-0.5">
-              KES {summary.grandTotal.toLocaleString()}
-            </p>
+            <p className="text-base font-black text-white font-mono mt-0.5">KES {summary.grandTotal.toLocaleString()}</p>
           </div>
         </div>
       </div>
 
-      {/* Shift Drawer Float & Variance Reconciliation */}
-      <div className="bg-zinc-950 border border-zinc-800 p-5 rounded-2xl space-y-3">
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
-          <h5 className="text-xs font-bold text-amber-400 uppercase tracking-wider">
-            🧮 Shift Drawer Float &amp; Variance Check
-          </h5>
-          <span className="text-[10px] font-mono text-zinc-500">
-            Expected Drawer = Opening Float + Cash Handed Over − Petty Cash
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
-          <label className="space-y-1">
-            <span className="text-[10px] font-mono text-zinc-400 uppercase">Opening Float</span>
-            <input
-              type="number"
-              min="0"
-              placeholder="0"
-              value={openingFloat}
-              onChange={(e) => setOpeningFloat(e.target.value)}
-              className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-amber-500"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="text-[10px] font-mono text-zinc-400 uppercase">Petty Cash Out</span>
-            <input
-              type="number"
-              min="0"
-              placeholder="0"
-              value={pettyCash}
-              onChange={(e) => setPettyCash(e.target.value)}
-              className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-amber-500"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="text-[10px] font-mono text-zinc-400 uppercase">Actual Cash Counted</span>
-            <input
-              type="number"
-              min="0"
-              placeholder="Enter count..."
-              value={countedCash}
-              onChange={(e) => setCountedCash(e.target.value)}
-              className="w-full bg-zinc-900 border border-amber-500/40 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-amber-500"
-            />
-          </label>
-          <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 flex flex-col justify-center">
-            <span className="text-[10px] font-mono text-zinc-400 uppercase">Expected in Drawer</span>
-            <span className="font-mono font-black text-white text-sm mt-0.5">
-              KES {summary.expectedDrawer.toLocaleString()}
-            </span>
-          </div>
-          <div
-            className={`border rounded-xl p-2.5 flex flex-col justify-center col-span-2 lg:col-span-1 ${
-              !summary.hasCounted
-                ? 'bg-zinc-900 border-zinc-800 text-zinc-400'
-                : summary.variance === 0
-                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                : summary.variance > 0
-                ? 'bg-sky-500/10 border-sky-500/30 text-sky-300'
-                : 'bg-red-500/10 border-red-500/30 text-red-300'
-            }`}
-          >
-            <span className="text-[10px] font-mono uppercase">Drawer Variance</span>
-            <span className="font-mono font-black text-sm mt-0.5">
-              {!summary.hasCounted
-                ? '—'
-                : summary.variance === 0
-                ? 'BALANCED (0)'
-                : `${summary.variance > 0 ? '+' : ''}KES ${summary.variance.toLocaleString()}`}
-            </span>
-          </div>
-        </div>
-      </div>
+      <CashierDrawerPanel
+        openingFloat={openingFloat}
+        setOpeningFloat={setOpeningFloat}
+        pettyCash={pettyCash}
+        setPettyCash={setPettyCash}
+        countedCash={countedCash}
+        setCountedCash={setCountedCash}
+        expectedDrawer={summary.expectedDrawer}
+        hasCounted={summary.hasCounted}
+        variance={summary.variance}
+      />
 
       {Object.keys(summary.byWaiter).length > 0 && (
         <div className="bg-zinc-950 border border-red-500/30 p-5 rounded-2xl space-y-3">
-          <h5 className="text-xs font-bold text-red-400 uppercase tracking-wider">
-            ⚠️ Pending Cash Handover by Waiter
-          </h5>
+          <h5 className="text-xs font-bold text-red-400 uppercase tracking-wider">⚠️ Pending Cash Handover by Waiter</h5>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
             {Object.entries(summary.byWaiter).map(([waiterName, owed]) => (
-              <div
-                key={waiterName}
-                className="bg-zinc-900 border border-zinc-800 p-3.5 rounded-xl flex justify-between items-center gap-2"
-              >
+              <div key={waiterName} className="bg-zinc-900 border border-zinc-800 p-3.5 rounded-xl flex justify-between items-center gap-2">
                 <div>
                   <span className="font-bold text-white block">{waiterName}</span>
-                  <span className="font-mono font-black text-red-400">
-                    KES {owed.toLocaleString()}
-                  </span>
+                  <span className="font-mono font-black text-red-400">KES {owed.toLocaleString()}</span>
                 </div>
-                <button
-                  onClick={() => settleAllForWaiter(waiterName)}
-                  className="bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/40 px-2.5 py-1.5 rounded-lg text-[10px] font-bold transition"
-                >
-                  Settle All
-                </button>
+                <button onClick={() => settleAllForWaiter(waiterName)} className="bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/40 px-2.5 py-1.5 rounded-lg text-[10px] font-bold transition">Settle All</button>
               </div>
             ))}
           </div>
@@ -451,30 +324,11 @@ export const CashierCounterTab: React.FC = () => {
 
       <div className="bg-zinc-950 border border-zinc-800 p-5 rounded-2xl space-y-4">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
-          <h5 className="text-xs font-bold text-zinc-300 uppercase tracking-wider">
-            Cash Orders Verification ({cashOrders.length})
-          </h5>
-
+          <h5 className="text-xs font-bold text-zinc-300 uppercase tracking-wider">Cash Orders Verification ({cashOrders.length})</h5>
           <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
-            <input
-              type="text"
-              placeholder="Search ticket, phone, waiter..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="flex-1 md:w-56 bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500"
-            />
+            <input type="text" placeholder="Search ticket, phone, waiter..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="flex-1 md:w-56 bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500" />
             {(['all', 'pending', 'received', 'flagged'] as const).map((mode) => (
-              <button
-                key={mode}
-                onClick={() => setFilterMode(mode)}
-                className={`px-2.5 py-1.5 rounded-xl text-[10px] font-bold uppercase transition ${
-                  filterMode === mode
-                    ? mode === 'flagged'
-                      ? 'bg-red-500 text-white'
-                      : 'bg-amber-500 text-black'
-                    : 'bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white'
-                }`}
-              >
+              <button key={mode} onClick={() => setFilterMode(mode)} className={`px-2.5 py-1.5 rounded-xl text-[10px] font-bold uppercase transition ${filterMode === mode ? (mode === 'flagged' ? 'bg-red-500 text-white' : 'bg-amber-500 text-black') : 'bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white'}`}>
                 {mode === 'flagged' ? `⚠ Flagged (${summary.flaggedCount})` : mode}
               </button>
             ))}
@@ -484,19 +338,11 @@ export const CashierCounterTab: React.FC = () => {
         {loading ? (
           <p className="text-xs text-zinc-500 font-mono text-center py-6">Loading orders...</p>
         ) : cashOrders.length === 0 ? (
-          <p className="text-xs text-zinc-500 font-mono text-center py-6">
-            No cash orders match your filter.
-          </p>
+          <p className="text-xs text-zinc-500 font-mono text-center py-6">No cash orders match your filter.</p>
         ) : (
           <div className="space-y-2">
             {cashOrders.map((order) => (
-              <CashierOrderRow
-                key={order.id}
-                order={order}
-                received={handedOverIds.includes(Number(order.id))}
-                flagged={findFlaggedPhone(order.phone, blockedPhones)}
-                onToggleHandover={toggleHandover}
-              />
+              <CashierOrderRow key={order.id} order={order} received={handedOverIds.includes(Number(order.id))} flagged={findFlaggedPhone(order.phone, blockedPhones)} onToggleHandover={toggleHandover} />
             ))}
           </div>
         )}
