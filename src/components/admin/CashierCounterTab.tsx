@@ -1,8 +1,32 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../../supabaseClient';
 import { adminInsert, adminDelete } from '../../utils/adminApi';
-import { isCashOrder, findFlaggedPhone, type BlockedPhone } from './cashier/cashierUtils';
+import {
+  getOrderPaymentKind,
+  isCashOrder,
+  findFlaggedPhone,
+  type BlockedPhone,
+} from './cashier/cashierUtils';
 import { CashierOrderRow } from './cashier/CashierOrderRow';
+
+const DRAWER_STORAGE_KEY = 'rl_cashier_drawer_today';
+
+const loadDrawerState = () => {
+  const today = new Date().toISOString().slice(0, 10);
+  try {
+    const raw = localStorage.getItem(DRAWER_STORAGE_KEY);
+    if (!raw) return { openingFloat: '', pettyCash: '', countedCash: '' };
+    const parsed = JSON.parse(raw);
+    if (parsed?.date !== today) return { openingFloat: '', pettyCash: '', countedCash: '' };
+    return {
+      openingFloat: String(parsed.openingFloat ?? ''),
+      pettyCash: String(parsed.pettyCash ?? ''),
+      countedCash: String(parsed.countedCash ?? ''),
+    };
+  } catch {
+    return { openingFloat: '', pettyCash: '', countedCash: '' };
+  }
+};
 
 export const CashierCounterTab: React.FC = () => {
   const [orders, setOrders] = useState<any[]>([]);
@@ -13,7 +37,24 @@ export const CashierCounterTab: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterMode, setFilterMode] = useState<'all' | 'pending' | 'received' | 'flagged'>('all');
 
+  const initialDrawer = useMemo(() => loadDrawerState(), []);
+  const [openingFloat, setOpeningFloat] = useState(initialDrawer.openingFloat);
+  const [pettyCash, setPettyCash] = useState(initialDrawer.pettyCash);
+  const [countedCash, setCountedCash] = useState(initialDrawer.countedCash);
+
   const handedOverIds = useMemo(() => Object.keys(handoverMap).map(Number), [handoverMap]);
+
+  useEffect(() => {
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      localStorage.setItem(
+        DRAWER_STORAGE_KEY,
+        JSON.stringify({ date: today, openingFloat, pettyCash, countedCash })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [openingFloat, pettyCash, countedCash]);
 
   useEffect(() => {
     fetchAll();
@@ -84,7 +125,7 @@ export const CashierCounterTab: React.FC = () => {
     setErrorMsg('');
     const pendingForWaiter = orders.filter(
       (o) =>
-        isCashOrder(o.status) &&
+        isCashOrder(o) &&
         (o.claimed_by || 'Unassigned') === waiterName &&
         handoverMap[Number(o.id)] === undefined
     );
@@ -116,10 +157,64 @@ export const CashierCounterTab: React.FC = () => {
     }
   };
 
-  const handleExportCSV = () => {
-    const cashOrdersList = orders.filter((o) => isCashOrder(o.status));
-    if (cashOrdersList.length === 0) return;
+  const summary = useMemo(() => {
+    let mpesaTotal = 0;
+    let cardTotal = 0;
+    let cashTotal = 0;
+    let cashCollectedAtTill = 0;
+    let cashOutstanding = 0;
+    let flaggedCount = 0;
+    const byWaiter: Record<string, number> = {};
 
+    orders.forEach((o) => {
+      const amt = Number(o.total_amount || 0);
+      const kind = getOrderPaymentKind(o);
+      if (kind === 'excluded') return;
+
+      if (kind === 'cash') {
+        cashTotal += amt;
+        if (findFlaggedPhone(o.phone, blockedPhones)) flaggedCount++;
+        if (handedOverIds.includes(Number(o.id))) {
+          cashCollectedAtTill += amt;
+        } else {
+          cashOutstanding += amt;
+          const waiter = o.claimed_by || 'Unassigned';
+          byWaiter[waiter] = (byWaiter[waiter] || 0) + amt;
+        }
+      } else if (kind === 'card') {
+        cardTotal += amt;
+      } else {
+        mpesaTotal += amt;
+      }
+    });
+
+    const floatVal = Math.max(0, Number(openingFloat) || 0);
+    const pettyVal = Math.max(0, Number(pettyCash) || 0);
+    const expectedDrawer = floatVal + cashCollectedAtTill - pettyVal;
+    const hasCounted = countedCash.trim() !== '';
+    const actualDrawer = hasCounted ? Number(countedCash) || 0 : 0;
+    const variance = hasCounted ? actualDrawer - expectedDrawer : 0;
+
+    return {
+      mpesaTotal,
+      cardTotal,
+      cashTotal,
+      cashCollectedAtTill,
+      cashOutstanding,
+      flaggedCount,
+      grandTotal: mpesaTotal + cardTotal + cashTotal,
+      byWaiter,
+      floatVal,
+      pettyVal,
+      expectedDrawer,
+      hasCounted,
+      actualDrawer,
+      variance,
+    };
+  }, [orders, handedOverIds, blockedPhones, openingFloat, pettyCash, countedCash]);
+
+  const handleExportCSV = () => {
+    const cashOrdersList = orders.filter((o) => isCashOrder(o));
     const headers = [
       'Ticket Code',
       'Customer',
@@ -141,55 +236,32 @@ export const CashierCounterTab: React.FC = () => {
       findFlaggedPhone(o.phone, blockedPhones) ? 'YES' : 'No',
     ]);
 
+    const footer = [
+      '',
+      `Opening Float (KES),${summary.floatVal}`,
+      `Cash Collected at Till (KES),${summary.cashCollectedAtTill}`,
+      `Petty Cash Out (KES),${summary.pettyVal}`,
+      `Expected Drawer Cash (KES),${summary.expectedDrawer}`,
+      `Actual Cash Counted (KES),${summary.hasCounted ? summary.actualDrawer : 'Not entered'}`,
+      `Drawer Variance (KES),${summary.hasCounted ? summary.variance : 'N/A'}`,
+      `Card (PDQ) Total (KES),${summary.cardTotal}`,
+      `M-Pesa Total (KES),${summary.mpesaTotal}`,
+      `Grand Shift Revenue (KES),${summary.grandTotal}`,
+    ];
+
     const csv =
       'data:text/csv;charset=utf-8,' +
-      [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+      [headers.join(','), ...rows.map((r) => r.join(',')), ...footer].join('\n');
     const link = document.createElement('a');
     link.href = encodeURI(csv);
     link.download = `Rapid_Lounge_Cashier_${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
   };
 
-  const summary = useMemo(() => {
-    let mpesaTotal = 0;
-    let cashTotal = 0;
-    let cashCollectedAtTill = 0;
-    let cashOutstanding = 0;
-    let flaggedCount = 0;
-    const byWaiter: Record<string, number> = {};
-
-    orders.forEach((o) => {
-      const amt = Number(o.total_amount || 0);
-      if (isCashOrder(o.status)) {
-        cashTotal += amt;
-        if (findFlaggedPhone(o.phone, blockedPhones)) flaggedCount++;
-        if (handedOverIds.includes(Number(o.id))) {
-          cashCollectedAtTill += amt;
-        } else {
-          cashOutstanding += amt;
-          const waiter = o.claimed_by || 'Unassigned';
-          byWaiter[waiter] = (byWaiter[waiter] || 0) + amt;
-        }
-      } else {
-        mpesaTotal += amt;
-      }
-    });
-
-    return {
-      mpesaTotal,
-      cashTotal,
-      cashCollectedAtTill,
-      cashOutstanding,
-      flaggedCount,
-      grandTotal: mpesaTotal + cashTotal,
-      byWaiter,
-    };
-  }, [orders, handedOverIds, blockedPhones]);
-
   const cashOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return orders
-      .filter((o) => isCashOrder(o.status))
+      .filter((o) => isCashOrder(o))
       .filter((o) => {
         const received = handedOverIds.includes(Number(o.id));
         const flagged = Boolean(findFlaggedPhone(o.phone, blockedPhones));
@@ -215,7 +287,7 @@ export const CashierCounterTab: React.FC = () => {
               💵 Cashier &amp; Counter Cash-Handover Desk (Supabase Synced)
             </h4>
             <p className="text-xs text-zinc-400 mt-1">
-              Track M-Pesa Till 1815773 totals vs. Cash collected by waiters, with automatic flagged-phone fraud alerts.
+              Track M-Pesa Till 1815773, Card (PDQ), and Cash collected by waiters, with drawer float &amp; variance tracking.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -240,11 +312,17 @@ export const CashierCounterTab: React.FC = () => {
           </div>
         )}
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
           <div className="bg-emerald-500/10 border border-emerald-500/30 p-3.5 rounded-xl">
             <p className="text-[10px] text-emerald-400 font-mono uppercase">M-Pesa Sales</p>
             <p className="text-base font-black text-emerald-300 font-mono mt-0.5">
               KES {summary.mpesaTotal.toLocaleString()}
+            </p>
+          </div>
+          <div className="bg-sky-500/10 border border-sky-500/30 p-3.5 rounded-xl">
+            <p className="text-[10px] text-sky-400 font-mono uppercase">Card (PDQ)</p>
+            <p className="text-base font-black text-sky-300 font-mono mt-0.5">
+              KES {summary.cardTotal.toLocaleString()}
             </p>
           </div>
           <div className="bg-amber-500/10 border border-amber-500/30 p-3.5 rounded-xl">
@@ -259,11 +337,85 @@ export const CashierCounterTab: React.FC = () => {
               KES {summary.cashOutstanding.toLocaleString()}
             </p>
           </div>
-          <div className="bg-zinc-900 border border-zinc-800 p-3.5 rounded-xl">
+          <div className="bg-zinc-900 border border-zinc-800 p-3.5 rounded-xl col-span-2 lg:col-span-1">
             <p className="text-[10px] text-zinc-400 font-mono uppercase">Total Shift Revenue</p>
             <p className="text-base font-black text-white font-mono mt-0.5">
               KES {summary.grandTotal.toLocaleString()}
             </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Shift Drawer Float & Variance Reconciliation */}
+      <div className="bg-zinc-950 border border-zinc-800 p-5 rounded-2xl space-y-3">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+          <h5 className="text-xs font-bold text-amber-400 uppercase tracking-wider">
+            🧮 Shift Drawer Float &amp; Variance Check
+          </h5>
+          <span className="text-[10px] font-mono text-zinc-500">
+            Expected Drawer = Opening Float + Cash Handed Over − Petty Cash
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+          <label className="space-y-1">
+            <span className="text-[10px] font-mono text-zinc-400 uppercase">Opening Float</span>
+            <input
+              type="number"
+              min="0"
+              placeholder="0"
+              value={openingFloat}
+              onChange={(e) => setOpeningFloat(e.target.value)}
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-amber-500"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-[10px] font-mono text-zinc-400 uppercase">Petty Cash Out</span>
+            <input
+              type="number"
+              min="0"
+              placeholder="0"
+              value={pettyCash}
+              onChange={(e) => setPettyCash(e.target.value)}
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-amber-500"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-[10px] font-mono text-zinc-400 uppercase">Actual Cash Counted</span>
+            <input
+              type="number"
+              min="0"
+              placeholder="Enter count..."
+              value={countedCash}
+              onChange={(e) => setCountedCash(e.target.value)}
+              className="w-full bg-zinc-900 border border-amber-500/40 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-amber-500"
+            />
+          </label>
+          <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 flex flex-col justify-center">
+            <span className="text-[10px] font-mono text-zinc-400 uppercase">Expected in Drawer</span>
+            <span className="font-mono font-black text-white text-sm mt-0.5">
+              KES {summary.expectedDrawer.toLocaleString()}
+            </span>
+          </div>
+          <div
+            className={`border rounded-xl p-2.5 flex flex-col justify-center col-span-2 lg:col-span-1 ${
+              !summary.hasCounted
+                ? 'bg-zinc-900 border-zinc-800 text-zinc-400'
+                : summary.variance === 0
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                : summary.variance > 0
+                ? 'bg-sky-500/10 border-sky-500/30 text-sky-300'
+                : 'bg-red-500/10 border-red-500/30 text-red-300'
+            }`}
+          >
+            <span className="text-[10px] font-mono uppercase">Drawer Variance</span>
+            <span className="font-mono font-black text-sm mt-0.5">
+              {!summary.hasCounted
+                ? '—'
+                : summary.variance === 0
+                ? 'BALANCED (0)'
+                : `${summary.variance > 0 ? '+' : ''}KES ${summary.variance.toLocaleString()}`}
+            </span>
           </div>
         </div>
       </div>

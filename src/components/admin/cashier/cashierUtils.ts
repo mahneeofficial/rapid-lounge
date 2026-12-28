@@ -4,16 +4,52 @@ export interface BlockedPhone {
   reason: string;
 }
 
-export const isCashOrder = (status: string = '') => {
-  const upper = status.toUpperCase();
+export type OrderPaymentKind = 'cash' | 'card' | 'mpesa' | 'excluded';
+
+export const getOrderPaymentKind = (order: any): OrderPaymentKind => {
+  const status = String(order?.status || '').toUpperCase();
   if (
-    upper.includes('NO-SHOW') ||
-    upper.includes('CANCELLED') ||
-    upper.includes('VOIDED')
+    status.includes('NO-SHOW') ||
+    status.includes('CANCELLED') ||
+    status.includes('VOIDED')
   ) {
-    return false;
+    return 'excluded';
   }
-  return upper.includes('CASH');
+
+  const method = String(order?.payment_method || '').toUpperCase();
+  const desc = String(order?.unit_booked || '').toUpperCase();
+
+  if (
+    method.includes('CARD') ||
+    method.includes('PDQ') ||
+    status.includes('CARD') ||
+    status.includes('PDQ')
+  ) {
+    return 'card';
+  }
+  if (
+    method.includes('CASH') ||
+    status.includes('CASH') ||
+    desc.includes('[CASH:')
+  ) {
+    return 'cash';
+  }
+  return 'mpesa';
+};
+
+export const isCashOrder = (orderOrStatus: any = '') => {
+  if (typeof orderOrStatus === 'string') {
+    const upper = orderOrStatus.toUpperCase();
+    if (
+      upper.includes('NO-SHOW') ||
+      upper.includes('CANCELLED') ||
+      upper.includes('VOIDED')
+    ) {
+      return false;
+    }
+    return upper.includes('CASH');
+  }
+  return getOrderPaymentKind(orderOrStatus) === 'cash';
 };
 
 export const normalizePhoneTail = (raw: string = '') => {
