@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { PwaUpdateBanner } from './components/ui/PwaUpdateBanner';
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
@@ -16,6 +17,7 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
       <App />
+      <PwaUpdateBanner />
     </ErrorBoundary>
   </StrictMode>
 );
