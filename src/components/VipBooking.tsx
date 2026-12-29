@@ -17,9 +17,26 @@ interface VipBookingProps {
   removeFromCart: (name: string) => void;
 }
 
+const GUEST_PROFILE_STORAGE_KEY = 'rl_guest_profile_v1';
+
+const readGuestProfile = (): { name: string; phone: string } => {
+  try {
+    const raw = localStorage.getItem(GUEST_PROFILE_STORAGE_KEY);
+    if (!raw) return { name: '', phone: '' };
+    const parsed = JSON.parse(raw);
+    return {
+      name: typeof parsed?.name === 'string' ? parsed.name : '',
+      phone: typeof parsed?.phone === 'string' ? parsed.phone : '',
+    };
+  } catch {
+    return { name: '', phone: '' };
+  }
+};
+
 export const VipBooking: React.FC<VipBookingProps> = () => {
   const todayStr = new Date().toISOString().slice(0, 10);
   const tomorrowStr = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const initialProfile = readGuestProfile();
 
   const [bookingDate, setBookingDate] = useState(todayStr);
   const { units, loading, fetchInventory, formatPrice } = useBookingData(bookingDate, todayStr);
@@ -28,8 +45,8 @@ export const VipBooking: React.FC<VipBookingProps> = () => {
   const [selectedZone, setSelectedZone] = useState('All Zones');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedUnit, setSelectedUnit] = useState<any | null>(null);
-  const [customerName, setCustomerName] = useState('');
-  const [customerPhone, setCustomerPhone] = useState('');
+  const [customerName, setCustomerNameState] = useState(initialProfile.name);
+  const [customerPhone, setCustomerPhoneState] = useState(initialProfile.phone);
   const [seatsToBook, setSeatsToBook] = useState(1);
   const [pricingMode, setPricingMode] = useState<'per-table' | 'per-seat'>('per-table');
 
@@ -41,6 +58,30 @@ export const VipBooking: React.FC<VipBookingProps> = () => {
 
   const [confirmedPassCode, setConfirmedPassCode] = useState<string | null>(null);
   const [showShareModal, setShowShareModal] = useState(false);
+
+  const setCustomerName = (name: string) => {
+    setCustomerNameState(name);
+    try {
+      localStorage.setItem(
+        GUEST_PROFILE_STORAGE_KEY,
+        JSON.stringify({ name, phone: customerPhone })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const setCustomerPhone = (phone: string) => {
+    setCustomerPhoneState(phone);
+    try {
+      localStorage.setItem(
+        GUEST_PROFILE_STORAGE_KEY,
+        JSON.stringify({ name: customerName, phone })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   const nightsCount = useMemo(() => {
     const start = new Date(checkInDate).getTime();

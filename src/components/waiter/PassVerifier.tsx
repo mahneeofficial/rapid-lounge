@@ -32,26 +32,73 @@ export const PassVerifier: React.FC = () => {
 
     setVerifyInput(query);
 
-    const { data, error } = await supabase
+    // 1. Check bar/kitchen orders first
+    const { data: orderData } = await supabase
       .from('orders')
       .select('*')
       .ilike('ticket_code', query)
       .maybeSingle();
 
-    if (error || !data) {
+    if (orderData) {
+      const statusText = String(orderData.status || '');
+      const isUsed = Boolean(orderData.is_redeemed) || statusText.includes('Delivered & Completed');
+
+      if (isUsed) {
+        setScanAlert({
+          type: 'danger',
+          message: `🛑 FRAUD ALERT: Pass ${orderData.ticket_code} was ALREADY REDEEMED by ${orderData.claimed_by || 'Staff'} at ${orderData.delivered_at || 'earlier shift'}! DO NOT SERVE!`,
+        });
+      } else {
+        setScanAlert({
+          type: 'success',
+          message: `✅ VALID UNUSED ORDER PASS: ${orderData.ticket_code} for ${orderData.customer_name} (${String(orderData.unit_booked || '').split('[')[0]})`,
+        });
+      }
+      return;
+    }
+
+    // 2. Check VIP / room / event reservations (by ticket_code, then phone fallback for Kabambe users)
+    const { data: resByCode } = await supabase
+      .from('reservations')
+      .select('*')
+      .ilike('ticket_code', query)
+      .maybeSingle();
+
+    const reservation =
+      resByCode ||
+      (
+        await supabase
+          .from('reservations')
+          .select('*')
+          .ilike('phone', `%${query.replace(/\D/g, '').slice(-9)}%`)
+          .order('id', { ascending: false })
+          .limit(1)
+          .maybeSingle()
+      ).data;
+
+    if (!reservation) {
       setScanAlert({
         type: 'danger',
-        message: `🛑 INVALID PASS: Code "${query}" not found in database.`,
+        message: `🛑 INVALID PASS: Code or phone "${query}" not found in orders or reservations.`,
       });
-    } else if (data.is_redeemed || data.status === 'Delivered & Completed') {
+      return;
+    }
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    if (reservation.status === 'Checked-In') {
       setScanAlert({
         type: 'danger',
-        message: `🛑 FRAUD ALERT: Pass ${data.ticket_code} was ALREADY REDEEMED by ${data.claimed_by || 'Staff'} at ${data.delivered_at || 'earlier shift'}! DO NOT SERVE!`,
+        message: `🛑 ALREADY CHECKED-IN: ${reservation.ticket_code} (${reservation.customer_name}) was already admitted! Check wristband / UV stamp — DO NOT ADMIT TWICE!`,
+      });
+    } else if (reservation.date && reservation.date < todayStr) {
+      setScanAlert({
+        type: 'danger',
+        message: `🛑 EXPIRED PASS: ${reservation.ticket_code} (${reservation.customer_name}) was for ${reservation.date}.`,
       });
     } else {
       setScanAlert({
         type: 'success',
-        message: `✅ VALID UNUSED PASS: ${data.ticket_code} for ${data.customer_name} (${String(data.unit_booked || '').split('[')[0]})`,
+        message: `✅ VALID RESERVATION / ENTRY PASS: ${reservation.ticket_code} for ${reservation.customer_name} (${reservation.unit_booked}) • Issue wristband / UV stamp at gate.`,
       });
     }
   };
@@ -147,7 +194,7 @@ export const PassVerifier: React.FC = () => {
       <form onSubmit={handleVerifyCode} className="flex gap-2">
         <input
           type="text"
-          placeholder="Enter or scan pass code (e.g. RL-BAR-91204)..."
+          placeholder="Pass code (RL-BAR / RL-VIP) or phone..."
           value={verifyInput}
           onChange={(e) => setVerifyInput(e.target.value)}
           className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500 font-mono"

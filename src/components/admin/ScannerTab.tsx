@@ -73,7 +73,9 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         scanner.clear().catch(() => {});
       }
     };
-  }, [showCamera]);
+  }, [showCamera, setPassSearch]);
+
+  const resultStatus = searchResult ? getDynamicStatus(searchResult) : null;
 
   return (
     <div className="space-y-3 sm:space-y-5">
@@ -155,7 +157,27 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
 
       {/* Search Result Inspector */}
       {searchResult && (
-        <div className="bg-amber-500/10 border border-amber-500/40 rounded-xl sm:rounded-2xl p-3.5 sm:p-5 space-y-3">
+        <div
+          className={`rounded-xl sm:rounded-2xl p-3.5 sm:p-5 space-y-3 border ${
+            resultStatus === 'Checked-In'
+              ? 'bg-red-500/10 border-red-500/50'
+              : resultStatus === 'Expired'
+              ? 'bg-zinc-900 border-red-500/40'
+              : 'bg-amber-500/10 border-amber-500/40'
+          }`}
+        >
+          {resultStatus === 'Checked-In' && (
+            <div className="p-2.5 rounded-xl bg-red-500/20 border border-red-500/40 text-red-300 text-[11px] font-bold animate-pulse">
+              🛑 ALREADY CHECKED-IN — DO NOT ADMIT TWICE! Check guest wristband / UV stamp before letting them re-enter.
+            </div>
+          )}
+
+          {resultStatus !== 'Checked-In' && resultStatus !== 'Expired' && (
+            <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[10px] font-bold">
+              ✅ Valid single-use pass — mark Checked-In and issue physical wristband / UV stamp at the gate.
+            </div>
+          )}
+
           <div className="flex flex-col sm:flex-row justify-between items-start gap-2.5">
             <div className="min-w-0">
               <span className="text-[10px] bg-amber-500/20 text-amber-400 border border-amber-500/30 px-2 py-0.5 rounded-full font-bold font-mono">
@@ -172,17 +194,17 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
             <div className="flex items-center gap-2 shrink-0 flex-wrap">
               <span
                 className={`text-[10px] px-2.5 py-1 rounded-lg font-bold uppercase font-mono ${
-                  getDynamicStatus(searchResult) === 'Checked-In'
+                  resultStatus === 'Checked-In'
                     ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
-                    : getDynamicStatus(searchResult) === 'Expired'
+                    : resultStatus === 'Expired'
                     ? 'bg-red-500/20 text-red-400 border border-red-500/40'
                     : 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
                 }`}
               >
-                {getDynamicStatus(searchResult)}
+                {resultStatus}
               </span>
 
-              {getDynamicStatus(searchResult) !== 'Expired' && (
+              {resultStatus !== 'Expired' && (
                 <button
                   onClick={() => onCheckIn(searchResult.id, searchResult.status)}
                   className={`px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition whitespace-nowrap ${
@@ -191,19 +213,19 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
                       : 'bg-zinc-800 hover:bg-zinc-700 text-white'
                   }`}
                 >
-                  {searchResult.status === 'Checked-In' ? '✓ Checked-In' : 'Mark Checked-In'}
+                  {searchResult.status === 'Checked-In' ? '✓ Checked-In (Undo)' : 'Mark Checked-In'}
                 </button>
               )}
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs border-t border-amber-500/20 pt-2.5 sm:pt-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs border-t border-zinc-800/70 pt-2.5 sm:pt-3">
             <div>
               <span className="text-zinc-500 block text-[10px]">Unit Booked:</span>
               <p className="font-semibold text-white">{searchResult.unit_booked}</p>
             </div>
             <div>
-              <span className="text-zinc-500 block text-[10px]">Date & Time:</span>
+              <span className="text-zinc-500 block text-[10px]">Date &amp; Time:</span>
               <p className="font-semibold text-zinc-300">
                 {searchResult.date} @ {searchResult.time}
               </p>
