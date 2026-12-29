@@ -6,12 +6,14 @@ interface StaffIssueRow {
   id: number;
   staff_name: string;
   staff_badge?: string;
-  staff_role: string;
+  staff_role?: string;
   category?: string;
   message: string;
   status: string;
   created_at?: string;
 }
+
+type ViewMode = 'staff' | 'calls' | 'feedback' | 'ratings';
 
 const ROLE_LABELS: Record<string, string> = {
   waiter: 'Waiter',
@@ -23,16 +25,26 @@ const ROLE_LABELS: Record<string, string> = {
   guest: 'Guest',
 };
 
-const isGuestRatingRow = (row: StaffIssueRow): boolean => {
-  const role = String(row.staff_role || '').toLowerCase();
+const isOpenStatus = (status?: string): boolean =>
+  String(status || 'open').toLowerCase().startsWith('open');
+
+const classifyRow = (row: StaffIssueRow): ViewMode => {
   const cat = String(row.category || '').toLowerCase();
-  return (
+  const role = String(row.staff_role || '').toLowerCase();
+  if (cat.includes('call waiter')) return 'calls';
+  if (cat.includes('app feedback') || String(row.message || '').startsWith('[APP FEEDBACK]')) {
+    return 'feedback';
+  }
+  if (
     role === 'customer' ||
     role === 'guest' ||
     cat.includes('rating') ||
     cat.includes('guest feedback') ||
     cat.includes('service rating')
-  );
+  ) {
+    return 'ratings';
+  }
+  return 'staff';
 };
 
 const extractStarScore = (message: string): number | null => {
@@ -57,7 +69,7 @@ const formatTime = (iso?: string): string => {
 
 export const StaffIssuesTab: React.FC = () => {
   const [rows, setRows] = useState<StaffIssueRow[]>([]);
-  const [viewMode, setViewMode] = useState<'staff' | 'ratings'>('staff');
+  const [viewMode, setViewMode] = useState<ViewMode>('staff');
   const [filter, setFilter] = useState<'open' | 'resolved' | 'all'>('open');
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [loading, setLoading] = useState(true);
@@ -70,7 +82,7 @@ export const StaffIssuesTab: React.FC = () => {
       .from('staff_issues')
       .select('*')
       .order('id', { ascending: false })
-      .limit(100);
+      .limit(150);
 
     if (error) {
       setMsg({ type: 'err', text: 'Could not load staff issues. Verify the staff_issues table.' });
@@ -111,79 +123,100 @@ export const StaffIssuesTab: React.FC = () => {
     }
   };
 
-  const { staffRows, ratingRows, avgRating } = useMemo(() => {
-    const staff: StaffIssueRow[] = [];
-    const ratings: StaffIssueRow[] = [];
+  const grouped = useMemo(() => {
+    const buckets: Record<ViewMode, StaffIssueRow[]> = {
+      staff: [],
+      calls: [],
+      feedback: [],
+      ratings: [],
+    };
     let scoreSum = 0;
     let scoreCount = 0;
 
     rows.forEach((r) => {
-      if (isGuestRatingRow(r)) {
-        ratings.push(r);
+      const mode = classifyRow(r);
+      buckets[mode].push(r);
+      if (mode === 'ratings') {
         const s = extractStarScore(r.message);
         if (s !== null) {
           scoreSum += s;
           scoreCount += 1;
         }
-      } else {
-        staff.push(r);
       }
     });
 
     return {
-      staffRows: staff,
-      ratingRows: ratings,
+      ...buckets,
       avgRating: scoreCount > 0 ? (scoreSum / scoreCount).toFixed(1) : null,
     };
   }, [rows]);
 
-  const activeSource = viewMode === 'ratings' ? ratingRows : staffRows;
+  const activeSource = grouped[viewMode];
   const visible = activeSource.filter((r) => {
-    const statusOk = filter === 'all' ? true : (r.status || 'open') === filter;
-    const roleOk = viewMode === 'ratings' || roleFilter === 'all' ? true : r.staff_role === roleFilter;
+    const isOpen = isOpenStatus(r.status);
+    const statusOk = filter === 'all' ? true : filter === 'open' ? isOpen : !isOpen;
+    const roleOk = viewMode !== 'staff' || roleFilter === 'all' ? true : r.staff_role === roleFilter;
     return statusOk && roleOk;
   });
 
-  const openStaffCount = staffRows.filter((r) => (r.status || 'open') === 'open').length;
-  const openRatingCount = ratingRows.filter((r) => (r.status || 'open') === 'open').length;
+  const openCount = (list: StaffIssueRow[]) => list.filter((r) => isOpenStatus(r.status)).length;
+
+  const meta: Record<ViewMode, { eyebrow: string; title: string; subtitle: string }> = {
+    staff: {
+      eyebrow: 'Internal Staff Reports',
+      title: 'STAFF ISSUES & REPORTS',
+      subtitle: 'Issues submitted from Waiter, Bartender, Kitchen Manager, Cashier, and Room Checker portals.',
+    },
+    calls: {
+      eyebrow: 'Live Floor Queue',
+      title: 'GUEST TABLE CALLS',
+      subtitle: 'In-app "Ring Waiter" requests from tables. Waiters claim these directly in WaiterApp.',
+    },
+    feedback: {
+      eyebrow: 'Tech Team Inbox',
+      title: 'BUG REPORTS & SUGGESTIONS',
+      subtitle: 'Website bugs and feature ideas sent by guests from the Help button.',
+    },
+    ratings: {
+      eyebrow: 'Customer Experience',
+      title: 'GUEST SERVICE RATINGS',
+      subtitle: 'Post-order guest ratings and service feedback separated from internal staff reports.',
+    },
+  };
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3 bg-zinc-950/80 border border-zinc-800 p-5 rounded-3xl">
         <div>
           <span className="text-[10px] text-amber-400 font-mono font-bold uppercase tracking-wider">
-            {viewMode === 'ratings' ? 'Customer Experience' : 'Internal Staff Reports'}
+            {meta[viewMode].eyebrow}
           </span>
-          <h3 className="text-xl font-serif font-black text-white">
-            {viewMode === 'ratings' ? 'GUEST SERVICE RATINGS' : 'STAFF ISSUES & REPORTS'}
-          </h3>
-          <p className="text-xs text-zinc-400">
-            {viewMode === 'ratings'
-              ? 'Post-order guest ratings and service feedback separated from internal staff reports.'
-              : 'Issues submitted from Waiter, Bartender, Kitchen Manager, Cashier, and Room Checker portals.'}
-          </p>
+          <h3 className="text-xl font-serif font-black text-white">{meta[viewMode].title}</h3>
+          <p className="text-xs text-zinc-400">{meta[viewMode].subtitle}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex bg-zinc-900 border border-zinc-800 p-1 rounded-xl">
-            <button
-              type="button"
-              onClick={() => { setViewMode('staff'); setFilter('open'); }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                viewMode === 'staff' ? 'bg-amber-500 text-black' : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              Staff Issues ({openStaffCount})
-            </button>
-            <button
-              type="button"
-              onClick={() => { setViewMode('ratings'); setFilter('all'); }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                viewMode === 'ratings' ? 'bg-amber-500 text-black' : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              Guest Ratings ({ratingRows.length})
-            </button>
+          <div className="flex flex-wrap bg-zinc-900 border border-zinc-800 p-1 rounded-xl gap-1">
+            {[
+              { key: 'staff' as ViewMode, label: `Staff (${openCount(grouped.staff)})` },
+              { key: 'calls' as ViewMode, label: `Table Calls (${openCount(grouped.calls)})` },
+              { key: 'feedback' as ViewMode, label: `App Bugs (${openCount(grouped.feedback)})` },
+              { key: 'ratings' as ViewMode, label: `Ratings (${grouped.ratings.length})` },
+            ].map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => {
+                  setViewMode(tab.key);
+                  setFilter(tab.key === 'ratings' ? 'all' : 'open');
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap ${
+                  viewMode === tab.key ? 'bg-amber-500 text-black' : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
 
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl px-4 py-2 text-center">
@@ -191,7 +224,11 @@ export const StaffIssuesTab: React.FC = () => {
               {viewMode === 'ratings' ? 'Avg Score' : 'Open'}
             </p>
             <p className="text-sm font-black text-amber-400 font-mono">
-              {viewMode === 'ratings' ? (avgRating ? `${avgRating} ★` : `${openRatingCount}`) : openStaffCount}
+              {viewMode === 'ratings'
+                ? grouped.avgRating
+                  ? `${grouped.avgRating} ★`
+                  : `${openCount(grouped.ratings)}`
+                : openCount(activeSource)}
             </p>
           </div>
 
@@ -246,13 +283,14 @@ export const StaffIssuesTab: React.FC = () => {
         <div className="p-10 text-center text-xs text-zinc-500 font-mono">Loading entries...</div>
       ) : visible.length === 0 ? (
         <div className="p-10 bg-zinc-950/60 border border-zinc-800 rounded-3xl text-center text-xs text-zinc-500 font-mono">
-          No {filter === 'all' ? '' : `${filter} `}{viewMode === 'ratings' ? 'guest service ratings' : 'staff issues'} found.
+          No {filter === 'all' ? '' : `${filter} `}entries found in this tab.
         </div>
       ) : (
         <div className="space-y-3">
           {visible.map((item) => {
-            const isOpen = (item.status || 'open') === 'open';
-            const roleLabel = ROLE_LABELS[item.staff_role] || item.staff_role;
+            const isOpen = isOpenStatus(item.status);
+            const rawRole = String(item.staff_role || (viewMode === 'staff' ? 'staff' : 'guest'));
+            const roleLabel = ROLE_LABELS[rawRole] || rawRole;
             const stars = viewMode === 'ratings' ? extractStarScore(item.message) : null;
 
             return (
@@ -271,7 +309,7 @@ export const StaffIssuesTab: React.FC = () => {
                       </span>
                     )}
                     <span className="px-2 py-0.5 rounded-md bg-zinc-950 border border-zinc-800 text-zinc-300 text-[10px] font-mono">
-                      {item.category || (viewMode === 'ratings' ? 'Service Rating' : 'General')}
+                      {item.category || 'General'}
                     </span>
                     <span
                       className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase border ${
@@ -280,7 +318,7 @@ export const StaffIssuesTab: React.FC = () => {
                           : 'bg-emerald-500/10 border-emerald-500/40 text-emerald-400'
                       }`}
                     >
-                      {isOpen ? 'Open' : 'Resolved'}
+                      {isOpen ? 'Open' : item.status || 'Resolved'}
                     </span>
                     <span className="text-[10px] font-mono text-zinc-500">
                       {formatTime(item.created_at)}

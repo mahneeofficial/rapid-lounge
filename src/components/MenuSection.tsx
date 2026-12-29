@@ -20,6 +20,7 @@ export const MenuSection: React.FC<MenuSectionProps> = ({ cart, addToCart, remov
     'default'
   );
   const [inStockOnly, setInStockOnly] = useState(false);
+  const [brokenImages, setBrokenImages] = useState<Record<number, boolean>>({});
 
   const filteredAndSortedItems = items
     .filter((item) => {
@@ -136,6 +137,7 @@ export const MenuSection: React.FC<MenuSectionProps> = ({ cart, addToCart, remov
                 const cartMatch = cart.find((c) => c.name === item.name);
                 const finalPrice = getEffectivePrice(item);
                 const isDiscounted = finalPrice < item.price;
+                const showPhoto = Boolean(item.image_url && !brokenImages[item.id]);
 
                 return (
                   <div
@@ -147,10 +149,14 @@ export const MenuSection: React.FC<MenuSectionProps> = ({ cart, addToCart, remov
                     }`}
                   >
                     <div className="w-full h-52 sm:h-56 bg-zinc-950 border-b border-zinc-800/80 overflow-hidden relative flex items-center justify-center">
-                      {item.image_url ? (
+                      {showPhoto ? (
                         <img
                           src={item.image_url}
                           alt={item.name}
+                          loading="lazy"
+                          onError={() =>
+                            setBrokenImages((prev) => ({ ...prev, [item.id]: true }))
+                          }
                           className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
                         />
                       ) : (
