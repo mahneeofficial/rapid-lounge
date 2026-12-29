@@ -33,6 +33,8 @@ export const BookingCheckoutForm: React.FC<BookingCheckoutFormProps> = ({
   totalPayable,
   onSubmit,
 }) => {
+  const isToday = bookingDate === todayStr;
+
   return (
     <div className="bg-zinc-900 border border-zinc-800 p-6 rounded-3xl space-y-5 shadow-xl h-fit sticky top-24">
       <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider">
@@ -140,6 +142,17 @@ export const BookingCheckoutForm: React.FC<BookingCheckoutFormProps> = ({
             onChange={(e) => setCustomerPhone(e.target.value)}
             className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-amber-500 font-mono"
           />
+        </div>
+
+        <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[10px] text-amber-200 space-y-1">
+          <p className="font-mono font-bold text-amber-400 uppercase tracking-wide">
+            Arrival Hold &amp; Grace Period
+          </p>
+          <p>
+            {isToday
+              ? 'Same-day bookings are held with a 30-minute grace period after check-in time. Check your QR pass for your exact arrival countdown.'
+              : 'Your reserved spot includes a 30-minute grace period on arrival. Please show your single-use QR pass at the gate.'}
+          </p>
         </div>
 
         <div className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800/80 text-[10px] text-zinc-400 space-y-1">

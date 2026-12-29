@@ -16,6 +16,15 @@ interface WaiterOrderFeedProps {
 }
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
+const OVERDUE_MINUTES = 10;
+
+const isOverdueActiveOrder = (order: any): boolean => {
+  const status = String(order?.status || '');
+  if (isDeliveredStatus(status) || isNoShowOrder(status)) return false;
+  if (!order?.created_at) return false;
+  const ageMin = (Date.now() - new Date(order.created_at).getTime()) / 60000;
+  return Number.isFinite(ageMin) && ageMin >= OVERDUE_MINUTES;
+};
 
 export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
   orders,
@@ -142,6 +151,8 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
   const myCompletedOrders = orders.filter(
     (o) => o.claimed_by === session.username && isDeliveredStatus(String(o.status || ''))
   );
+  const overdueOrders = orders.filter(isOverdueActiveOrder);
+
   const myCashCollected = myCompletedOrders
     .filter((o) => getPaymentKind(o) === 'cash')
     .reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
@@ -155,6 +166,17 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
       {!isOnline && (
         <div className="p-2.5 rounded-xl text-xs font-bold flex justify-between items-center bg-red-500/10 text-red-400 border border-red-500/30 animate-pulse">
           <span>Offline Mode - reconnect to claim or complete orders</span>
+        </div>
+      )}
+
+      {overdueOrders.length > 0 && (
+        <div className="p-3 rounded-xl text-xs font-bold bg-red-500/10 text-red-300 border border-red-500/40 flex items-center justify-between gap-2">
+          <span>
+            ⏰ {overdueOrders.length} active order{overdueOrders.length === 1 ? '' : 's'} waiting over {OVERDUE_MINUTES} mins — please check or assist!
+          </span>
+          <span className="font-mono text-[10px] text-red-400 shrink-0">
+            {overdueOrders.map((o) => o.ticket_code).slice(0, 3).join(', ')}
+          </span>
         </div>
       )}
 

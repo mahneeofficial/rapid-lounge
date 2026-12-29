@@ -4,6 +4,7 @@ import { WaiterLogin } from './WaiterLogin';
 import { WaiterHeader } from './WaiterHeader';
 import { PassVerifier } from './PassVerifier';
 import { WaiterOrderFeed } from './WaiterOrderFeed';
+import { WaiterCallQueue } from './WaiterCallQueue';
 import { OpenTabsPanel } from './OpenTabsPanel';
 import { StaffFeedbackBox } from './StaffFeedbackBox';
 import { KitchenBarDisplayTab } from '../admin/KitchenBarDisplayTab';
@@ -101,7 +102,6 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
   const lastSeenOrderId = useRef<number | null>(null);
   const todayStr = new Date().toISOString().split('T')[0];
 
-  // Keep kitchen/bar/staff tablets awake while portal is active
   useWakeLock(isOpen && Boolean(session));
 
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(
@@ -111,7 +111,6 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
         : 'unsupported'
   );
 
-  // Lock background body scroll so there is only one smooth scrollbar for all 5 worker roles
   useEffect(() => {
     if (!isOpen) return;
     const prevOverflow = document.body.style.overflow;
@@ -339,6 +338,12 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
           {session.role === 'waiter' && (
             <>
               <PassVerifier />
+              <WaiterCallQueue
+                username={session.username}
+                onSoundAlert={() => {
+                  if (soundEnabled) playNotificationSound(soundPreset);
+                }}
+              />
               <OpenTabsPanel sessionToken={session.sessionToken} onAuthExpired={clearLocalSession} />
               <WaiterOrderFeed
                 orders={orders}
