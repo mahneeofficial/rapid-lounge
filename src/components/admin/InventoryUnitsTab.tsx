@@ -5,6 +5,41 @@ import { CustomModal } from '../ui/CustomModal';
 import { InventoryUnitForm } from './inventory/InventoryUnitForm';
 import { InventoryUnitList } from './inventory/InventoryUnitList';
 
+const compressImageFile = (file: File, maxDimension = 900, quality = 0.8): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read image file.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image file.'));
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > maxDimension || height > maxDimension) {
+          if (width >= height) {
+            height = Math.round((height * maxDimension) / width);
+            width = maxDimension;
+          } else {
+            width = Math.round((width * maxDimension) / height);
+            height = maxDimension;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(String(reader.result || ''));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        const webp = canvas.toDataURL('image/webp', quality);
+        resolve(webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+
 export const InventoryUnitsTab: React.FC = () => {
   const [units, setUnits] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -78,31 +113,22 @@ export const InventoryUnitsTab: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleImageFilesChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageFilesChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
+    e.target.value = '';
     if (files.length === 0) return;
 
-    const oversized = files.find((f) => f.size > 2 * 1024 * 1024);
-    if (oversized) {
+    try {
+      const compressed = await Promise.all(files.map((file) => compressImageFile(file, 900, 0.8)));
+      setGalleryUrls((prev) => [...prev, ...compressed]);
+    } catch (err: any) {
       setModalConfig({
         isOpen: true,
-        title: 'Image Too Large',
-        message: 'Each image file must be under 2MB.',
+        title: 'Image Error',
+        message: err?.message || 'Could not process one or more selected images.',
         type: 'alert',
       });
-      return;
     }
-
-    files.forEach((file) => {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        if (typeof reader.result === 'string') {
-          setGalleryUrls((prev) => [...prev, reader.result as string]);
-        }
-      };
-      reader.readAsDataURL(file);
-    });
-    e.target.value = '';
   };
 
   const handleSubmitUnit = async (e: React.FormEvent) => {

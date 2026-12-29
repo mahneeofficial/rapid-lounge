@@ -23,16 +23,18 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
     return null;
   });
 
+  const latestPosRef = useRef<{ xPct: number; yPct: number } | null>(posPct);
   const dragRef = useRef<{
     startX: number;
     startY: number;
     origLeft: number;
     origTop: number;
     moved: boolean;
+    toggleOnTap: boolean;
   } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+  const startDrag = (e: React.PointerEvent<HTMLElement>, toggleOnTap: boolean) => {
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
     dragRef.current = {
@@ -41,11 +43,12 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
       origLeft: rect.left,
       origTop: rect.top,
       moved: false,
+      toggleOnTap,
     };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+  const handlePointerMove = (e: React.PointerEvent<HTMLElement>) => {
     if (!dragRef.current) return;
     const dx = e.clientX - dragRef.current.startX;
     const dy = e.clientY - dragRef.current.startY;
@@ -54,27 +57,36 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
 
     const vw = window.innerWidth || 1;
     const vh = window.innerHeight || 1;
-    const nextLeft = Math.min(Math.max(8, dragRef.current.origLeft + dx), vw - 72);
-    const nextTop = Math.min(Math.max(8, dragRef.current.origTop + dy), vh - 56);
-    setPosPct({
+    const rect = containerRef.current?.getBoundingClientRect();
+    const width = rect?.width || 72;
+    const height = rect?.height || 56;
+    const nextLeft = Math.min(Math.max(8, dragRef.current.origLeft + dx), Math.max(8, vw - width - 8));
+    const nextTop = Math.min(Math.max(8, dragRef.current.origTop + dy), Math.max(8, vh - height - 8));
+    const nextPos = {
       xPct: (nextLeft / vw) * 100,
       yPct: (nextTop / vh) * 100,
-    });
+    };
+    latestPosRef.current = nextPos;
+    setPosPct(nextPos);
   };
 
   const handlePointerUp = () => {
     if (!dragRef.current) return;
-    const wasDrag = dragRef.current.moved;
+    const { moved, toggleOnTap } = dragRef.current;
     dragRef.current = null;
-    if (wasDrag && posPct) {
+
+    if (moved && latestPosRef.current) {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(posPct));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(latestPosRef.current));
       } catch {
         // Ignore storage errors
       }
       return;
     }
-    setOpen((prev) => !prev);
+
+    if (toggleOnTap) {
+      setOpen((prev) => !prev);
+    }
   };
 
   const buildWhatsAppUrl = (message: string) => {
@@ -100,12 +112,19 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
     >
       {open && (
         <div className="w-72 bg-zinc-900 border border-zinc-800 rounded-2xl p-4 shadow-2xl space-y-3">
-          <div className="flex justify-between items-center border-b border-zinc-800 pb-2">
+          <div
+            onPointerDown={(e) => startDrag(e, false)}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            className="flex justify-between items-center border-b border-zinc-800 pb-2 cursor-grab active:cursor-grabbing select-none"
+            title="Drag to move"
+          >
             <h4 className="text-xs font-bold text-white uppercase tracking-wider">
               💬 Ask Manager
             </h4>
             <button
               type="button"
+              onPointerDown={(e) => e.stopPropagation()}
               onClick={() => setOpen(false)}
               className="text-zinc-400 hover:text-white text-xs px-1"
               aria-label="Close manager menu"
@@ -148,7 +167,7 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
 
       <button
         type="button"
-        onPointerDown={handlePointerDown}
+        onPointerDown={(e) => startDrag(e, true)}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         aria-label="Ask Manager on WhatsApp (drag to move)"
