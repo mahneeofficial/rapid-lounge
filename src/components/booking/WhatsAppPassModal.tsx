@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 
 interface WhatsAppPassModalProps {
@@ -12,6 +12,13 @@ interface WhatsAppPassModalProps {
 }
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
+const GRACE_PERIOD_SECONDS = 30 * 60;
+
+const formatCountdown = (seconds: number): string => {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+};
 
 export const WhatsAppPassModal: React.FC<WhatsAppPassModalProps> = ({
   isOpen,
@@ -29,6 +36,33 @@ export const WhatsAppPassModal: React.FC<WhatsAppPassModalProps> = ({
     null
   );
   const [copiedLabel, setCopiedLabel] = useState<'code' | 'receipt' | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState<number>(GRACE_PERIOD_SECONDS);
+
+  useEffect(() => {
+    if (!isOpen || !ticketCode) return;
+    const storageKey = `rl_pass_deadline_${ticketCode}`;
+    let deadline = 0;
+
+    try {
+      const saved = Number(localStorage.getItem(storageKey) || 0);
+      if (saved > Date.now() - GRACE_PERIOD_SECONDS * 1000) {
+        deadline = saved;
+      } else {
+        deadline = Date.now() + GRACE_PERIOD_SECONDS * 1000;
+        localStorage.setItem(storageKey, String(deadline));
+      }
+    } catch {
+      deadline = Date.now() + GRACE_PERIOD_SECONDS * 1000;
+    }
+
+    const tick = () => {
+      const remain = Math.max(0, Math.floor((deadline - Date.now()) / 1000));
+      setSecondsLeft(remain);
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [isOpen, ticketCode]);
 
   if (!isOpen) return null;
 
@@ -75,7 +109,10 @@ export const WhatsAppPassModal: React.FC<WhatsAppPassModalProps> = ({
   const handleManualVerify = async () => {
     const code = manualCode.trim().toUpperCase();
     if (code.length < 6) {
-      setManualFeedback({ type: 'err', text: 'Enter a valid M-Pesa / Airtel transaction code (min 6 chars).' });
+      setManualFeedback({
+        type: 'err',
+        text: 'Enter a valid M-Pesa / Airtel transaction code (min 6 chars).',
+      });
       return;
     }
 
@@ -97,7 +134,9 @@ export const WhatsAppPassModal: React.FC<WhatsAppPassModalProps> = ({
       if (!res.ok || !data.ok) {
         setManualFeedback({
           type: 'err',
-          text: data?.error || 'Could not submit code. Please show your SMS to the manager.',
+          text:
+            data?.error ||
+            'Could not verify automatically. Please show your M-Pesa SMS directly to the manager.',
         });
       } else {
         setManualFeedback({
@@ -139,7 +178,9 @@ export const WhatsAppPassModal: React.FC<WhatsAppPassModalProps> = ({
           </div>
 
           <div>
-            <span className="text-[10px] text-zinc-500 uppercase font-mono">Single-Use Pass Code</span>
+            <span className="text-[10px] text-zinc-500 uppercase font-mono">
+              Single-Use Pass Code
+            </span>
             <p className="text-xl font-black text-amber-400 font-mono tracking-widest">
               {ticketCode}
             </p>
@@ -150,6 +191,20 @@ export const WhatsAppPassModal: React.FC<WhatsAppPassModalProps> = ({
             >
               {copiedLabel === 'code' ? '✓ Pass Code Copied' : '📋 Copy Pass Code'}
             </button>
+          </div>
+
+          <div
+            className={`text-[11px] font-mono font-bold px-3 py-1.5 rounded-xl border ${
+              secondsLeft === 0
+                ? 'bg-red-500/15 border-red-500/40 text-red-300'
+                : secondsLeft <= 300
+                ? 'bg-amber-500/15 border-amber-500/40 text-amber-300 animate-pulse'
+                : 'bg-zinc-900 border-zinc-800 text-zinc-300'
+            }`}
+          >
+            {secondsLeft === 0
+              ? '⏰ Grace period elapsed — contact manager to keep table held'
+              : `⏱ Arrival Hold Window: ${formatCountdown(secondsLeft)}`}
           </div>
         </div>
 
@@ -167,9 +222,7 @@ export const WhatsAppPassModal: React.FC<WhatsAppPassModalProps> = ({
               {copiedLabel === 'receipt' ? '✓ Copied' : 'Copy'}
             </button>
           </div>
-          <p className="text-[11px] font-mono text-zinc-200 leading-relaxed">
-            {smsStyleReceipt}
-          </p>
+          <p className="text-[11px] font-mono text-zinc-200 leading-relaxed">{smsStyleReceipt}</p>
         </div>
 
         {/* Action Buttons */}

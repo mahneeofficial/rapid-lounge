@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../supabaseClient';
 import { useAppLanguage } from '../utils/i18n';
 import { DjRequestWidget } from './menu/DjRequestWidget';
+import { EventTicketModal, type EventTicketTarget } from './events/EventTicketModal';
 
 interface EventItem {
   id: number;
@@ -26,6 +27,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
   const { t } = useAppLanguage();
   const [events, setEvents] = useState<EventItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [ticketEvent, setTicketEvent] = useState<EventTicketTarget | null>(null);
 
   useEffect(() => {
     fetchEvents();
@@ -99,6 +101,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
                     <img
                       src={evt.image_url}
                       alt={evt.title}
+                      loading="lazy"
                       className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
                     />
                   ) : (
@@ -168,22 +171,46 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
                     )}
                   </div>
 
-                  <button
-                    onClick={() => handleEventBooking(evt)}
-                    disabled={isSoldOut}
-                    className={`w-full font-extrabold py-3.5 rounded-xl text-xs transition shadow-lg ${
-                      isSoldOut
-                        ? 'bg-zinc-800 text-zinc-500 cursor-not-allowed'
-                        : 'bg-amber-500 hover:bg-amber-400 text-black shadow-amber-500/10'
-                    }`}
-                  >
-                    {isSoldOut ? t('eventsSoldOutBtn') : t('eventsReserveBtn')}
-                  </button>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setTicketEvent(evt)}
+                      disabled={isSoldOut}
+                      className={`w-full font-extrabold py-3 rounded-xl text-xs transition shadow-lg ${
+                        isSoldOut
+                          ? 'bg-zinc-800 text-zinc-500 cursor-not-allowed'
+                          : 'bg-amber-500 hover:bg-amber-400 text-black shadow-amber-500/10'
+                      }`}
+                    >
+                      {isSoldOut
+                        ? t('eventsSoldOutBtn')
+                        : price > 0
+                        ? `🎟️ Buy Ticket (KES ${price.toLocaleString()})`
+                        : '🎟️ Get Free Entry Pass'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleEventBooking(evt)}
+                      disabled={isSoldOut}
+                      className="w-full font-bold py-3 rounded-xl text-xs transition bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-zinc-100 border border-zinc-700"
+                    >
+                      🥂 {t('eventsReserveBtn')}
+                    </button>
+                  </div>
                 </div>
               </div>
             );
           })}
         </div>
+      )}
+
+      {ticketEvent && (
+        <EventTicketModal
+          event={ticketEvent}
+          onClose={() => setTicketEvent(null)}
+          onTicketBooked={fetchEvents}
+        />
       )}
     </div>
   );
