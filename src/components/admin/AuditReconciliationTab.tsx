@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../../supabaseClient';
+import { adminInsert, adminUpdate } from '../../utils/adminApi';
 import { AuditMpesaView, type MpesaTransaction } from './audit/AuditMpesaView';
 import { AuditLogsView, type AuditLogEntry } from './audit/AuditLogsView';
 import {
@@ -10,6 +11,8 @@ import {
 } from './audit/zReportUtils';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
+const CLOSED_SHIFTS_STORAGE_KEY = 'rl_closed_shifts_today';
+const CLOSED_SHIFTS_SETTING_KEY = 'closed_shifts_today';
 
 const isDeliveredStatus = (status: string = '') => {
   const up = status.toUpperCase();
@@ -26,20 +29,22 @@ const getPaymentKind = (order: any): 'cash' | 'card' | 'mpesa' => {
 };
 
 export const AuditReconciliationTab: React.FC = () => {
+  const todayStr = new Date().toISOString().slice(0, 10);
   const [view, setView] = useState<'shifts' | 'mpesa' | 'logs'>('shifts');
   const [shiftSummaries, setShiftSummaries] = useState<ZReportShiftSummary[]>([]);
+  const [closedSettingId, setClosedSettingId] = useState<number | string | null>(null);
   const [closedIds, setClosedIds] = useState<number[]>(() => {
     try {
-      const saved = localStorage.getItem('rl_closed_shifts_today');
+      const saved = localStorage.getItem(CLOSED_SHIFTS_STORAGE_KEY);
       const parsed = saved ? JSON.parse(saved) : null;
-      const today = new Date().toISOString().slice(0, 10);
-      return parsed?.date === today && Array.isArray(parsed.ids) ? parsed.ids : [];
+      return parsed?.date === todayStr && Array.isArray(parsed.ids) ? parsed.ids : [];
     } catch {
       return [];
     }
   });
   const [confirmTarget, setConfirmTarget] = useState<ZReportShiftSummary | null>(null);
   const [notice, setNotice] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(true);
 
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
@@ -50,24 +55,61 @@ export const AuditReconciliationTab: React.FC = () => {
   const [txnsLoading, setTxnsLoading] = useState(false);
   const [txnsError, setTxnsError] = useState('');
 
-  const persistClosedIds = (nextIds: number[]) => {
-    setClosedIds(nextIds);
+  const persistClosedIds = async (nextIds: number[]) => {
+    setErrorMsg('');
+    const payloadStr = JSON.stringify({ date: todayStr, ids: nextIds });
     try {
-      localStorage.setItem('rl_closed_shifts_today', JSON.stringify({ date: new Date().toISOString().slice(0, 10), ids: nextIds }));
-    } catch {
-      // Ignore storage errors
+      if (closedSettingId !== null) {
+        await adminUpdate('lounge_settings', closedSettingId, { setting_value: payloadStr });
+      } else {
+        const inserted = await adminInsert<any>('lounge_settings', {
+          setting_key: CLOSED_SHIFTS_SETTING_KEY,
+          setting_value: payloadStr,
+        });
+        const row = Array.isArray(inserted) ? inserted[0] : inserted;
+        if (row?.id !== undefined && row?.id !== null) setClosedSettingId(row.id);
+      }
+      setClosedIds(nextIds);
+      localStorage.setItem(CLOSED_SHIFTS_STORAGE_KEY, payloadStr);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not sync closed shifts to Supabase.');
     }
   };
 
   const calculateLiveShifts = useCallback(async () => {
     setLoading(true);
-    const [waiterRes, orderRes] = await Promise.all([
+    const [waiterRes, orderRes, settingRes] = await Promise.all([
       supabase.from('waiters').select('id, name, badge'),
       supabase.from('orders').select('claimed_by, status, total_amount, unit_booked'),
+      supabase
+        .from('lounge_settings')
+        .select('id, setting_value')
+        .eq('setting_key', CLOSED_SHIFTS_SETTING_KEY)
+        .maybeSingle(),
     ]);
 
     const waiters = waiterRes.data || [];
     const orders = orderRes.data || [];
+
+    if (settingRes.data) {
+      if (settingRes.data.id !== undefined && settingRes.data.id !== null) {
+        setClosedSettingId(settingRes.data.id);
+      }
+      try {
+        const parsed = settingRes.data.setting_value
+          ? JSON.parse(String(settingRes.data.setting_value))
+          : null;
+        if (parsed?.date === todayStr && Array.isArray(parsed.ids)) {
+          setClosedIds(parsed.ids);
+          localStorage.setItem(CLOSED_SHIFTS_STORAGE_KEY, JSON.stringify(parsed));
+        } else {
+          setClosedIds([]);
+          localStorage.removeItem(CLOSED_SHIFTS_STORAGE_KEY);
+        }
+      } catch {
+        // Ignore malformed JSON
+      }
+    }
 
     setShiftSummaries(
       waiters.map((w) => {
@@ -99,7 +141,7 @@ export const AuditReconciliationTab: React.FC = () => {
       })
     );
     setLoading(false);
-  }, []);
+  }, [todayStr]);
 
   const fetchAuditLogs = useCallback(async () => {
     setLogsLoading(true);
@@ -137,16 +179,18 @@ export const AuditReconciliationTab: React.FC = () => {
     if (view === 'mpesa') fetchMpesaTransactions();
   }, [view, fetchAuditLogs, fetchMpesaTransactions]);
 
-  const handleConfirmCloseShift = () => {
+  const handleConfirmCloseShift = async () => {
     if (!confirmTarget) return;
-    persistClosedIds(closedIds.includes(confirmTarget.id) ? closedIds : [...closedIds, confirmTarget.id]);
-    setNotice(`Shift closed for ${confirmTarget.name} - KES ${confirmTarget.totalSettlements.toLocaleString()} reconciled (${confirmTarget.deliveredCount} delivered).`);
+    const nextIds = closedIds.includes(confirmTarget.id) ? closedIds : [...closedIds, confirmTarget.id];
+    const target = confirmTarget;
     setConfirmTarget(null);
+    await persistClosedIds(nextIds);
+    setNotice(`Shift closed for ${target.name} - KES ${target.totalSettlements.toLocaleString()} reconciled (${target.deliveredCount} delivered).`);
     setTimeout(() => setNotice(''), 5000);
   };
 
-  const handleReopenShift = (shift: ZReportShiftSummary) => {
-    persistClosedIds(closedIds.filter((id) => id !== shift.id));
+  const handleReopenShift = async (shift: ZReportShiftSummary) => {
+    await persistClosedIds(closedIds.filter((id) => id !== shift.id));
     setNotice(`Shift reopened for ${shift.name}.`);
     setTimeout(() => setNotice(''), 4000);
   };
@@ -170,6 +214,7 @@ export const AuditReconciliationTab: React.FC = () => {
       </div>
 
       {notice && <div className="bg-emerald-500/10 border border-emerald-500/40 text-emerald-300 text-xs font-semibold px-4 py-3 rounded-xl">✓ {notice}</div>}
+      {errorMsg && <div className="bg-red-500/10 border border-red-500/40 text-red-300 text-xs font-semibold px-4 py-3 rounded-xl">Error: {errorMsg}</div>}
 
       {view === 'shifts' ? (
         loading ? (

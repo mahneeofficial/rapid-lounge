@@ -198,7 +198,7 @@ router.post('/api/orders/manual-till', orderLimiter, smallJson, async (req, res)
   }
 });
 
-// 3. Open Table Tab — Get open tab (returns HTTP 200 with ok:false when empty to avoid console 404 noise)
+// 3. Open Table Tab — Get open tab
 router.get('/api/tabs/:tableCode', orderLimiter, async (req, res) => {
   if (!ensureSupabase(res)) return;
   const tableCode = String(req.params.tableCode || '').trim().toUpperCase().slice(0, 24);
@@ -333,7 +333,7 @@ router.get('/api/staff/tabs', requireStaffAuth, async (req, res) => {
   }
 });
 
-// 6. Admin: list all table tabs (open + recent closed/paid/voided)
+// 6. Admin: list all table tabs
 router.get('/api/admin/tabs', requireAdminSession, async (req, res) => {
   if (!ensureSupabase(res)) return;
   try {
@@ -348,7 +348,7 @@ router.get('/api/admin/tabs', requireAdminSession, async (req, res) => {
   }
 });
 
-// 7. Admin-only: void or force-close a tab (prevents staff collusion / unlogged voids)
+// 7. Admin-only: void or force-close a tab
 router.patch('/api/admin/tabs/:id/status', requireAdminSession, smallJson, async (req, res) => {
   if (!ensureSupabase(res)) return;
   const id = String(req.params.id || '').trim();
@@ -374,6 +374,128 @@ router.patch('/api/admin/tabs/:id/status', requireAdminSession, smallJson, async
   } catch (error) {
     console.error('Admin Tab Status Error:', error.response?.data || error.message);
     res.status(500).json({ error: 'Could not update tab status.' });
+  }
+});
+
+// 8. Admin-only: transfer an open tab to another table, or merge into its existing open tab
+router.patch('/api/admin/tabs/:id/transfer', requireAdminSession, smallJson, async (req, res) => {
+  if (!ensureSupabase(res)) return;
+  const id = String(req.params.id || '').trim();
+  const targetTable = String(req.body?.targetTableCode || '').trim().toUpperCase().slice(0, 24);
+  if (!id || !targetTable) {
+    return res.status(400).json({ error: 'Target table code is required.' });
+  }
+
+  try {
+    const { data: sourceRows } = await axios.get(
+      `${SUPABASE_URL}/rest/v1/table_tabs?id=eq.${encodeURIComponent(id)}&status=eq.open&limit=1`,
+      { headers: sbHeaders(), timeout: 8000 }
+    );
+    const source = Array.isArray(sourceRows) ? sourceRows[0] : null;
+    if (!source) {
+      return res.status(404).json({ error: 'Open source tab not found.' });
+    }
+    if (String(source.table_code || '').toUpperCase() === targetTable) {
+      return res.status(400).json({ error: `Tab is already assigned to ${targetTable}.` });
+    }
+
+    const { data: targetRows } = await axios.get(
+      `${SUPABASE_URL}/rest/v1/table_tabs?table_code=eq.${encodeURIComponent(targetTable)}&status=eq.open&limit=1`,
+      { headers: sbHeaders(), timeout: 8000 }
+    );
+    const target = Array.isArray(targetRows) ? targetRows[0] : null;
+    const nowIso = new Date().toISOString();
+
+    if (target) {
+      const mergedItems = [
+        ...(Array.isArray(target.items) ? target.items : []),
+        ...(Array.isArray(source.items) ? source.items : []),
+      ];
+      const mergedSubtotal = Number(target.subtotal || 0) + Number(source.subtotal || 0);
+
+      await axios.patch(
+        `${SUPABASE_URL}/rest/v1/table_tabs?id=eq.${encodeURIComponent(target.id)}`,
+        { items: mergedItems, subtotal: mergedSubtotal, updated_at: nowIso },
+        { headers: sbHeaders(), timeout: 8000 }
+      );
+      await axios.patch(
+        `${SUPABASE_URL}/rest/v1/table_tabs?id=eq.${encodeURIComponent(source.id)}`,
+        { status: 'merged', updated_at: nowIso },
+        { headers: sbHeaders(), timeout: 8000 }
+      );
+
+      pushAuditLog({
+        event: 'ADMIN_TAB_MERGED',
+        sourceTabId: source.id,
+        sourceTable: source.table_code,
+        targetTabId: target.id,
+        targetTable,
+        mergedSubtotal,
+        admin: req.admin?.username || 'admin',
+        timestamp: nowIso,
+      });
+
+      return res.json({
+        ok: true,
+        mode: 'merged',
+        message: `Merged ${source.table_code} into ${targetTable} (KES ${mergedSubtotal.toLocaleString()}).`,
+      });
+    }
+
+    await axios.patch(
+      `${SUPABASE_URL}/rest/v1/table_tabs?id=eq.${encodeURIComponent(source.id)}`,
+      { table_code: targetTable, updated_at: nowIso },
+      { headers: sbHeaders(), timeout: 8000 }
+    );
+
+    pushAuditLog({
+      event: 'ADMIN_TAB_TRANSFERRED',
+      tabId: source.id,
+      fromTable: source.table_code,
+      toTable: targetTable,
+      admin: req.admin?.username || 'admin',
+      timestamp: nowIso,
+    });
+
+    res.json({
+      ok: true,
+      mode: 'transferred',
+      message: `Transferred tab #${source.id} from ${source.table_code} to ${targetTable}.`,
+    });
+  } catch (error) {
+    console.error('Admin Tab Transfer Error:', error.response?.data || error.message);
+    res.status(500).json({ error: 'Could not transfer or merge table tab.' });
+  }
+});
+
+// 9. Public: Customer DJ Song Request / Shoutout (rate-limited)
+router.post('/api/dj/request', orderLimiter, smallJson, async (req, res) => {
+  if (!ensureSupabase(res)) return;
+  const customerName = String(req.body?.customerName || '').trim().slice(0, 60);
+  const tableName = String(req.body?.tableName || '').trim().slice(0, 40);
+  const songOrShoutout = String(req.body?.songOrShoutout || '').trim().slice(0, 140);
+  const tipAmount = Math.max(0, Math.min(50000, Math.round(Number(req.body?.tipAmount || 0))));
+
+  if (!customerName || !songOrShoutout) {
+    return res.status(400).json({ error: 'Please enter your name and song or shoutout.' });
+  }
+
+  try {
+    const { data } = await axios.post(
+      `${SUPABASE_URL}/rest/v1/dj_requests`,
+      {
+        customer_name: customerName,
+        table_name: tableName,
+        song_or_shoutout: songOrShoutout,
+        tip_amount: tipAmount,
+        status: 'Queued',
+      },
+      { headers: { ...sbHeaders(), Prefer: 'return=representation' }, timeout: 8000 }
+    );
+    res.json({ ok: true, request: Array.isArray(data) ? data[0] : null });
+  } catch (error) {
+    console.error('DJ Request Error:', error.response?.data || error.message);
+    res.status(500).json({ error: 'Could not submit song request right now.' });
   }
 });
 

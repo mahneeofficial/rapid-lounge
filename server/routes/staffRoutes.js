@@ -9,6 +9,71 @@ import { sendPushNotifications } from './pushRoutes.js';
 const router = express.Router();
 const smallJson = express.json({ limit: '100kb' });
 
+function parseOrderItems(unitBooked = '') {
+  const cleaned = String(unitBooked || '').replace(/\s*\[CASH:[^\]]+\]/gi, '').trim();
+  const match = cleaned.match(/\[(.*)\]$/);
+  if (!match) return [];
+  return match[1]
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const qtyMatch = part.match(/^(\d+)\s*x\s+(.+)$/i);
+      if (qtyMatch) {
+        return { qty: Math.max(1, parseInt(qtyMatch[1], 10) || 1), name: qtyMatch[2].trim() };
+      }
+      return { qty: 1, name: part };
+    });
+}
+
+async function decrementStockForOrder(existingOrder, staffName) {
+  const parsedItems = parseOrderItems(existingOrder.unit_booked);
+  if (parsedItems.length === 0) return [];
+
+  const { data: menuRows } = await axios.get(
+    `${SUPABASE_URL}/rest/v1/menu_items?select=id,name,stock_quantity,is_available&limit=500`,
+    { headers: sbHeaders(), timeout: 8000 }
+  );
+  const catalog = Array.isArray(menuRows) ? menuRows : [];
+  const byName = new Map(catalog.map((m) => [String(m.name || '').trim().toLowerCase(), m]));
+
+  const decremented = [];
+  for (const item of parsedItems) {
+    const match = byName.get(item.name.toLowerCase());
+    if (!match || match.stock_quantity === null || match.stock_quantity === undefined) continue;
+
+    const currentStock = Math.max(0, Number(match.stock_quantity) || 0);
+    const nextStock = Math.max(0, currentStock - item.qty);
+    const nextAvailable = nextStock > 0 ? match.is_available !== false : false;
+
+    await axios.patch(
+      `${SUPABASE_URL}/rest/v1/menu_items?id=eq.${encodeURIComponent(match.id)}`,
+      { stock_quantity: nextStock, is_available: nextAvailable },
+      { headers: sbHeaders(), timeout: 8000 }
+    );
+
+    decremented.push({
+      id: match.id,
+      name: match.name,
+      qty: item.qty,
+      from: currentStock,
+      to: nextStock,
+      markedSoldOut: nextStock === 0,
+    });
+  }
+
+  if (decremented.length > 0) {
+    pushAuditLog({
+      event: 'AUTO_STOCK_DECREMENT',
+      ticketCode: existingOrder.ticket_code,
+      staff: staffName,
+      items: decremented,
+      timestamp: new Date().toISOString(),
+    });
+  }
+  return decremented;
+}
+
 router.get('/api/staff/me', requireStaffAuth, (req, res) => res.json({ staff: req.staff }));
 
 router.get('/api/staff/orders', requireStaffAuth, async (req, res) => {
@@ -39,7 +104,7 @@ router.patch('/api/staff/orders/:id', requireStaffAuth, smallJson, async (req, r
   try {
     const isAdmin = String(req.staff.role || '').toLowerCase() === 'admin';
     const { data: existingRows } = await axios.get(
-      `${SUPABASE_URL}/rest/v1/orders?id=eq.${encodeURIComponent(id)}&select=id,ticket_code,status,is_redeemed,total_amount,claimed_by&limit=1`,
+      `${SUPABASE_URL}/rest/v1/orders?id=eq.${encodeURIComponent(id)}&select=id,ticket_code,unit_booked,status,is_redeemed,total_amount,claimed_by&limit=1`,
       { headers: sbHeaders(), timeout: 8000 }
     );
     const existing = Array.isArray(existingRows) ? existingRows[0] : null;
@@ -47,13 +112,14 @@ router.patch('/api/staff/orders/:id', requireStaffAuth, smallJson, async (req, r
       return res.status(404).json({ error: 'Order not found.' });
     }
 
-    // Prevent non-admin staff from un-redeeming tickets or reopening completed orders
+    const prevStatusUpper = String(existing.status || '').toUpperCase();
+    const wasDelivered = prevStatusUpper.includes('DELIVERED') || prevStatusUpper.includes('COMPLETED');
+
     if (!isAdmin) {
       if (existing.is_redeemed && allowed.is_redeemed === false) {
         return res.status(403).json({ error: 'Redeemed tickets cannot be reversed without a Manager.' });
       }
-      const prevStatus = String(existing.status || '').toUpperCase();
-      if (prevStatus.includes('DELIVERED & COMPLETED') && allowed.status && allowed.status.toUpperCase() !== prevStatus) {
+      if (prevStatusUpper.includes('DELIVERED & COMPLETED') && allowed.status && allowed.status.toUpperCase() !== prevStatusUpper) {
         return res.status(403).json({ error: 'Completed orders are locked and require a Manager to edit.' });
       }
     }
@@ -65,19 +131,29 @@ router.patch('/api/staff/orders/:id', requireStaffAuth, smallJson, async (req, r
     );
 
     const nextStatusUpper = String(allowed.status || '').toUpperCase();
+    const isNowDelivered = nextStatusUpper.includes('DELIVERED') || nextStatusUpper.includes('COMPLETED');
     const isFlagged =
       nextStatusUpper.includes('NO-SHOW') ||
       nextStatusUpper.includes('CANCELLED') ||
       nextStatusUpper.includes('VOIDED');
 
+    let stockUpdates = [];
+    if (!wasDelivered && isNowDelivered) {
+      stockUpdates = await decrementStockForOrder(existing, req.staff.name).catch((err) => {
+        console.error('Auto Stock Decrement Error:', err.response?.data || err.message);
+        return [];
+      });
+    }
+
     pushAuditLog({
-      event: isFlagged ? 'ORDER_FLAGGED_ALERT' : 'STAFF_UPDATE_ORDER',
+      event: isFlagged ? 'ORDER_FLAGGED_ALERT' : isNowDelivered && !wasDelivered ? 'ORDER_DELIVERED' : 'STAFF_UPDATE_ORDER',
       name: req.staff.name,
       role: req.staff.role,
       orderId: id,
       ticketCode: existing.ticket_code,
       previousStatus: existing.status,
       updates: allowed,
+      stockUpdatesCount: stockUpdates.length,
       timestamp: new Date().toISOString(),
     });
 
@@ -90,9 +166,17 @@ router.patch('/api/staff/orders/:id', requireStaffAuth, smallJson, async (req, r
         tag: `flag-${existing.ticket_code}`,
         requireInteraction: true,
       }).catch(() => {});
+    } else if (!wasDelivered && isNowDelivered) {
+      sendPushNotifications({
+        targetRole: 'customer',
+        title: `🎉 Order Delivered — ${existing.ticket_code}`,
+        body: `${req.staff.name} completed your order. Enjoy at Rapid Lounge Voi!`,
+        url: '/',
+        tag: `delivered-${existing.ticket_code}`,
+      }).catch(() => {});
     }
 
-    res.json({ data });
+    res.json({ data, stockUpdates });
   } catch (error) {
     res.status(500).json({ error: error.response?.data?.message || 'Failed to update order.' });
   }
