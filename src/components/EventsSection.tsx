@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../supabaseClient';
 import { useAppLanguage } from '../utils/i18n';
+import { DjRequestWidget } from './menu/DjRequestWidget';
 
 interface EventItem {
   id: number;
@@ -56,7 +57,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
 
   return (
     <div className="max-w-6xl mx-auto py-8 px-4 sm:px-6 space-y-8">
-      <div className="border-b border-zinc-800/80 pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+      <div className="border-b border-zinc-800/80 pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1.5">
           <p className="text-[10px] font-mono uppercase tracking-[0.25em] text-amber-400">
             Rapid Lounge Voi • Live Lineup
@@ -65,7 +66,10 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
             {t('eventsHeading')}
           </h2>
         </div>
-        <p className="text-xs text-zinc-400 max-w-sm sm:text-right">{t('eventsSubtitle')}</p>
+        <div className="flex flex-col sm:items-end gap-2.5">
+          <p className="text-xs text-zinc-400 max-w-sm sm:text-right">{t('eventsSubtitle')}</p>
+          <DjRequestWidget />
+        </div>
       </div>
 
       {loading ? (
