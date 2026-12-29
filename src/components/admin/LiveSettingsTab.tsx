@@ -145,28 +145,34 @@ export const LiveSettingsTab: React.FC = () => {
       setIsLive(newValue);
       persistConfig(buildCurrentConfig(newValue));
 
-      // Trigger real closed-app Web Push when stream goes LIVE
-      if (newValue) {
-        const pushRes = await fetch(`${API_BASE_URL}/api/push/send`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+      const pushPayload = newValue
+        ? {
             title: '🔴 Rapid Lounge Voi is LIVE!',
             body: bannerText.trim() || 'Live stream just started! Tap to watch now.',
             url: '/',
             tag: 'rapid-lounge-live',
-          }),
-        }).catch(() => null);
+          }
+        : {
+            title: 'Broadcast Ended — Rapid Lounge Voi',
+            body: 'Thanks for tuning in! Check our Events lineup for the next live session.',
+            url: '/',
+            tag: 'rapid-lounge-live',
+          };
 
-        const pushData = pushRes ? await pushRes.json().catch(() => ({})) : null;
-        if (pushRes?.ok && typeof pushData?.sent === 'number') {
-          flash(`Broadcast is now LIVE! Push sent to ${pushData.sent} device(s).`);
-        } else {
-          flash('Broadcast is now LIVE! (Saved to database; push skipped or not configured.)');
-        }
+      const pushRes = await fetch(`${API_BASE_URL}/api/push/send`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(pushPayload),
+      }).catch(() => null);
+
+      const pushData = pushRes ? await pushRes.json().catch(() => ({})) : null;
+      const stateLabel = newValue ? 'LIVE' : 'OFFLINE';
+
+      if (pushRes?.ok && typeof pushData?.sent === 'number') {
+        flash(`Broadcast is now ${stateLabel}! Push sent to ${pushData.sent} device(s).`);
       } else {
-        flash('Broadcast updated! Stream is now OFFLINE.');
+        flash(`Broadcast is now ${stateLabel}! (Saved to database; push skipped or not configured.)`);
       }
     } catch (err: any) {
       flashError(err?.message || 'Failed to sync live status with server.');
