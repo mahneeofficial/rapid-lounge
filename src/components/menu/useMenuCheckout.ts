@@ -12,7 +12,30 @@ export interface SubmittedOrder {
   table: string;
   cashTendered?: number | null;
   changeDue?: number;
+  createdAt?: string;
 }
+
+const ACTIVE_ORDER_STORAGE_KEY = 'rl_active_order_tracker_v1';
+const ORDER_EXPIRY_MS = 24 * 60 * 60 * 1000;
+
+const readSavedOrder = (): SubmittedOrder | null => {
+  try {
+    const raw = localStorage.getItem(ACTIVE_ORDER_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SubmittedOrder;
+    if (!parsed?.ticketCode) return null;
+    if (parsed.createdAt) {
+      const age = Date.now() - new Date(parsed.createdAt).getTime();
+      if (Number.isFinite(age) && age > ORDER_EXPIRY_MS) {
+        localStorage.removeItem(ACTIVE_ORDER_STORAGE_KEY);
+        return null;
+      }
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+};
 
 const createIdempotencyKey = () => {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -30,13 +53,27 @@ export const useMenuCheckout = (cart: CartItem[]) => {
   const [submitting, setSubmitting] = useState(false);
   const [stkStatusMsg, setStkStatusMsg] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [orderSubmitted, setOrderSubmitted] = useState<SubmittedOrder | null>(null);
+  const [orderSubmitted, setOrderSubmittedState] = useState<SubmittedOrder | null>(readSavedOrder);
 
   const pollTimerRef = useRef<number | null>(null);
   const inFlightRef = useRef(false);
 
   const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
   const cartTotal = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
+
+  const setOrderSubmitted = (next: SubmittedOrder | null) => {
+    const withTimestamp = next ? { ...next, createdAt: next.createdAt || new Date().toISOString() } : null;
+    setOrderSubmittedState(withTimestamp);
+    try {
+      if (withTimestamp) {
+        localStorage.setItem(ACTIVE_ORDER_STORAGE_KEY, JSON.stringify(withTimestamp));
+      } else {
+        localStorage.removeItem(ACTIVE_ORDER_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   const stopPolling = () => {
     if (pollTimerRef.current !== null) {
