@@ -16,7 +16,40 @@ export interface SubmittedOrder {
 }
 
 const ACTIVE_ORDER_STORAGE_KEY = 'rl_active_order_tracker_v1';
+const GUEST_PROFILE_STORAGE_KEY = 'rl_guest_profile_v1';
+const GUEST_TABLE_STORAGE_KEY = 'rl_guest_table_v1';
 const ORDER_EXPIRY_MS = 24 * 60 * 60 * 1000;
+
+const readInitialTable = (): string => {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const qrTable = params.get('table')?.trim();
+    if (qrTable) {
+      const formatted = qrTable.toLowerCase().startsWith('table') ? qrTable : `Table ${qrTable}`;
+      localStorage.setItem(GUEST_TABLE_STORAGE_KEY, formatted);
+      return formatted;
+    }
+    const saved = localStorage.getItem(GUEST_TABLE_STORAGE_KEY)?.trim();
+    if (saved) return saved;
+  } catch {
+    // Ignore URL / storage errors
+  }
+  return 'Table MAIN-01';
+};
+
+const readGuestProfile = (): { name: string; phone: string } => {
+  try {
+    const raw = localStorage.getItem(GUEST_PROFILE_STORAGE_KEY);
+    if (!raw) return { name: '', phone: '' };
+    const parsed = JSON.parse(raw);
+    return {
+      name: typeof parsed?.name === 'string' ? parsed.name : '',
+      phone: typeof parsed?.phone === 'string' ? parsed.phone : '',
+    };
+  } catch {
+    return { name: '', phone: '' };
+  }
+};
 
 const readSavedOrder = (): SubmittedOrder | null => {
   try {
@@ -45,9 +78,10 @@ const createIdempotencyKey = () => {
 };
 
 export const useMenuCheckout = (cart: CartItem[]) => {
-  const [tableNumber, setTableNumber] = useState('Table MAIN-01');
-  const [customerName, setCustomerName] = useState('');
-  const [phone, setPhone] = useState('');
+  const initialProfile = readGuestProfile();
+  const [tableNumber, setTableNumberState] = useState<string>(readInitialTable);
+  const [customerName, setCustomerNameState] = useState<string>(initialProfile.name);
+  const [phone, setPhoneState] = useState<string>(initialProfile.phone);
   const [paymentMethod, setPaymentMethod] = useState<'mpesa' | 'cash'>('mpesa');
   const [cashTendered, setCashTendered] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -60,6 +94,41 @@ export const useMenuCheckout = (cart: CartItem[]) => {
 
   const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
   const cartTotal = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
+
+  const setTableNumber = (value: string) => {
+    setTableNumberState(value);
+    try {
+      if (value.trim()) {
+        localStorage.setItem(GUEST_TABLE_STORAGE_KEY, value.trim());
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const setCustomerName = (value: string) => {
+    setCustomerNameState(value);
+    try {
+      localStorage.setItem(
+        GUEST_PROFILE_STORAGE_KEY,
+        JSON.stringify({ name: value, phone })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const setPhone = (value: string) => {
+    setPhoneState(value);
+    try {
+      localStorage.setItem(
+        GUEST_PROFILE_STORAGE_KEY,
+        JSON.stringify({ name: customerName, phone: value })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   const setOrderSubmitted = (next: SubmittedOrder | null) => {
     const withTimestamp = next ? { ...next, createdAt: next.createdAt || new Date().toISOString() } : null;
@@ -100,6 +169,16 @@ export const useMenuCheckout = (cart: CartItem[]) => {
     if (!tableNumber.trim()) {
       setSubmitError('Please enter your table number or section.');
       return;
+    }
+
+    try {
+      localStorage.setItem(
+        GUEST_PROFILE_STORAGE_KEY,
+        JSON.stringify({ name: customerName.trim(), phone: phone.trim() })
+      );
+      localStorage.setItem(GUEST_TABLE_STORAGE_KEY, tableNumber.trim());
+    } catch {
+      // Ignore storage errors
     }
 
     const expectedTotal =

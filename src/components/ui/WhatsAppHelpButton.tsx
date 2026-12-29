@@ -1,16 +1,40 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
+import { supabase } from '../../supabaseClient';
 
 interface WhatsAppHelpButtonProps {
   venuePhone?: string;
 }
 
 const STORAGE_KEY = 'rl_whatsapp_btn_pos_v2';
+const GUEST_TABLE_STORAGE_KEY = 'rl_guest_table_v1';
+const CALL_COOLDOWN_KEY = 'rl_waiter_call_cooldown_v1';
+const COOLDOWN_MS = 60 * 1000;
+
+const readInitialTable = (): string => {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const qrTable = params.get('table')?.trim();
+    if (qrTable) return qrTable;
+    return localStorage.getItem(GUEST_TABLE_STORAGE_KEY)?.trim() || '';
+  } catch {
+    return '';
+  }
+};
 
 export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
   venuePhone = '254700000000',
 }) => {
   const [open, setOpen] = useState(false);
-  const [tableInput, setTableInput] = useState('');
+  const [tableInput, setTableInput] = useState<string>(readInitialTable);
+  const [calling, setCalling] = useState(false);
+  const [callStatus, setCallStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [cooldownSec, setCooldownSec] = useState<number>(0);
+
+  const [showBugForm, setShowBugForm] = useState(false);
+  const [bugText, setBugText] = useState('');
+  const [sendingBug, setSendingBug] = useState(false);
+  const [bugSent, setBugSent] = useState(false);
+
   const [posPct, setPosPct] = useState<{ xPct: number; yPct: number } | null>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
@@ -33,6 +57,21 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
     toggleOnTap: boolean;
   } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const updateCooldown = () => {
+      try {
+        const lastTs = Number(localStorage.getItem(CALL_COOLDOWN_KEY) || 0);
+        const remaining = Math.ceil((lastTs + COOLDOWN_MS - Date.now()) / 1000);
+        setCooldownSec(remaining > 0 ? remaining : 0);
+      } catch {
+        setCooldownSec(0);
+      }
+    };
+    updateCooldown();
+    const timer = window.setInterval(updateCooldown, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const startDrag = (e: React.PointerEvent<HTMLElement>, toggleOnTap: boolean) => {
     const rect = containerRef.current?.getBoundingClientRect();
@@ -86,6 +125,61 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
 
     if (toggleOnTap) {
       setOpen((prev) => !prev);
+      setCallStatus(null);
+    }
+  };
+
+  const handleRingWaiter = async () => {
+    if (calling || cooldownSec > 0) return;
+    const cleanTable = tableInput.trim();
+    if (!cleanTable) {
+      setCallStatus({ type: 'err', text: 'Please enter your table or room number first.' });
+      return;
+    }
+    setCalling(true);
+    setCallStatus(null);
+
+    try {
+      localStorage.setItem(GUEST_TABLE_STORAGE_KEY, cleanTable);
+      const { error } = await supabase.from('staff_issues').insert([
+        {
+          staff_name: `Guest @ ${cleanTable}`,
+          category: 'Call Waiter',
+          message: `Table/Room ${cleanTable} requested a waiter on the floor.`,
+          status: 'Open',
+        },
+      ]);
+      if (error) {
+        setCallStatus({ type: 'err', text: 'Could not reach floor team. Try WhatsApp below.' });
+      } else {
+        localStorage.setItem(CALL_COOLDOWN_KEY, String(Date.now()));
+        setCooldownSec(60);
+        setCallStatus({ type: 'ok', text: `Waiter alerted for ${cleanTable}!` });
+      }
+    } catch {
+      setCallStatus({ type: 'err', text: 'Network error. Please try again.' });
+    } finally {
+      setCalling(false);
+    }
+  };
+
+  const handleSubmitBug = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const note = bugText.trim();
+    if (!note || sendingBug) return;
+    setSendingBug(true);
+    const { error } = await supabase.from('staff_issues').insert([
+      {
+        staff_name: tableInput.trim() ? `Guest @ ${tableInput.trim()}` : 'Website Guest',
+        category: 'App Feedback',
+        message: `[APP FEEDBACK] ${note}`,
+        status: 'Open',
+      },
+    ]);
+    setSendingBug(false);
+    if (!error) {
+      setBugSent(true);
+      setBugText('');
     }
   };
 
@@ -120,14 +214,14 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
             title="Drag to move"
           >
             <h4 className="text-xs font-bold text-white uppercase tracking-wider">
-              💬 Ask Manager
+              💬 Help &amp; Waiter
             </h4>
             <button
               type="button"
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => setOpen(false)}
               className="text-zinc-400 hover:text-white text-xs px-1"
-              aria-label="Close manager menu"
+              aria-label="Close help menu"
             >
               ✕
             </button>
@@ -142,6 +236,30 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
           />
 
           <div className="space-y-2">
+            <button
+              type="button"
+              disabled={calling || cooldownSec > 0}
+              onClick={handleRingWaiter}
+              className="w-full flex items-center justify-center gap-2 bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-black font-extrabold py-2.5 rounded-xl text-xs transition"
+            >
+              <span>🔔</span>
+              {calling
+                ? 'Alerting Floor...'
+                : cooldownSec > 0
+                ? `Waiter Alerted (${cooldownSec}s)`
+                : 'Ring Waiter to My Table'}
+            </button>
+
+            {callStatus && (
+              <p
+                className={`text-[11px] font-bold text-center ${
+                  callStatus.type === 'ok' ? 'text-emerald-400' : 'text-red-400'
+                }`}
+              >
+                {callStatus.text}
+              </p>
+            )}
+
             <a
               href={buildWhatsAppUrl(askManagerMsg)}
               target="_blank"
@@ -162,6 +280,47 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
               <span>🥂</span> Book VIP / Room on WhatsApp
             </a>
           </div>
+
+          <div className="pt-2 border-t border-zinc-800">
+            <button
+              type="button"
+              onClick={() => {
+                setShowBugForm((prev) => !prev);
+                setBugSent(false);
+              }}
+              className="w-full text-[10px] font-mono text-zinc-400 hover:text-amber-400 transition"
+            >
+              {showBugForm ? 'Hide Bug / Suggestion Form' : '🐞 Report Website Bug / Suggest Feature'}
+            </button>
+
+            {showBugForm && (
+              <div className="mt-2">
+                {bugSent ? (
+                  <p className="text-[11px] text-emerald-400 font-bold text-center py-1">
+                    Thanks! Sent to the tech team.
+                  </p>
+                ) : (
+                  <form onSubmit={handleSubmitBug} className="space-y-1.5">
+                    <textarea
+                      rows={2}
+                      maxLength={280}
+                      placeholder="Spotted a bug or have an idea for this website?"
+                      value={bugText}
+                      onChange={(e) => setBugText(e.target.value)}
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-[11px] text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500 resize-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={sendingBug || !bugText.trim()}
+                      className="w-full bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-amber-400 font-bold py-1.5 rounded-lg text-[10px] transition"
+                    >
+                      {sendingBug ? 'Sending...' : 'Send App Feedback'}
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -170,11 +329,11 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
         onPointerDown={(e) => startDrag(e, true)}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        aria-label="Ask Manager on WhatsApp (drag to move)"
+        aria-label="Help and Call Waiter (drag to move)"
         className="flex items-center gap-2 px-4 py-3 rounded-full bg-emerald-500 hover:bg-emerald-600 text-black font-extrabold text-xs shadow-xl shadow-emerald-500/20 transition cursor-grab active:cursor-grabbing select-none"
       >
         <span className="text-base leading-none">💬</span>
-        <span className="hidden sm:inline">{open ? 'Close' : 'Ask Manager'}</span>
+        <span className="hidden sm:inline">{open ? 'Close' : 'Help'}</span>
       </button>
     </div>
   );
