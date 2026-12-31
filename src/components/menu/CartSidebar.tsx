@@ -1,4 +1,5 @@
 import React from 'react';
+import { resolveTillForZone } from '../../utils/tillConfig';
 
 interface CartSidebarProps {
   cart: any[];
@@ -31,11 +32,15 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
   convertPrice,
   onCheckout,
 }) => {
+  const tillInfo = resolveTillForZone(tableNumber);
+
   return (
     <div className="bg-zinc-900 border border-zinc-800 p-6 rounded-3xl sticky top-24 space-y-6 shadow-2xl">
       <div>
         <h3 className="text-lg font-serif font-bold text-white">Digital Waiter Cart</h3>
-        <p className="text-xs text-zinc-400">Direct M-Pesa Checkout (Till 1815773)</p>
+        <p className="text-xs text-zinc-400">
+          Direct M-Pesa Checkout (Till {tillInfo.tillNumber})
+        </p>
       </div>
 
       <div className="space-y-2">
@@ -77,9 +82,16 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
             <div key={idx} className="pt-3 flex justify-between items-center text-xs">
               <div>
                 <p className="font-bold text-white">{item.name}</p>
-                <p className="text-zinc-400">Qty: {item.qty} x KES {item.price.toLocaleString()}</p>
+                <p className="text-zinc-400">
+                  Qty: {item.qty} x KES {item.price.toLocaleString()}
+                </p>
               </div>
-              <button onClick={() => onRemove(item.name)} className="text-red-400 font-bold px-2 py-1">✕</button>
+              <button
+                onClick={() => onRemove(item.name)}
+                className="text-red-400 font-bold px-2 py-1"
+              >
+                ✕
+              </button>
             </div>
           ))
         )}
@@ -96,10 +108,12 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
           onClick={onCheckout}
           disabled={cart.length === 0}
           className={`w-full font-bold py-3.5 rounded-xl text-xs transition ${
-            cart.length === 0 ? 'bg-zinc-800 text-zinc-600 cursor-not-allowed' : 'bg-amber-500 hover:bg-amber-600 text-black'
+            cart.length === 0
+              ? 'bg-zinc-800 text-zinc-600 cursor-not-allowed'
+              : 'bg-amber-500 hover:bg-amber-600 text-black'
           }`}
         >
-          Pay via M-Pesa (Till 1815773)
+          Pay via M-Pesa (Till {tillInfo.tillNumber})
         </button>
       </div>
     </div>

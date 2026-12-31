@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import { emitCustomerNotification } from '../notifications/notificationCatalog';
+import { resolveTillForZone } from '../../utils/tillConfig';
 
 interface CheckoutExtrasPanelProps {
   subtotal: number;
   allowDeposit?: boolean;
+  tillNumber?: string;
   onExtrasChange: (extras: {
     tipAmount: number;
     promoCode: string | null;
@@ -19,9 +21,11 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:500
 export const CheckoutExtrasPanel: React.FC<CheckoutExtrasPanelProps> = ({
   subtotal,
   allowDeposit = false,
+  tillNumber,
   onExtrasChange,
   onManualTillSubmit,
 }) => {
+  const activeTill = tillNumber || resolveTillForZone().tillNumber;
   const [tipMode, setTipMode] = useState<'none' | '50' | '100' | '200' | '5%' | '10%'>('none');
   const [promoInput, setPromoInput] = useState('');
   const [appliedPromo, setAppliedPromo] = useState<{ code: string; percent: number } | null>(null);
@@ -210,7 +214,7 @@ export const CheckoutExtrasPanel: React.FC<CheckoutExtrasPanelProps> = ({
         )}
       </div>
 
-      {/* Manual Till 1815773 Fallback */}
+      {/* Manual Till Fallback */}
       {onManualTillSubmit && (
         <div className="pt-1 border-t border-zinc-800/80">
           <button
@@ -218,7 +222,9 @@ export const CheckoutExtrasPanel: React.FC<CheckoutExtrasPanelProps> = ({
             onClick={() => setShowManualTill((v) => !v)}
             className="text-[10px] text-amber-400 hover:text-amber-300 underline font-mono"
           >
-            {showManualTill ? 'Hide manual till receipt' : 'Already paid via Till 1815773? Enter SMS code'}
+            {showManualTill
+              ? 'Hide manual till receipt'
+              : `Already paid via Till ${activeTill}? Enter SMS code`}
           </button>
           {showManualTill && (
             <div className="flex gap-1.5 mt-2">
