@@ -9,6 +9,7 @@ const STORAGE_KEY = 'rl_whatsapp_btn_pos_v2';
 const GUEST_TABLE_STORAGE_KEY = 'rl_guest_table_v1';
 const CALL_COOLDOWN_KEY = 'rl_waiter_call_cooldown_v1';
 const COOLDOWN_MS = 60 * 1000;
+const ENV_VENUE_PHONE = String(import.meta.env.VITE_VENUE_PHONE || '').replace(/\D/g, '');
 
 const readInitialTable = (): string => {
   try {
@@ -22,8 +23,11 @@ const readInitialTable = (): string => {
 };
 
 export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
-  venuePhone = '254700000000',
+  venuePhone,
 }) => {
+  const activePhone = String(venuePhone || ENV_VENUE_PHONE).replace(/\D/g, '');
+  const hasWhatsApp = activePhone.length >= 9;
+
   const [open, setOpen] = useState(false);
   const [tableInput, setTableInput] = useState<string>(readInitialTable);
   const [calling, setCalling] = useState(false);
@@ -183,10 +187,8 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
     }
   };
 
-  const buildWhatsAppUrl = (message: string) => {
-    const cleanPhone = venuePhone.replace(/\D/g, '');
-    return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
-  };
+  const buildWhatsAppUrl = (message: string) =>
+    `https://wa.me/${activePhone}?text=${encodeURIComponent(message)}`;
 
   const askManagerMsg = tableInput.trim()
     ? `Hello Rapid Lounge Voi Manager! I am at table/room ${tableInput.trim()} and would like assistance.`
@@ -260,25 +262,33 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
               </p>
             )}
 
-            <a
-              href={buildWhatsAppUrl(askManagerMsg)}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => setOpen(false)}
-              className="w-full flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-600 text-black font-bold py-2.5 rounded-xl text-xs transition"
-            >
-              <span>💬</span> Message Manager on WhatsApp
-            </a>
+            {hasWhatsApp ? (
+              <>
+                <a
+                  href={buildWhatsAppUrl(askManagerMsg)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setOpen(false)}
+                  className="w-full flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-600 text-black font-bold py-2.5 rounded-xl text-xs transition"
+                >
+                  <span>💬</span> Message Manager on WhatsApp
+                </a>
 
-            <a
-              href={buildWhatsAppUrl(bookVipMsg)}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => setOpen(false)}
-              className="w-full flex items-center justify-center gap-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-100 font-bold py-2.5 rounded-xl text-xs transition border border-zinc-700"
-            >
-              <span>🥂</span> Book VIP / Room on WhatsApp
-            </a>
+                <a
+                  href={buildWhatsAppUrl(bookVipMsg)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setOpen(false)}
+                  className="w-full flex items-center justify-center gap-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-100 font-bold py-2.5 rounded-xl text-xs transition border border-zinc-700"
+                >
+                  <span>🥂</span> Book VIP / Room on WhatsApp
+                </a>
+              </>
+            ) : (
+              <p className="text-[10px] font-mono text-zinc-500 text-center">
+                WhatsApp contact not configured (set VITE_VENUE_PHONE in .env).
+              </p>
+            )}
           </div>
 
           <div className="pt-2 border-t border-zinc-800">
