@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { GroupSplitPay, type GroupPayState } from '../payments/GroupSplitPay';
 import { CheckoutExtrasPanel } from '../payments/CheckoutExtrasPanel';
 import { MpesaWaitingAnimation } from '../ui/MpesaWaitingAnimation';
+import { resolveTillForZone } from '../../utils/tillConfig';
 
 interface PaymentModalProps {
   resPhone: string;
@@ -30,6 +31,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   onRetry,
   onSplitComplete,
 }) => {
+  const tillInfo = resolveTillForZone(tableRef);
   const [mode, setMode] = useState<'single' | 'split'>('single');
   const [useDifferentPayer, setUseDifferentPayer] = useState(false);
   const [payerPhone, setPayerPhone] = useState('');
@@ -78,7 +80,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         return;
       }
       const verifiedTotal = Number(data.total || effectiveTotal);
-      const summary = `Manual Till 1815773 [${receiptCode}] — KES ${verifiedTotal.toLocaleString()} (Ref: ${data.ticketCode}) awaiting staff verification.`;
+      const summary = `Manual Till ${tillInfo.tillNumber} [${receiptCode}] — KES ${verifiedTotal.toLocaleString()} (Ref: ${data.ticketCode}) • ${tillInfo.verifyInstruction}.`;
       if (onSplitComplete) {
         onSplitComplete(summary);
       } else {
@@ -124,6 +126,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 <span className="text-amber-400 font-semibold font-mono">
                   KES {effectiveTotal.toLocaleString()}
                 </span>
+              </p>
+              <p className="text-[10px] font-mono text-zinc-500">
+                Zone: {tillInfo.zoneLabel} • Till {tillInfo.tillNumber}
               </p>
               {(extras.depositPercent === 50 || extras.discountAmount > 0 || extras.tipAmount > 0) && (
                 <p className="text-[10px] font-mono text-zinc-400">
@@ -223,7 +228,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                     onClick={handlePay}
                     className="w-full bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-black font-bold py-3.5 rounded-xl transition shadow-lg shadow-amber-500/10 text-sm"
                   >
-                    Send M-Pesa Prompt (Till 1815773)
+                    Send M-Pesa Prompt (Till {tillInfo.tillNumber})
                   </button>
                   <button
                     onClick={onCancel}
@@ -256,7 +261,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           <div className="py-2">
             <MpesaWaitingAnimation
               amount={effectiveTotal}
-              tillNumber="1815773"
+              tillNumber={tillInfo.tillNumber}
               statusText="Waiting for M-Pesa PIN Entry..."
             />
           </div>

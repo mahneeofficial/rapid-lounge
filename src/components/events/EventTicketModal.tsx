@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { supabase } from '../../supabaseClient';
+import { resolveTillForZone } from '../../utils/tillConfig';
 
 export interface EventTicketTarget {
   id: number;
@@ -39,6 +40,7 @@ export const EventTicketModal: React.FC<EventTicketModalProps> = ({
   onClose,
   onTicketBooked,
 }) => {
+  const tillInfo = resolveTillForZone(event.title);
   const initialProfile = readGuestProfile();
   const unitPrice = Number(event.ticket_price || 0);
   const cap = Number(event.ticket_cap || 0);
@@ -69,7 +71,7 @@ export const EventTicketModal: React.FC<EventTicketModalProps> = ({
       return;
     }
     if (unitPrice > 0 && cleanReceipt.length < 8) {
-      setError('Pay via Till 1815773 first, then enter your M-Pesa / Airtel SMS code (min 8 chars).');
+      setError(`Pay via Till ${tillInfo.tillNumber} first, then enter your M-Pesa / Airtel SMS code (min 8 chars).`);
       return;
     }
 
@@ -99,7 +101,7 @@ export const EventTicketModal: React.FC<EventTicketModalProps> = ({
           ticket_code: ticketCode,
           payment_status:
             unitPrice > 0
-              ? `Manual Till 1815773 [${cleanReceipt}] — Verify SMS`
+              ? `Manual Till ${tillInfo.tillNumber} [${cleanReceipt}] — ${tillInfo.verifyInstruction}`
               : 'Free Entry RSVP',
           status: unitPrice > 0 ? 'Pending SMS Check' : 'Confirmed',
         },
@@ -123,7 +125,7 @@ export const EventTicketModal: React.FC<EventTicketModalProps> = ({
   const receiptText = confirmedCode
     ? `${confirmedCode} — ${event.title} (${qty} Ticket${qty > 1 ? 's' : ''}). ` +
       `Total: KES ${totalAmount.toLocaleString()}. Name: ${customerName.trim()}. ` +
-      `${unitPrice > 0 ? `Ref: ${receiptCode.toUpperCase()} (Till 1815773 — awaiting gate SMS check).` : 'Free Entry Pass.'} ` +
+      `${unitPrice > 0 ? `Ref: ${receiptCode.toUpperCase()} (Till ${tillInfo.tillNumber} — awaiting gate SMS check).` : 'Free Entry Pass.'} ` +
       `Show this single-use QR at gate to receive wristband.`
     : '';
 
@@ -270,10 +272,10 @@ export const EventTicketModal: React.FC<EventTicketModalProps> = ({
             {unitPrice > 0 && (
               <div className="bg-zinc-950 border border-amber-500/30 rounded-2xl p-3.5 space-y-2">
                 <p className="text-[10px] font-mono font-bold uppercase text-amber-400">
-                  Pay via Buy Goods Till 1815773 (M-Pesa / Airtel)
+                  Pay via Buy Goods Till {tillInfo.tillNumber} (M-Pesa / Airtel)
                 </p>
                 <ol className="list-decimal list-inside text-[11px] font-mono text-zinc-300 space-y-0.5">
-                  <li>Send <strong className="text-white">KES {totalAmount.toLocaleString()}</strong> to Till <strong className="text-amber-400">1815773</strong></li>
+                  <li>Send <strong className="text-white">KES {totalAmount.toLocaleString()}</strong> to Till <strong className="text-amber-400">{tillInfo.tillNumber}</strong></li>
                   <li>Enter your M-Pesa / Airtel SMS receipt code below</li>
                   <li>No smartphone? Gate staff can look up your phone number</li>
                 </ol>

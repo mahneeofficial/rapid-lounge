@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
+import { resolveTillForZone } from '../../utils/tillConfig';
 
 interface WhatsAppPassModalProps {
   isOpen: boolean;
@@ -29,6 +30,7 @@ export const WhatsAppPassModal: React.FC<WhatsAppPassModalProps> = ({
   amount,
   onClose,
 }) => {
+  const tillInfo = resolveTillForZone(unitBooked);
   const [manualCode, setManualCode] = useState('');
   const [showManualGuide, setShowManualGuide] = useState(false);
   const [verifying, setVerifying] = useState(false);
@@ -80,7 +82,7 @@ export const WhatsAppPassModal: React.FC<WhatsAppPassModalProps> = ({
   });
 
   const smsStyleReceipt =
-    `${ticketCode} Confirmed. KES ${amount.toLocaleString()} paid to RAPID LOUNGE VOI (Till 1815773) ` +
+    `${ticketCode} Confirmed. KES ${amount.toLocaleString()} paid to RAPID LOUNGE VOI (Till ${tillInfo.tillNumber} — ${tillInfo.zoneLabel}) ` +
     `for ${unitBooked} on ${nowStr}. Name: ${customerName}. ` +
     `Single-use pass — show QR at gate (30-min arrival grace period).`;
 
@@ -90,7 +92,7 @@ export const WhatsAppPassModal: React.FC<WhatsAppPassModalProps> = ({
       `*Pass Code:* ${ticketCode}\n` +
       `*Reserved Unit:* ${unitBooked}\n` +
       `*Amount Paid:* KES ${amount.toLocaleString()}\n` +
-      `*Till:* 1815773\n\n` +
+      `*Till:* ${tillInfo.tillNumber} (${tillInfo.zoneLabel})\n\n` +
       `Show this QR code or Pass Code at the door for entry. (30-min arrival grace period applies.)`
   );
 
@@ -141,7 +143,7 @@ export const WhatsAppPassModal: React.FC<WhatsAppPassModalProps> = ({
       } else {
         setManualFeedback({
           type: 'ok',
-          text: `Code ${code} logged (Ref: ${data.ticketCode || ticketCode}) — awaiting manager SMS check.`,
+          text: `Code ${code} logged (Ref: ${data.ticketCode || ticketCode}) — ${tillInfo.verifyInstruction}.`,
         });
         setManualCode('');
       }
@@ -251,7 +253,7 @@ export const WhatsAppPassModal: React.FC<WhatsAppPassModalProps> = ({
         {showManualGuide && (
           <div className="bg-zinc-950 border border-amber-500/30 p-4 rounded-2xl text-left text-xs space-y-3">
             <h5 className="font-bold text-amber-400 uppercase text-[11px]">
-              Manual Buy Goods / Till Instructions
+              Manual Buy Goods / Till Instructions ({tillInfo.zoneLabel})
             </h5>
             <ol className="list-decimal list-inside text-zinc-300 space-y-1 text-[11px] font-mono">
               <li>Go to M-Pesa or Airtel Money on your phone.</li>
@@ -259,7 +261,7 @@ export const WhatsAppPassModal: React.FC<WhatsAppPassModalProps> = ({
                 Select <strong>Lipa na M-Pesa</strong> → <strong>Buy Goods and Services</strong>.
               </li>
               <li>
-                Enter Till Number: <strong className="text-amber-400">1815773</strong> (Rapid Lounge Voi).
+                Enter Till Number: <strong className="text-amber-400">{tillInfo.tillNumber}</strong> (Rapid Lounge Voi).
               </li>
               <li>
                 Enter Amount: <strong className="text-white">KES {amount.toLocaleString()}</strong>.
