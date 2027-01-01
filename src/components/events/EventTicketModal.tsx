@@ -46,6 +46,7 @@ export const EventTicketModal: React.FC<EventTicketModalProps> = ({
   const cap = Number(event.ticket_cap || 0);
   const sold = Number(event.tickets_sold || 0);
   const maxAvailable = cap > 0 ? Math.max(0, Math.min(10, cap - sold)) : 10;
+  const isSoldOut = cap > 0 && maxAvailable === 0;
 
   const [qty, setQty] = useState(1);
   const [customerName, setCustomerName] = useState(initialProfile.name);
@@ -61,6 +62,11 @@ export const EventTicketModal: React.FC<EventTicketModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+
+    if (isSoldOut) {
+      setError('Sorry, this event is sold out.');
+      return;
+    }
 
     const cleanName = customerName.trim();
     const cleanPhone = phone.trim();
@@ -229,16 +235,18 @@ export const EventTicketModal: React.FC<EventTicketModalProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  disabled={isSoldOut}
                   onClick={() => setQty((q) => Math.max(1, q - 1))}
-                  className="w-8 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white font-bold"
+                  className="w-8 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-white font-bold"
                 >
                   -
                 </button>
                 <span className="w-6 text-center font-mono font-black text-white">{qty}</span>
                 <button
                   type="button"
+                  disabled={isSoldOut || qty >= maxAvailable}
                   onClick={() => setQty((q) => Math.min(maxAvailable || 1, q + 1))}
-                  className="w-8 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white font-bold"
+                  className="w-8 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-white font-bold"
                 >
                   +
                 </button>
@@ -249,7 +257,7 @@ export const EventTicketModal: React.FC<EventTicketModalProps> = ({
               <label className="block text-zinc-400 font-medium mb-1">Full Name</label>
               <input
                 type="text"
-                placeholder="e.g. Amina Hassan"
+                placeholder="Enter your full name"
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
                 className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-amber-500"
@@ -258,7 +266,7 @@ export const EventTicketModal: React.FC<EventTicketModalProps> = ({
 
             <div>
               <label className="block text-zinc-400 font-medium mb-1">
-                Phone Number (Kabambe / Smartphone)
+                Phone Number (M-Pesa / SMS)
               </label>
               <input
                 type="tel"
@@ -277,7 +285,7 @@ export const EventTicketModal: React.FC<EventTicketModalProps> = ({
                 <ol className="list-decimal list-inside text-[11px] font-mono text-zinc-300 space-y-0.5">
                   <li>Send <strong className="text-white">KES {totalAmount.toLocaleString()}</strong> to Till <strong className="text-amber-400">{tillInfo.tillNumber}</strong></li>
                   <li>Enter your M-Pesa / Airtel SMS receipt code below</li>
-                  <li>No smartphone? Gate staff can look up your phone number</li>
+                  <li>Gate staff can also look up your booking by phone number</li>
                 </ol>
                 <input
                   type="text"
@@ -297,10 +305,12 @@ export const EventTicketModal: React.FC<EventTicketModalProps> = ({
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || isSoldOut}
               className="w-full bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-black font-extrabold py-3 rounded-xl text-xs transition"
             >
-              {submitting
+              {isSoldOut
+                ? 'Sold Out'
+                : submitting
                 ? 'Issuing Ticket...'
                 : unitPrice > 0
                 ? `Get Ticket Pass — KES ${totalAmount.toLocaleString()}`
