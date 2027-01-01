@@ -76,6 +76,7 @@ export const StaffRow: React.FC<StaffRowProps> = ({
           <option value="chef">Kitchen Manager</option>
           <option value="cashier">Cashier</option>
           <option value="housekeeping">Room Checker</option>
+          <option value="bouncer">Bouncer / Gate</option>
         </select>
         <button
           onClick={() => onOpenResetPin(waiter)}

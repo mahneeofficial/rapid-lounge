@@ -198,6 +198,7 @@ export const WaiterDispatchTab: React.FC = () => {
             <option value="chef">Kitchen Manager</option>
             <option value="cashier">Cashier / Counter</option>
             <option value="housekeeping">Room Checker</option>
+            <option value="bouncer">Bouncer / Gate</option>
           </select>
           <button type="submit" className="bg-amber-500 hover:bg-amber-600 text-black font-bold py-2.5 rounded-xl text-xs transition">+ Add Staff</button>
         </form>
@@ -207,13 +208,13 @@ export const WaiterDispatchTab: React.FC = () => {
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
           <h5 className="text-xs font-bold text-zinc-400 uppercase tracking-wider">REGISTERED STAFF ({filteredWaiters.length})</h5>
           <div className="flex flex-wrap gap-1.5">
-            {(['all', 'waiter', 'bartender', 'chef', 'cashier', 'housekeeping'] as const).map((r) => (
+            {(['all', 'waiter', 'bartender', 'chef', 'cashier', 'housekeeping', 'bouncer'] as const).map((r) => (
               <button
                 key={r}
                 onClick={() => setRoleFilter(r)}
                 className={`px-2.5 py-1 rounded-xl text-[10px] font-bold uppercase transition ${roleFilter === r ? 'bg-amber-500 text-black' : 'bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white'}`}
               >
-                {r === 'chef' ? 'Kitchen Mgr' : r === 'housekeeping' ? 'Room Checker' : r}
+                {r === 'chef' ? 'Kitchen Mgr' : r === 'housekeeping' ? 'Room Checker' : r === 'bouncer' ? 'Bouncer' : r}
               </button>
             ))}
           </div>

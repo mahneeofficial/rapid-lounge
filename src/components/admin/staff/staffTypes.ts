@@ -1,4 +1,4 @@
-export type StaffRole = 'waiter' | 'bartender' | 'chef' | 'cashier' | 'housekeeping';
+export type StaffRole = 'waiter' | 'bartender' | 'chef' | 'cashier' | 'housekeeping' | 'bouncer';
 
 export interface Waiter {
   id: number;
@@ -18,6 +18,7 @@ export const ROLE_LABELS: Record<StaffRole, string> = {
   chef: 'Kitchen Manager',
   cashier: 'Cashier / Counter',
   housekeeping: 'Room Checker / Housekeeping',
+  bouncer: 'Bouncer / Gate Security',
 };
 
 export const isEncryptedPin = (pin: string) => String(pin || '').startsWith('scrypt:');
