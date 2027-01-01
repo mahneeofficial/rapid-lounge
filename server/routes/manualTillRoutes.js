@@ -180,7 +180,7 @@ router.post('/api/events/book-ticket', orderLimiter, smallJson, async (req, res)
   let eventRow;
   try {
     const { data } = await axios.get(
-      `${SUPABASE_URL}/rest/v1/events?id=eq.${encodeURIComponent(eventId)}&select=id,title,event_date,time_slot,ticket_price,ticket_cap,tickets_sold&limit=1`,
+      `${SUPABASE_URL}/rest/v1/events?id=eq.${encodeURIComponent(eventId)}&select=id,title,day,time,ticket_price,ticket_cap,tickets_sold&limit=1`,
       { headers: sbHeaders(), timeout: 8000 }
     );
     eventRow = Array.isArray(data) ? data[0] : null;
@@ -210,10 +210,9 @@ router.post('/api/events/book-ticket', orderLimiter, smallJson, async (req, res)
   const totalAmount = unitPrice * qty;
   const ticketCode = `RL-EVT-${Math.floor(100000 + Math.random() * 900000)}`;
   const todayStr = new Date().toISOString().slice(0, 10);
-  const eventDate =
-    eventRow.event_date && /^\d{4}-\d{2}-\d{2}$/.test(String(eventRow.event_date))
-      ? String(eventRow.event_date)
-      : todayStr;
+  const rawDay = String(eventRow.day || '').trim();
+  const eventDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDay) ? rawDay : todayStr;
+  const eventTime = String(eventRow.time || '9:00 PM').slice(0, 20);
 
   if (unitPrice > 0) {
     try {
@@ -253,7 +252,7 @@ router.post('/api/events/book-ticket', orderLimiter, smallJson, async (req, res)
         customer_name: customerName,
         phone,
         date: eventDate,
-        time: String(eventRow.time_slot || '9:00 PM').slice(0, 20),
+        time: eventTime,
         guests: `${qty} Event Ticket${qty > 1 ? 's' : ''}`,
         unit_booked: `EVENT: ${String(eventRow.title || 'Event').slice(0, 120)}`,
         total_amount: totalAmount,
