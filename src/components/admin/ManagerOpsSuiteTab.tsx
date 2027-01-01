@@ -6,8 +6,16 @@ import { ExpensesSection } from './ops/ExpensesSection';
 import { DepositsSection } from './ops/DepositsSection';
 import { ChecklistSection } from './ops/ChecklistSection';
 import { BlacklistSection } from './ops/BlacklistSection';
+import { ReservationsOpsSection } from './ops/ReservationsOpsSection';
 
-type OpsSubTab = 'zreport' | 'lowstock' | 'checklist' | 'deposits' | 'blacklist' | 'expenses';
+type OpsSubTab =
+  | 'zreport'
+  | 'arrivals'
+  | 'lowstock'
+  | 'checklist'
+  | 'deposits'
+  | 'blacklist'
+  | 'expenses';
 
 export const ManagerOpsSuiteTab: React.FC = () => {
   const [subTab, setSubTab] = useState<OpsSubTab>('zreport');
@@ -53,12 +61,17 @@ export const ManagerOpsSuiteTab: React.FC = () => {
   };
 
   const lowStockItems = menuItems.filter((i) => Number(i.stock_quantity ?? 50) <= 10);
+  const pendingTodayCount = reservations.filter((r) => {
+    const s = String(r.status || '').toLowerCase();
+    return r.date === todayStr && !s.includes('arrived') && !s.includes('no-show') && !s.includes('cancel');
+  }).length;
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap gap-2">
         {[
           { id: 'zreport', label: '📊 Z-Report Closeout' },
+          { id: 'arrivals', label: `🗓️ Arrivals / No-Shows (${pendingTodayCount})` },
           { id: 'lowstock', label: `⚠️ Low Stock (${lowStockItems.length})` },
           { id: 'expenses', label: '🧾 Expenses Log' },
           { id: 'deposits', label: '💰 VIP Deposits' },
@@ -92,6 +105,14 @@ export const ManagerOpsSuiteTab: React.FC = () => {
           orders={orders}
           reservations={reservations}
           expenses={expenses}
+        />
+      )}
+      {subTab === 'arrivals' && (
+        <ReservationsOpsSection
+          todayStr={todayStr}
+          reservations={reservations}
+          onRefresh={fetchAll}
+          onNotice={showNotice}
         />
       )}
       {subTab === 'lowstock' && (
