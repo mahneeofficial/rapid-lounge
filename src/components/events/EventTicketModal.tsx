@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { supabase } from '../../supabaseClient';
 import { resolveTillForZone } from '../../utils/tillConfig';
 
 export interface EventTicketTarget {
@@ -19,6 +18,7 @@ interface EventTicketModalProps {
   onTicketBooked?: () => void;
 }
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 const GUEST_PROFILE_STORAGE_KEY = 'rl_guest_profile_v1';
 
 const readGuestProfile = (): { name: string; phone: string } => {
@@ -55,6 +55,7 @@ export const EventTicketModal: React.FC<EventTicketModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [confirmedCode, setConfirmedCode] = useState<string | null>(null);
+  const [confirmedTotal, setConfirmedTotal] = useState<number>(unitPrice * qty);
   const [copied, setCopied] = useState(false);
 
   const totalAmount = unitPrice * qty;
@@ -72,7 +73,7 @@ export const EventTicketModal: React.FC<EventTicketModalProps> = ({
     const cleanPhone = phone.trim();
     const cleanReceipt = receiptCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
 
-    if (!cleanName || cleanPhone.length < 9) {
+    if (!cleanName || cleanPhone.replace(/\D/g, '').length < 9) {
       setError('Please enter your full name and valid phone number.');
       return;
     }
@@ -91,35 +92,28 @@ export const EventTicketModal: React.FC<EventTicketModalProps> = ({
       // Ignore storage errors
     }
 
-    const ticketCode = `RL-EVT-${Math.floor(100000 + Math.random() * 900000)}`;
-    const todayStr = new Date().toISOString().slice(0, 10);
-
     try {
-      const { error: insertErr } = await supabase.from('reservations').insert([
-        {
-          customer_name: cleanName,
+      const res = await fetch(`${API_BASE_URL}/api/events/book-ticket`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          eventId: event.id,
+          qty,
+          customerName: cleanName,
           phone: cleanPhone,
-          date: event.event_date && /^\d{4}-\d{2}-\d{2}$/.test(event.event_date) ? event.event_date : todayStr,
-          time: event.time_slot || '9:00 PM',
-          guests: `${qty} Event Ticket${qty > 1 ? 's' : ''}`,
-          unit_booked: `EVENT: ${event.title}`,
-          total_amount: totalAmount,
-          ticket_code: ticketCode,
-          payment_status:
-            unitPrice > 0
-              ? `Manual Till ${tillInfo.tillNumber} [${cleanReceipt}] — ${tillInfo.verifyInstruction}`
-              : 'Free Entry RSVP',
-          status: unitPrice > 0 ? 'Pending SMS Check' : 'Confirmed',
-        },
-      ]);
+          receiptCode: unitPrice > 0 ? cleanReceipt : '',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
 
-      if (insertErr) {
-        setError(insertErr.message || 'Could not save event ticket. Please try again.');
+      if (!res.ok || !data?.ticketCode) {
+        setError(data?.error || 'Could not save event ticket. Please try again.');
         setSubmitting(false);
         return;
       }
 
-      setConfirmedCode(ticketCode);
+      setConfirmedTotal(Number(data.totalAmount ?? totalAmount));
+      setConfirmedCode(String(data.ticketCode));
       if (onTicketBooked) onTicketBooked();
     } catch {
       setError('Network error while saving your ticket. Please try again.');
@@ -130,7 +124,7 @@ export const EventTicketModal: React.FC<EventTicketModalProps> = ({
 
   const receiptText = confirmedCode
     ? `${confirmedCode} — ${event.title} (${qty} Ticket${qty > 1 ? 's' : ''}). ` +
-      `Total: KES ${totalAmount.toLocaleString()}. Name: ${customerName.trim()}. ` +
+      `Total: KES ${confirmedTotal.toLocaleString()}. Name: ${customerName.trim()}. ` +
       `${unitPrice > 0 ? `Ref: ${receiptCode.toUpperCase()} (Till ${tillInfo.tillNumber} — awaiting gate SMS check).` : 'Free Entry Pass.'} ` +
       `Show this single-use QR at gate to receive wristband.`
     : '';

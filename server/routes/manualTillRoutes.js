@@ -157,4 +157,142 @@ router.post('/api/orders/manual-till', orderLimiter, smallJson, async (req, res)
   }
 });
 
+// 3. Event Ticket Booking (server-verified price, cap check, and duplicate SMS receipt lock)
+router.post('/api/events/book-ticket', orderLimiter, smallJson, async (req, res) => {
+  if (!ensureSupabase(res)) return;
+
+  const eventId = Number(req.body?.eventId);
+  const qty = Math.max(1, Math.min(10, Math.floor(Number(req.body?.qty || 1))));
+  const customerName = String(req.body?.customerName || '').trim().slice(0, 80);
+  const phone = String(req.body?.phone || '').trim().slice(0, 20);
+  const receiptCode = String(req.body?.receiptCode || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+
+  if (!Number.isFinite(eventId) || eventId <= 0) {
+    return res.status(400).json({ error: 'Valid event ID is required.' });
+  }
+  if (!customerName || phone.replace(/\D/g, '').length < 9) {
+    return res.status(400).json({ error: 'Please enter your full name and valid phone number.' });
+  }
+
+  let eventRow;
+  try {
+    const { data } = await axios.get(
+      `${SUPABASE_URL}/rest/v1/events?id=eq.${encodeURIComponent(eventId)}&select=id,title,event_date,time_slot,ticket_price,ticket_cap,tickets_sold&limit=1`,
+      { headers: sbHeaders(), timeout: 8000 }
+    );
+    eventRow = Array.isArray(data) ? data[0] : null;
+    if (!eventRow) return res.status(404).json({ error: 'Event not found.' });
+  } catch (err) {
+    console.error('Event Lookup Error:', err.response?.data || err.message);
+    return res.status(500).json({ error: 'Could not verify event details right now.' });
+  }
+
+  const unitPrice = Math.max(0, Math.round(Number(eventRow.ticket_price || 0)));
+  const cap = Math.max(0, Number(eventRow.ticket_cap || 0));
+  const sold = Math.max(0, Number(eventRow.tickets_sold || 0));
+
+  if (cap > 0 && sold + qty > cap) {
+    const left = Math.max(0, cap - sold);
+    return res.status(400).json({
+      error: left === 0 ? 'Sorry, this event is sold out.' : `Only ${left} ticket${left > 1 ? 's' : ''} remaining.`,
+    });
+  }
+
+  if (unitPrice > 0 && (receiptCode.length < 8 || receiptCode.length > 14)) {
+    return res.status(400).json({
+      error: `Pay via Till ${TILL_NUMBER} first, then enter your M-Pesa / Airtel SMS code (8–14 chars).`,
+    });
+  }
+
+  const totalAmount = unitPrice * qty;
+  const ticketCode = `RL-EVT-${Math.floor(100000 + Math.random() * 900000)}`;
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const eventDate =
+    eventRow.event_date && /^\d{4}-\d{2}-\d{2}$/.test(String(eventRow.event_date))
+      ? String(eventRow.event_date)
+      : todayStr;
+
+  if (unitPrice > 0) {
+    try {
+      await axios.post(
+        `${SUPABASE_URL}/rest/v1/used_mpesa_receipts`,
+        {
+          receipt_code: receiptCode,
+          ticket_code: ticketCode,
+          expected_amount: totalAmount,
+          source: 'event_ticket',
+          status: 'pending_verification',
+        },
+        { headers: sbHeaders(), timeout: 8000 }
+      );
+    } catch (err) {
+      if (err.response?.status === 409 || err.response?.data?.code === '23505') {
+        pushAuditLog({
+          event: 'DUPLICATE_EVENT_RECEIPT_BLOCKED',
+          eventId,
+          receiptCode,
+          ip: req.ip,
+          timestamp: new Date().toISOString(),
+        });
+        return res.status(409).json({
+          error: `Receipt code ${receiptCode} has ALREADY been used. Each receipt can only be redeemed once.`,
+        });
+      }
+      console.error('Event Receipt Lock Error:', err.response?.data || err.message);
+      return res.status(500).json({ error: 'Could not verify receipt uniqueness right now.' });
+    }
+  }
+
+  try {
+    await axios.post(
+      `${SUPABASE_URL}/rest/v1/reservations`,
+      {
+        customer_name: customerName,
+        phone,
+        date: eventDate,
+        time: String(eventRow.time_slot || '9:00 PM').slice(0, 20),
+        guests: `${qty} Event Ticket${qty > 1 ? 's' : ''}`,
+        unit_booked: `EVENT: ${String(eventRow.title || 'Event').slice(0, 120)}`,
+        total_amount: totalAmount,
+        ticket_code: ticketCode,
+        payment_status:
+          unitPrice > 0
+            ? `Manual Till ${TILL_NUMBER} [${receiptCode}] — Verify SMS & Amount`
+            : 'Free Entry RSVP',
+        status: unitPrice > 0 ? 'Pending SMS Check' : 'Confirmed',
+      },
+      { headers: sbHeaders(), timeout: 10000 }
+    );
+
+    if (cap > 0) {
+      await axios
+        .patch(
+          `${SUPABASE_URL}/rest/v1/events?id=eq.${encodeURIComponent(eventId)}`,
+          { tickets_sold: sold + qty },
+          { headers: sbHeaders(), timeout: 6000 }
+        )
+        .catch(() => {});
+    }
+
+    pushAuditLog({
+      event: 'EVENT_TICKET_BOOKED',
+      eventId,
+      eventTitle: eventRow.title,
+      ticketCode,
+      qty,
+      totalAmount,
+      receiptCode: unitPrice > 0 ? receiptCode : null,
+      timestamp: new Date().toISOString(),
+    });
+
+    res.json({ ok: true, ticketCode, totalAmount });
+  } catch (error) {
+    console.error('Event Ticket Booking Error:', error.response?.data || error.message);
+    res.status(500).json({ error: 'Could not save event ticket. Please try again.' });
+  }
+});
+
 export default router;
