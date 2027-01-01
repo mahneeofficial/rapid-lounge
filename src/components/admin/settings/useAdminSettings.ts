@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../../../supabaseClient';
 import { adminInsert, adminUpdate } from '../../../utils/adminApi';
 import {
@@ -40,11 +40,11 @@ const patchAdminProfile = async (payload: Record<string, unknown>) => {
 
 export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) => {
   const [displayName, setDisplayName] = useState(userProfile?.username || 'admin');
-  const [email, setEmail] = useState(userProfile?.email || 'manager@rapidlounge.co.ke');
-  const [phone, setPhone] = useState(userProfile?.phone || '0712345678');
+  const [email, setEmail] = useState(userProfile?.email || '');
+  const [phone, setPhone] = useState(userProfile?.phone || '');
   const [avatarUrl, setAvatarUrl] = useState(() => {
     try {
-      return localStorage.getItem(ADMIN_AVATAR_STORAGE_KEY) || userProfile?.avatar_url || '';
+      return userProfile?.avatar_url || localStorage.getItem(ADMIN_AVATAR_STORAGE_KEY) || '';
     } catch {
       return userProfile?.avatar_url || '';
     }
@@ -78,19 +78,48 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
 
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // Keep local state in sync whenever userProfile loads or updates
+  const flashMsg = (type: 'success' | 'error', text: string) => {
+    setMsg({ type, text });
+    setTimeout(() => setMsg(null), 4000);
+  };
+
+  const applyServerUser = useCallback((user: any) => {
+    if (!user) return;
+    if (user.username) setDisplayName(String(user.username));
+    if (typeof user.email === 'string') setEmail(user.email);
+    if (typeof user.phone === 'string') setPhone(user.phone);
+    if (typeof user.totp_enabled === 'boolean') {
+      setTotpEnabled(user.totp_enabled);
+    } else if (typeof user.totpEnabled === 'boolean') {
+      setTotpEnabled(user.totpEnabled);
+    }
+    if (typeof user.avatar_url === 'string') {
+      setAvatarUrl(user.avatar_url);
+      broadcastAvatar(user.avatar_url);
+    }
+  }, []);
+
+  const refreshProfileFromServer = useCallback(async (showFeedback = false) => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/admin/me`, { credentials: 'include' });
+      if (!res.ok) {
+        if (showFeedback) flashMsg('error', 'Could not refresh profile from server. Please log in again.');
+        return;
+      }
+      const data = await res.json().catch(() => null);
+      if (!data) return;
+      applyServerUser(data.user || data.admin || data);
+      if (showFeedback) flashMsg('success', 'Profile & 2FA synced from Supabase.');
+    } catch {
+      if (showFeedback) flashMsg('error', 'Server offline. Could not refresh profile.');
+    }
+  }, [applyServerUser]);
+
+  // Keep local state in sync whenever userProfile prop updates
   useEffect(() => {
     if (!userProfile) return;
-    if (userProfile.username) setDisplayName(userProfile.username);
-    if (userProfile.email) setEmail(userProfile.email);
-    if (userProfile.phone) setPhone(userProfile.phone);
-    if (typeof userProfile.totp_enabled === 'boolean') {
-      setTotpEnabled(userProfile.totp_enabled);
-    }
-    if (userProfile.avatar_url && !localStorage.getItem(ADMIN_AVATAR_STORAGE_KEY)) {
-      setAvatarUrl(userProfile.avatar_url);
-    }
-  }, [userProfile]);
+    applyServerUser(userProfile);
+  }, [userProfile, applyServerUser]);
 
   useEffect(() => {
     let active = true;
@@ -122,24 +151,7 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
       // Ignore parse errors
     }
 
-    // Fetch authoritative 2FA status directly from the server session
-    fetch(`${API_BASE_URL}/api/admin/me`, { credentials: 'include' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!active || !data) return;
-        const user = data.user || data.admin || data;
-        if (typeof user?.totp_enabled === 'boolean') {
-          setTotpEnabled(user.totp_enabled);
-        } else if (typeof user?.totpEnabled === 'boolean') {
-          setTotpEnabled(user.totpEnabled);
-        }
-        if (user?.email) setEmail(user.email);
-        if (user?.phone) setPhone(user.phone);
-        if (user?.username) setDisplayName(user.username);
-      })
-      .catch(() => {
-        // Ignore network error on mount
-      });
+    refreshProfileFromServer(false);
 
     supabase
       .from('lounge_status')
@@ -153,12 +165,7 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
     return () => {
       active = false;
     };
-  }, []);
-
-  const flashMsg = (type: 'success' | 'error', text: string) => {
-    setMsg({ type, text });
-    setTimeout(() => setMsg(null), 4000);
-  };
+  }, [refreshProfileFromServer]);
 
   const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -245,6 +252,7 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
           ? 'Settings saved, live vibe updated & password hashed securely!'
           : 'All profile, live vibe banner & operational settings saved!'
       );
+      await refreshProfileFromServer(false);
       onProfileUpdate();
     } catch (err: any) {
       flashMsg('error', err?.message || 'Live vibe & prefs saved, but server profile update failed.');
@@ -304,6 +312,7 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
         type: 'success',
         text: '2FA Authenticator is now ACTIVE on the server! Save your 8 backup recovery codes somewhere safe.',
       });
+      await refreshProfileFromServer(false);
       onProfileUpdate();
     } catch (err: any) {
       setTotpFeedback({ type: 'error', text: err?.message || 'Could not enable 2FA on the server.' });
@@ -318,6 +327,7 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
       setRecoveryCodes([]);
       setSetupStep('idle');
       setTotpFeedback({ type: 'success', text: 'Two-Factor Authentication disabled.' });
+      await refreshProfileFromServer(false);
       onProfileUpdate();
     } catch (err: any) {
       setTotpFeedback({ type: 'error', text: err?.message || 'Could not disable 2FA on the server.' });
@@ -412,6 +422,7 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
     setWhatsappSummary,
     msg,
     qrImageUrl,
+    refreshProfileFromServer,
     handleAvatarUpload,
     handleDeleteAvatar,
     handleSaveAllSettings,

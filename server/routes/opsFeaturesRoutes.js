@@ -21,7 +21,16 @@ const QR_SIGNING_SECRET =
   process.env.ADMIN_KEY ||
   'rapid-lounge-voi-qr-fallback-secret';
 
-const ALL_PUSH_ROLES = ['customer', 'admin', 'waiter', 'bartender', 'chef', 'cashier', 'housekeeping'];
+const ALL_PUSH_ROLES = [
+  'customer',
+  'admin',
+  'waiter',
+  'bartender',
+  'chef',
+  'cashier',
+  'housekeeping',
+  'bouncer',
+];
 const CALL_WAITER_COOLDOWN_MS = 45 * 1000;
 const callCooldownByTable = new Map();
 
@@ -56,6 +65,50 @@ function safeEqual(a, b) {
   } catch {
     return false;
   }
+}
+
+function classifyOrderPayment(order) {
+  const st = String(order?.status || '').toUpperCase();
+  if (
+    st.includes('NO-SHOW') ||
+    st.includes('CANCELLED') ||
+    st.includes('VOIDED') ||
+    st.includes('RELEASED')
+  ) {
+    return 'excluded';
+  }
+  if (
+    st.includes('VERIFY SMS') ||
+    st.includes('PENDING') ||
+    st.includes('AWAITING') ||
+    st.includes('UNVERIFIED')
+  ) {
+    return 'pending';
+  }
+
+  const method = String(order?.payment_method || '').toUpperCase();
+  const desc = String(order?.unit_booked || order?.items_description || '').toUpperCase();
+
+  if (method.includes('CARD') || method.includes('PDQ') || st.includes('CARD') || st.includes('PDQ')) {
+    return 'card';
+  }
+  if (method.includes('CASH') || st.includes('CASH') || desc.includes('[CASH:')) {
+    return 'cash';
+  }
+  if (
+    method.includes('MPESA') ||
+    method.includes('M-PESA') ||
+    st.includes('PAID') ||
+    st.includes('MPESA') ||
+    st.includes('M-PESA') ||
+    st.includes('DELIVERED') ||
+    st.includes('COMPLETED') ||
+    st.includes('DISPATCHED') ||
+    st.includes('ASSIGNED')
+  ) {
+    return 'mpesa';
+  }
+  return 'pending';
 }
 
 const fmtKes = (n) => `KES ${Number(n || 0).toLocaleString()}`;
@@ -115,29 +168,58 @@ export async function sendDailyZReportEmail(reportDate, overrideRecipient) {
 
   const dateStr = reportDate || new Date().toISOString().slice(0, 10);
   const [ordersRes, resvRes, expRes] = await Promise.all([
-    axios.get(`${SUPABASE_URL}/rest/v1/orders?select=total_amount,status,created_at&order=id.desc&limit=500`, { headers: sbHeaders(), timeout: 8000 }),
-    axios.get(`${SUPABASE_URL}/rest/v1/reservations?select=total_amount,status,date&order=id.desc&limit=300`, { headers: sbHeaders(), timeout: 8000 }),
-    axios.get(`${SUPABASE_URL}/rest/v1/expenses?expense_date=eq.${encodeURIComponent(dateStr)}&select=amount`, { headers: sbHeaders(), timeout: 8000 }),
+    axios.get(
+      `${SUPABASE_URL}/rest/v1/orders?select=total_amount,status,payment_method,unit_booked,created_at&order=id.desc&limit=500`,
+      { headers: sbHeaders(), timeout: 8000 }
+    ),
+    axios.get(
+      `${SUPABASE_URL}/rest/v1/reservations?select=total_amount,status,payment_status,date&order=id.desc&limit=300`,
+      { headers: sbHeaders(), timeout: 8000 }
+    ),
+    axios.get(
+      `${SUPABASE_URL}/rest/v1/expenses?expense_date=eq.${encodeURIComponent(dateStr)}&select=amount`,
+      { headers: sbHeaders(), timeout: 8000 }
+    ),
   ]);
 
-  const orders = (Array.isArray(ordersRes.data) ? ordersRes.data : []).filter((o) => !o.created_at || String(o.created_at).slice(0, 10) === dateStr);
-  const reservations = (Array.isArray(resvRes.data) ? resvRes.data : []).filter((r) => r.status !== 'Cancelled' && (!r.date || String(r.date).slice(0, 10) === dateStr));
+  const orders = (Array.isArray(ordersRes.data) ? ordersRes.data : []).filter(
+    (o) => !o.created_at || String(o.created_at).slice(0, 10) === dateStr
+  );
+  const reservations = (Array.isArray(resvRes.data) ? resvRes.data : []).filter(
+    (r) => !r.date || String(r.date).slice(0, 10) === dateStr
+  );
   const expenses = Array.isArray(expRes.data) ? expRes.data : [];
 
   let mpesaOrders = 0;
   let cashOrders = 0;
+  let cardOrders = 0;
   let pendingOrders = 0;
   for (const o of orders) {
     const amt = Number(o.total_amount || 0);
-    const st = String(o.status || '').toUpperCase();
-    if (st.includes('CASH')) cashOrders += amt;
-    else if (st.includes('PAID')) mpesaOrders += amt;
-    else pendingOrders += amt;
+    const bucket = classifyOrderPayment(o);
+    if (bucket === 'cash') cashOrders += amt;
+    else if (bucket === 'card') cardOrders += amt;
+    else if (bucket === 'mpesa') mpesaOrders += amt;
+    else if (bucket === 'pending') pendingOrders += amt;
   }
 
-  const bookingRev = reservations.reduce((s, r) => s + Number(r.total_amount || 0), 0);
+  let bookingRev = 0;
+  for (const r of reservations) {
+    const st = String(r.status || '').toUpperCase();
+    const paySt = String(r.payment_status || '').toUpperCase();
+    if (st.includes('CANCEL') || st.includes('NO-SHOW') || st.includes('RELEASED') || st.includes('VOID')) {
+      continue;
+    }
+    const amt = Number(r.total_amount || 0);
+    if (st.includes('PENDING') || paySt.includes('VERIFY SMS') || paySt.includes('UNVERIFIED')) {
+      pendingOrders += amt;
+    } else {
+      bookingRev += amt;
+    }
+  }
+
   const totalExpenses = expenses.reduce((s, e) => s + Number(e.amount || 0), 0);
-  const grossRevenue = mpesaOrders + cashOrders + bookingRev;
+  const grossRevenue = mpesaOrders + cashOrders + cardOrders + bookingRev;
   const netProfit = grossRevenue - totalExpenses;
 
   const html = `
@@ -147,12 +229,13 @@ export async function sendDailyZReportEmail(reportDate, overrideRecipient) {
       <table style="width:100%;border-collapse:collapse;font-size:14px;">
         <tr><td style="padding:8px 0;border-bottom:1px solid #27272a;">M-Pesa Bar Orders</td><td style="text-align:right;color:#34d399;font-weight:bold;">${fmtKes(mpesaOrders)}</td></tr>
         <tr><td style="padding:8px 0;border-bottom:1px solid #27272a;">Cash Bar Orders</td><td style="text-align:right;color:#fbbf24;font-weight:bold;">${fmtKes(cashOrders)}</td></tr>
-        <tr><td style="padding:8px 0;border-bottom:1px solid #27272a;">VIP &amp; Room Bookings</td><td style="text-align:right;font-weight:bold;">${fmtKes(bookingRev)}</td></tr>
-        <tr><td style="padding:8px 0;border-bottom:1px solid #27272a;">Pending / Unpaid</td><td style="text-align:right;color:#f87171;">${fmtKes(pendingOrders)}</td></tr>
+        <tr><td style="padding:8px 0;border-bottom:1px solid #27272a;">Card (PDQ) Orders</td><td style="text-align:right;color:#38bdf8;font-weight:bold;">${fmtKes(cardOrders)}</td></tr>
+        <tr><td style="padding:8px 0;border-bottom:1px solid #27272a;">Confirmed Bookings</td><td style="text-align:right;font-weight:bold;">${fmtKes(bookingRev)}</td></tr>
+        <tr><td style="padding:8px 0;border-bottom:1px solid #27272a;">Pending / Unverified</td><td style="text-align:right;color:#f87171;">${fmtKes(pendingOrders)}</td></tr>
         <tr><td style="padding:8px 0;border-bottom:1px solid #27272a;">Expenses (${dateStr})</td><td style="text-align:right;color:#f87171;">- ${fmtKes(totalExpenses)}</td></tr>
         <tr><td style="padding:12px 0;font-size:16px;font-weight:bold;color:#f59e0b;">Estimated Net Profit</td><td style="text-align:right;font-size:16px;font-weight:bold;color:#f59e0b;">${fmtKes(netProfit)}</td></tr>
       </table>
-      <p style="margin:18px 0 0;font-size:11px;color:#71717a;">Gross Revenue: ${fmtKes(grossRevenue)} • Sent automatically by ${BRAND_NAME}</p>
+      <p style="margin:18px 0 0;font-size:11px;color:#71717a;">Gross Confirmed Revenue: ${fmtKes(grossRevenue)} • Sent automatically by ${BRAND_NAME}</p>
     </div>
   `;
 
