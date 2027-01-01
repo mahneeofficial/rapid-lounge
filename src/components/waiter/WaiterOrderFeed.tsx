@@ -17,6 +17,7 @@ interface WaiterOrderFeedProps {
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 const OVERDUE_MINUTES = 10;
+const MAX_ACTIVE_CLAIMS = 1;
 
 const isOverdueActiveOrder = (order: any): boolean => {
   const status = String(order?.status || '');
@@ -76,6 +77,17 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
     }
   };
 
+  const myActiveOrders = orders.filter(
+    (o) =>
+      o.claimed_by === session.username &&
+      !isDeliveredStatus(String(o.status || '')) &&
+      !isNoShowOrder(String(o.status || ''))
+  );
+  const myCompletedOrders = orders.filter(
+    (o) => o.claimed_by === session.username && isDeliveredStatus(String(o.status || ''))
+  );
+  const overdueOrders = orders.filter(isOverdueActiveOrder);
+
   const handleClaimOrder = async (order: any) => {
     if (order.claimed_by && order.claimed_by !== session.username) {
       alert(`Order already assigned to ${order.claimed_by}`);
@@ -83,6 +95,14 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
     }
     if (!isOnline) {
       alert('You are currently offline. Reconnect to claim orders.');
+      return;
+    }
+    if (!order.claimed_by && myActiveOrders.length >= MAX_ACTIVE_CLAIMS) {
+      const currentCode = myActiveOrders[0]?.ticket_code || 'your current order';
+      setActionError(
+        `Finish delivering ${currentCode} first before claiming another order (max ${MAX_ACTIVE_CLAIMS} active at a time).`
+      );
+      setViewMode('mine');
       return;
     }
 
@@ -141,17 +161,6 @@ export const WaiterOrderFeed: React.FC<WaiterOrderFeedProps> = ({
       onRefresh();
     }
   };
-
-  const myActiveOrders = orders.filter(
-    (o) =>
-      o.claimed_by === session.username &&
-      !isDeliveredStatus(String(o.status || '')) &&
-      !isNoShowOrder(String(o.status || ''))
-  );
-  const myCompletedOrders = orders.filter(
-    (o) => o.claimed_by === session.username && isDeliveredStatus(String(o.status || ''))
-  );
-  const overdueOrders = orders.filter(isOverdueActiveOrder);
 
   const myCashCollected = myCompletedOrders
     .filter((o) => getPaymentKind(o) === 'cash')

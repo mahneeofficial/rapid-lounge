@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAppLanguage } from '../../utils/i18n';
 
 export interface EventDetailsItem {
@@ -23,6 +23,19 @@ interface EventDetailsModalProps {
   onReserveTable: (event: EventDetailsItem) => void;
 }
 
+const SAVED_EVENTS_KEY = 'rl_saved_events_v1';
+
+const readSavedEventIds = (): number[] => {
+  try {
+    const raw = localStorage.getItem(SAVED_EVENTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'number') : [];
+  } catch {
+    return [];
+  }
+};
+
 export const EventDetailsModal: React.FC<EventDetailsModalProps> = ({
   event,
   onClose,
@@ -30,6 +43,9 @@ export const EventDetailsModal: React.FC<EventDetailsModalProps> = ({
   onReserveTable,
 }) => {
   const { t } = useAppLanguage();
+  const [isSaved, setIsSaved] = useState(false);
+  const [copied, setCopied] = useState(false);
+
   const price = Number(event.ticket_price || 0);
   const cap = Number(event.ticket_cap || 0);
   const sold = Number(event.tickets_sold || 0);
@@ -37,8 +53,25 @@ export const EventDetailsModal: React.FC<EventDetailsModalProps> = ({
   const isSoldOut = cap > 0 && left === 0;
   const hasFlyer = Boolean(event.image_url && event.image_url.trim().length > 0);
 
-  const handleShareWhatsApp = () => {
-    const shareText = [
+  useEffect(() => {
+    setIsSaved(readSavedEventIds().includes(event.id));
+  }, [event.id]);
+
+  const toggleSaveEvent = () => {
+    const current = readSavedEventIds();
+    const next = current.includes(event.id)
+      ? current.filter((id) => id !== event.id)
+      : [...current, event.id];
+    try {
+      localStorage.setItem(SAVED_EVENTS_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage errors
+    }
+    setIsSaved(next.includes(event.id));
+  };
+
+  const buildShareText = () =>
+    [
       `🎉 *${event.title}* at Rapid Lounge Voi!`,
       event.event_date ? `📅 ${event.event_date}${event.time_slot ? ` • ${event.time_slot}` : ''}` : '',
       event.dj ? `🎧 DJ: ${event.dj}` : '',
@@ -48,7 +81,27 @@ export const EventDetailsModal: React.FC<EventDetailsModalProps> = ({
       .filter(Boolean)
       .join('\n');
 
-    window.open(`https://wa.me/?text=${encodeURIComponent(shareText)}`, '_blank', 'noopener,noreferrer');
+  const handleShareWhatsApp = () => {
+    window.open(`https://wa.me/?text=${encodeURIComponent(buildShareText())}`, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleNativeShareOrCopy = async () => {
+    const text = buildShareText();
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: `${event.title} — Rapid Lounge Voi`, text, url: window.location.origin });
+        return;
+      } catch {
+        // User cancelled or share unsupported; fall back to copy
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Ignore clipboard failures
+    }
   };
 
   return (
@@ -70,14 +123,28 @@ export const EventDetailsModal: React.FC<EventDetailsModalProps> = ({
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close event details"
-            className="absolute top-3.5 right-3.5 w-9 h-9 rounded-full bg-zinc-950/85 hover:bg-zinc-800 border border-zinc-700 text-white text-sm font-bold flex items-center justify-center"
-          >
-            ✕
-          </button>
+          <div className="absolute top-3.5 right-3.5 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleSaveEvent}
+              aria-label={isSaved ? 'Remove saved event' : 'Save event'}
+              className={`w-9 h-9 rounded-full border text-sm flex items-center justify-center transition ${
+                isSaved
+                  ? 'bg-amber-500 border-amber-400 text-black font-bold'
+                  : 'bg-zinc-950/85 hover:bg-zinc-800 border-zinc-700 text-white'
+              }`}
+            >
+              {isSaved ? '★' : '☆'}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close event details"
+              className="w-9 h-9 rounded-full bg-zinc-950/85 hover:bg-zinc-800 border border-zinc-700 text-white text-sm font-bold flex items-center justify-center"
+            >
+              ✕
+            </button>
+          </div>
 
           {event.tag && (
             <span className="absolute top-3.5 left-3.5 bg-zinc-950/85 border border-amber-500/50 text-amber-400 text-[10px] font-black px-3 py-1 rounded-full uppercase tracking-wider">
@@ -149,13 +216,22 @@ export const EventDetailsModal: React.FC<EventDetailsModalProps> = ({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={handleShareWhatsApp}
-            className="w-full py-2.5 rounded-xl text-xs font-bold bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 transition"
-          >
-            Share Event on WhatsApp
-          </button>
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={handleShareWhatsApp}
+              className="w-full py-2.5 rounded-xl text-xs font-bold bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 transition"
+            >
+              Share on WhatsApp
+            </button>
+            <button
+              type="button"
+              onClick={handleNativeShareOrCopy}
+              className="w-full py-2.5 rounded-xl text-xs font-bold bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 transition"
+            >
+              {copied ? '✓ Copied Details' : 'Share / Copy Link'}
+            </button>
+          </div>
         </div>
       </div>
     </div>
