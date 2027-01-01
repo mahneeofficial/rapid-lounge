@@ -18,6 +18,7 @@ interface SecuritySectionProps {
   onCancelSetup: () => void;
   onDisable2fa: () => void;
   onCopyRecoveryCodes: () => void;
+  onRefreshProfile?: () => void;
 }
 
 const generateStrongPassword = (length = 20): string => {
@@ -67,6 +68,7 @@ export const SecuritySection: React.FC<SecuritySectionProps> = ({
   onCancelSetup,
   onDisable2fa,
   onCopyRecoveryCodes,
+  onRefreshProfile,
 }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [copiedPw, setCopiedPw] = useState(false);
@@ -108,15 +110,27 @@ export const SecuritySection: React.FC<SecuritySectionProps> = ({
             Protect logins with Google Authenticator, Authy, or Microsoft Authenticator.
           </p>
         </div>
-        <span
-          className={`text-[9px] sm:text-[10px] font-mono font-bold px-2 sm:px-3 py-0.5 sm:py-1 rounded-full border shrink-0 ${
-            totpEnabled
-              ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
-              : 'bg-zinc-900 text-zinc-400 border-zinc-700'
-          }`}
-        >
-          {totpEnabled ? 'ON' : 'OFF'}
-        </span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {onRefreshProfile && (
+            <button
+              type="button"
+              onClick={onRefreshProfile}
+              className="text-[9px] sm:text-[10px] font-mono font-bold px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 transition"
+              title="Re-fetch profile and 2FA status from Supabase"
+            >
+              ↻ Sync
+            </button>
+          )}
+          <span
+            className={`text-[9px] sm:text-[10px] font-mono font-bold px-2 sm:px-3 py-0.5 sm:py-1 rounded-full border ${
+              totpEnabled
+                ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
+                : 'bg-zinc-900 text-zinc-400 border-zinc-700'
+            }`}
+          >
+            {totpEnabled ? 'ON' : 'OFF'}
+          </span>
+        </div>
       </div>
 
       {totpFeedback && (
