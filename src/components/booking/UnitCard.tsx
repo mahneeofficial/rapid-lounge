@@ -1,5 +1,6 @@
 import React from 'react';
 import { VENUE_WHATSAPP } from './types';
+import { useAppLanguage } from '../../utils/i18n';
 
 interface UnitCardProps {
   unit: any;
@@ -16,6 +17,7 @@ export const UnitCard: React.FC<UnitCardProps> = ({
   onSelect,
   onBookRoom,
 }) => {
+  const { t } = useAppLanguage();
   const isFull = unit.is_full;
   const isRoom = unit.category === 'room';
   const whatsappMsg = encodeURIComponent(
@@ -58,7 +60,7 @@ export const UnitCard: React.FC<UnitCardProps> = ({
         )}
 
         <span className="absolute top-3 right-3 text-[10px] px-2.5 py-1 rounded-full font-bold uppercase font-mono tracking-wider bg-black/75 text-amber-400 border border-amber-500/30">
-          {isRoom ? 'Overnight Stay' : 'VIP Table'}
+          {isRoom ? t('overnightRooms', 'Overnight Stay') : 'VIP Table'}
         </span>
       </div>
 
@@ -114,7 +116,7 @@ export const UnitCard: React.FC<UnitCardProps> = ({
               }}
               className="flex-1 bg-amber-500 hover:bg-amber-600 text-black font-bold py-3 px-4 rounded-xl text-xs transition"
             >
-              📅 View &amp; Book Stay
+              📅 {t('bookStay', 'View & Book Stay')}
             </button>
           ) : (
             <button
@@ -122,7 +124,11 @@ export const UnitCard: React.FC<UnitCardProps> = ({
               disabled={isFull}
               className="flex-1 bg-amber-500 hover:bg-amber-600 disabled:bg-zinc-800 disabled:text-zinc-500 text-black font-bold py-3 px-4 rounded-xl text-xs transition"
             >
-              {isFull ? 'Fully Booked' : isSelected ? '✓ Selected' : 'Select Table'}
+              {isFull
+                ? t('fullyBooked', 'Fully Booked')
+                : isSelected
+                ? `✓ ${t('selected', 'Selected')}`
+                : t('selectTable', 'Select Table')}
             </button>
           )}
 

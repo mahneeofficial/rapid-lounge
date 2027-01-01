@@ -9,6 +9,7 @@ import { RoomStayModal } from './booking/RoomStayModal';
 import { useBookingData } from './booking/useBookingData';
 import { useMpesaBooking } from './booking/useMpesaBooking';
 import { BOOKING_ZONES } from './booking/types';
+import { useAppLanguage } from '../utils/i18n';
 import type { CartItem } from './menu/types';
 
 interface VipBookingProps {
@@ -34,6 +35,7 @@ const readGuestProfile = (): { name: string; phone: string } => {
 };
 
 export const VipBooking: React.FC<VipBookingProps> = () => {
+  const { t } = useAppLanguage();
   const todayStr = new Date().toISOString().slice(0, 10);
   const tomorrowStr = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
   const initialProfile = readGuestProfile();
@@ -163,13 +165,16 @@ export const VipBooking: React.FC<VipBookingProps> = () => {
     <div className="py-8 space-y-8 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
       <div className="text-center space-y-2">
         <span className="text-[10px] text-amber-400 font-mono font-bold tracking-widest uppercase">
-          Executive Suites &amp; VIP Tables
+          {t('vipTagline', 'Executive Suites & VIP Tables')}
         </span>
         <h2 className="text-3xl font-serif font-black text-white">
-          VIP BOOTH, TABLE &amp; ROOM RESERVATIONS
+          {t('vipHeading', 'VIP BOOTH, TABLE & ROOM RESERVATIONS')}
         </h2>
         <p className="text-xs text-zinc-400 max-w-xl mx-auto">
-          Explore real venue photos, check overnight stay availability, and book VIP booths with live M-Pesa Till verification.
+          {t(
+            'vipSubtitle',
+            'Explore real venue photos, check overnight stay availability, and book VIP booths with live M-Pesa Till verification.'
+          )}
         </p>
       </div>
 
@@ -199,12 +204,12 @@ export const VipBooking: React.FC<VipBookingProps> = () => {
         <div className="lg:col-span-2 space-y-4">
           {loading ? (
             <p className="text-xs text-zinc-500 font-mono text-center py-12">
-              Loading inventory from Supabase...
+              {t('loadingInventory', 'Loading inventory from Supabase...')}
             </p>
           ) : filteredUnits.length === 0 ? (
             <div className="p-12 bg-zinc-950/80 border border-zinc-800 rounded-3xl text-center">
               <p className="text-xs text-zinc-400 font-bold">
-                No rooms or tables match your filter.
+                {t('noUnitsMatch', 'No rooms or tables match your filter.')}
               </p>
             </div>
           ) : (

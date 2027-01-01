@@ -1,4 +1,6 @@
 import React from 'react';
+import { useAppLanguage } from '../../utils/i18n';
+import { resolveTillForZone } from '../../utils/tillConfig';
 
 interface BookingCheckoutFormProps {
   selectedUnit: any | null;
@@ -33,12 +35,14 @@ export const BookingCheckoutForm: React.FC<BookingCheckoutFormProps> = ({
   totalPayable,
   onSubmit,
 }) => {
+  const { t } = useAppLanguage();
   const isToday = bookingDate === todayStr;
+  const tillInfo = resolveTillForZone(selectedUnit?.zone || selectedUnit?.name);
 
   return (
     <div className="bg-zinc-900 border border-zinc-800 p-6 rounded-3xl space-y-5 shadow-xl h-fit sticky top-24">
       <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider">
-        2. Reservation &amp; Details
+        2. {t('reservationPayment', 'Reservation & Details')}
       </h4>
 
       {selectedUnit ? (
@@ -54,14 +58,14 @@ export const BookingCheckoutForm: React.FC<BookingCheckoutFormProps> = ({
         </div>
       ) : (
         <div className="p-4 bg-zinc-950 border border-zinc-800 rounded-xl text-center text-xs text-zinc-500">
-          Select a table section or overnight room on the left to begin.
+          {t('selectToBegin', 'Select a table section or overnight room on the left to begin.')}
         </div>
       )}
 
       <form onSubmit={onSubmit} className="space-y-3 text-xs">
         <div>
           <label className="text-zinc-400 font-medium block mb-1">
-            Reservation Date (Today or Future):
+            {t('reservationDate', 'Reservation Date (Today or Future):')}
           </label>
           <input
             type="date"
@@ -123,7 +127,9 @@ export const BookingCheckoutForm: React.FC<BookingCheckoutFormProps> = ({
         )}
 
         <div>
-          <label className="text-zinc-400 font-medium block mb-1">Full Name:</label>
+          <label className="text-zinc-400 font-medium block mb-1">
+            {t('fullName', 'Full Name')}:
+          </label>
           <input
             type="text"
             placeholder="e.g. Brian Kimani"
@@ -134,7 +140,9 @@ export const BookingCheckoutForm: React.FC<BookingCheckoutFormProps> = ({
         </div>
 
         <div>
-          <label className="text-zinc-400 font-medium block mb-1">M-Pesa Phone Number:</label>
+          <label className="text-zinc-400 font-medium block mb-1">
+            {t('mpesaPhone', 'M-Pesa Phone Number')}:
+          </label>
           <input
             type="tel"
             placeholder="0712345678"
@@ -160,7 +168,7 @@ export const BookingCheckoutForm: React.FC<BookingCheckoutFormProps> = ({
             Next Step — Choose Payment Option:
           </p>
           <p>
-            M-Pesa STK Push (own or friend&apos;s number) • Split Bill • 50% Deposit • Promo Code • Tip • Manual Till 1815773 (incl. Airtel Money)
+            M-Pesa STK Push (own or friend&apos;s number) • Split Bill • 50% Deposit • Promo Code • Tip • Manual Till {tillInfo.tillNumber} (incl. Airtel Money)
           </p>
         </div>
 
@@ -169,7 +177,7 @@ export const BookingCheckoutForm: React.FC<BookingCheckoutFormProps> = ({
         </p>
 
         <div className="pt-3 border-t border-zinc-800 flex justify-between items-center text-sm font-bold">
-          <span className="text-zinc-400">Total Payable:</span>
+          <span className="text-zinc-400">{t('totalPayable', 'Total Payable')}:</span>
           <span className="text-amber-400 font-mono text-base">
             KES {totalPayable.toLocaleString()}
           </span>

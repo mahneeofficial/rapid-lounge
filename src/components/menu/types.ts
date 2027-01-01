@@ -36,6 +36,11 @@ export const CURRENCY_RATES: Record<AppCurrency, { rate: number; symbol: string 
 
 export const MENU_CATEGORIES = [
   'All',
+  'Starters',
+  'Breakfast',
+  'Snacks',
+  'Main Courses',
+  'Accompaniments',
   'Whiskey & Spirit',
   'Beers & Ciders',
   'Cocktails',
