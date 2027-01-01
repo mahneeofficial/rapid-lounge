@@ -1,4 +1,5 @@
 import express from 'express';
+import crypto from 'crypto';
 import axios from 'axios';
 import { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, TILL_NUMBER, sbHeaders } from '../config.js';
 import { callbackResults, setCallbackResult, pushAuditLog, orderLimiter } from '../store.js';
@@ -8,7 +9,7 @@ import { sendPushNotifications } from './pushRoutes.js';
 const router = express.Router();
 const smallJson = express.json({ limit: '100kb' });
 
-const CASH_COOLDOWN_MS = 2 * 60 * 1000; // 2 minutes between cash orders per phone/IP
+const CASH_COOLDOWN_MS = 2 * 60 * 1000;
 const MAX_ACTIVE_CASH_ORDERS_PER_PHONE = 2;
 const MAX_NOSHOWS_24H = 2;
 const cashCooldownByPhone = new Map();
@@ -20,7 +21,6 @@ function notifyStaffRoles(roles, payload) {
   });
 }
 
-// Prune expired cooldown entries periodically
 setInterval(() => {
   const now = Date.now();
   for (const [k, exp] of cashCooldownByPhone.entries()) {
@@ -42,17 +42,39 @@ function getClientIp(req) {
   return String(req.ip || req.socket?.remoteAddress || 'unknown').replace(/^::ffff:/i, '').trim();
 }
 
+async function buildVerifiedItemsDescription(cartItems, fallbackText = '') {
+  if (!Array.isArray(cartItems) || cartItems.length === 0) {
+    return String(fallbackText || 'Bar Order').trim().replace(/[[\]]/g, '').slice(0, 400);
+  }
+  try {
+    const { data } = await axios.get(
+      `${SUPABASE_URL}/rest/v1/menu_items?select=id,name&limit=500`,
+      { headers: sbHeaders(), timeout: 8000 }
+    );
+    const catalog = Array.isArray(data) ? data : [];
+    const byId = new Map(catalog.map((m) => [String(m.id), String(m.name || 'Item').trim()]));
+    const parts = [];
+    for (const item of cartItems) {
+      const qty = Math.max(1, Math.min(100, Math.floor(Number(item?.qty || 1))));
+      const realName = byId.get(String(item?.id));
+      if (realName) parts.push(`${qty}x ${realName}`);
+    }
+    if (parts.length > 0) return parts.join(', ').slice(0, 400);
+  } catch {
+    // Fall back to sanitized text if catalog lookup temporarily fails
+  }
+  return String(fallbackText || 'Bar Order').trim().replace(/[[\]]/g, '').slice(0, 400);
+}
+
 async function checkCashAbuseRules(normalizedPhone, ip) {
   const now = Date.now();
   const phoneWait = (cashCooldownByPhone.get(normalizedPhone) || 0) - now;
   if (phoneWait > 0) {
-    const secs = Math.ceil(phoneWait / 1000);
-    return { blocked: true, status: 429, error: `Please wait ${secs}s before placing another cash order.` };
+    return { blocked: true, status: 429, error: `Please wait ${Math.ceil(phoneWait / 1000)}s before placing another cash order.` };
   }
   const ipWait = (cashCooldownByIp.get(ip) || 0) - now;
   if (ipWait > 0) {
-    const secs = Math.ceil(ipWait / 1000);
-    return { blocked: true, status: 429, error: `Too many cash orders from this connection. Try again in ${secs}s.` };
+    return { blocked: true, status: 429, error: `Too many cash orders from this connection. Try again in ${Math.ceil(ipWait / 1000)}s.` };
   }
 
   const last9 = normalizedPhone.slice(-9);
@@ -142,8 +164,7 @@ router.post('/api/orders/cash', orderLimiter, smallJson, async (req, res) => {
   const customerName = String(req.body?.customerName || '').trim().slice(0, 80);
   const phone = String(req.body?.phone || '').trim().slice(0, 20);
   const tableNumber = String(req.body?.tableNumber || '').trim().slice(0, 60);
-  const itemsDescription = String(req.body?.itemsDescription || '').trim().slice(0, 400);
-  const ticketCode = String(req.body?.ticketCode || `RL-BAR-${Math.floor(10000 + Math.random() * 90000)}`).slice(0, 30);
+  const ticketCode = `RL-BAR-${crypto.randomInt(10000, 100000)}`;
 
   if (!customerName || !phone || !tableNumber) {
     return res.status(400).json({ error: 'Customer name, phone, and table are required.' });
@@ -169,12 +190,14 @@ router.post('/api/orders/cash', orderLimiter, smallJson, async (req, res) => {
     }
 
     const verifiedTotal = await resolveVerifiedAmount({ cartItems: req.body?.cartItems });
+    const verifiedDesc = await buildVerifiedItemsDescription(req.body?.cartItems, req.body?.itemsDescription);
+
     const { data } = await axios.post(
       `${SUPABASE_URL}/rest/v1/orders`,
       {
         customer_name: customerName,
         phone,
-        unit_booked: `${tableNumber} [${itemsDescription}]`,
+        unit_booked: `${tableNumber} [${verifiedDesc}]`,
         total_amount: verifiedTotal,
         ticket_code: ticketCode,
         status: 'CASH ON DELIVERY - Awaiting Bartender',
@@ -213,9 +236,9 @@ router.post('/api/orders/confirm', orderLimiter, smallJson, async (req, res) => 
   const customerName = String(req.body?.customerName || '').trim().slice(0, 80);
   const phone = String(req.body?.phone || '').trim().slice(0, 20);
   const tableNumber = String(req.body?.tableNumber || '').trim().slice(0, 60);
-  const itemsDescription = String(req.body?.itemsDescription || '').trim().slice(0, 400);
-  const ticketCode = String(req.body?.ticketCode || `RL-BAR-${Math.floor(10000 + Math.random() * 90000)}`).slice(0, 30);
+  const ticketCode = `RL-BAR-${crypto.randomInt(10000, 100000)}`;
   const receipt = payment.receiptNumber ? `[${payment.receiptNumber}] ` : '';
+  const verifiedDesc = await buildVerifiedItemsDescription(req.body?.cartItems, req.body?.itemsDescription);
 
   try {
     await axios.post(
@@ -223,7 +246,7 @@ router.post('/api/orders/confirm', orderLimiter, smallJson, async (req, res) => 
       {
         customer_name: customerName,
         phone,
-        unit_booked: `${tableNumber} [${itemsDescription}]`,
+        unit_booked: `${tableNumber} [${verifiedDesc}]`,
         total_amount: payment.expectedAmount,
         ticket_code: ticketCode,
         status: `PAID (M-Pesa) ${receipt}Awaiting Bartender`,
@@ -257,7 +280,7 @@ router.post('/api/reservations/confirm', orderLimiter, smallJson, async (req, re
     return res.json({ ok: true, ticketCode: payment.ticketCode, duplicate: true });
   }
 
-  const ticketCode = `RL-VIP-${Math.floor(100000 + Math.random() * 900000)}`;
+  const ticketCode = `RL-VIP-${crypto.randomInt(100000, 1000000)}`;
   const receipt = payment.receiptNumber ? `[${payment.receiptNumber}]` : '';
   const b = req.body || {};
   const customerName = String(b.customerName || '').trim().slice(0, 80);
