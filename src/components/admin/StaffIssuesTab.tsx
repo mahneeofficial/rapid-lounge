@@ -21,6 +21,7 @@ const ROLE_LABELS: Record<string, string> = {
   chef: 'Kitchen Manager',
   cashier: 'Cashier',
   housekeeping: 'Room Checker',
+  bouncer: 'Bouncer / Gate',
   customer: 'Guest',
   guest: 'Guest',
 };
@@ -165,7 +166,7 @@ export const StaffIssuesTab: React.FC = () => {
     staff: {
       eyebrow: 'Internal Staff Reports',
       title: 'STAFF ISSUES & REPORTS',
-      subtitle: 'Issues submitted from Waiter, Bartender, Kitchen Manager, Cashier, and Room Checker portals.',
+      subtitle: 'Issues submitted from Waiter, Bartender, Kitchen Manager, Cashier, Room Checker, and Bouncer portals.',
     },
     calls: {
       eyebrow: 'Live Floor Queue',
@@ -244,6 +245,7 @@ export const StaffIssuesTab: React.FC = () => {
               <option value="chef">Kitchen Manager</option>
               <option value="cashier">Cashier</option>
               <option value="housekeeping">Room Checker</option>
+              <option value="bouncer">Bouncer / Gate</option>
             </select>
           )}
 
