@@ -3,31 +3,27 @@ import { supabase } from '../supabaseClient';
 import { useAppLanguage } from '../utils/i18n';
 import { DjRequestWidget } from './menu/DjRequestWidget';
 import { EventTicketModal, type EventTicketTarget } from './events/EventTicketModal';
-
-interface EventItem {
-  id: number;
-  title: string;
-  dj: string;
-  event_date: string;
-  time_slot: string;
-  tag: string;
-  description: string;
-  image_url: string;
-  ticket_price?: number;
-  ticket_cap?: number;
-  tickets_sold?: number;
-}
+import { EventDetailsModal, type EventDetailsItem } from './events/EventDetailsModal';
 
 interface EventsSectionProps {
   setActiveTab: (tab: 'home' | 'menu' | 'events' | 'vip') => void;
   onSelectEvent?: (event: { title: string; date: string; timeSlot: string }) => void;
 }
 
+const MAX_LIVE_EVENTS = 6;
+
+const isEventStillLive = (evt: EventDetailsItem): boolean => {
+  if (!evt.ends_at) return true;
+  const endTime = new Date(evt.ends_at).getTime();
+  return Number.isNaN(endTime) || endTime > Date.now();
+};
+
 export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSelectEvent }) => {
   const { t } = useAppLanguage();
-  const [events, setEvents] = useState<EventItem[]>([]);
+  const [events, setEvents] = useState<EventDetailsItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [ticketEvent, setTicketEvent] = useState<EventTicketTarget | null>(null);
+  const [detailsEvent, setDetailsEvent] = useState<EventDetailsItem | null>(null);
 
   useEffect(() => {
     fetchEvents();
@@ -41,12 +37,15 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
       .eq('is_active', true);
 
     if (!error && data) {
-      setEvents(data as EventItem[]);
+      const liveEvents = (data as EventDetailsItem[])
+        .filter(isEventStillLive)
+        .slice(0, MAX_LIVE_EVENTS);
+      setEvents(liveEvents);
     }
     setLoading(false);
   };
 
-  const handleEventBooking = (event: EventItem) => {
+  const handleEventBooking = (event: EventDetailsItem) => {
     if (onSelectEvent) {
       onSelectEvent({
         title: event.title,
@@ -96,7 +95,15 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
                 key={evt.id}
                 className="bg-zinc-900/60 border border-zinc-800/90 rounded-3xl overflow-hidden shadow-2xl flex flex-col justify-between group hover:border-amber-500/50 transition"
               >
-                <div className="relative w-full h-56 sm:h-64 bg-zinc-950 border-b border-zinc-800/80 overflow-hidden flex items-center justify-center">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setDetailsEvent(evt)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') setDetailsEvent(evt);
+                  }}
+                  className="relative w-full h-56 sm:h-64 bg-zinc-950 border-b border-zinc-800/80 overflow-hidden flex items-center justify-center cursor-pointer"
+                >
                   {hasFlyer ? (
                     <img
                       src={evt.image_url}
@@ -135,7 +142,15 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
                 </div>
 
                 <div className="p-6 flex-1 flex flex-col justify-between gap-5">
-                  <div className="space-y-2.5">
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setDetailsEvent(evt)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') setDetailsEvent(evt);
+                    }}
+                    className="space-y-2.5 cursor-pointer"
+                  >
                     <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono font-bold text-amber-400 uppercase tracking-wider">
                       <span>{evt.event_date || t('eventsWeeklySession', 'Weekly Session')}</span>
                       {evt.time_slot && (
@@ -146,7 +161,9 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
                       )}
                     </div>
 
-                    <h3 className="text-xl font-bold text-white">{evt.title}</h3>
+                    <h3 className="text-xl font-bold text-white group-hover:text-amber-300 transition">
+                      {evt.title}
+                    </h3>
 
                     <p className="text-sm font-black font-mono text-amber-400">
                       {price > 0 ? (
@@ -159,7 +176,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
                     </p>
 
                     {evt.description && (
-                      <p className="text-xs text-zinc-400 leading-relaxed">{evt.description}</p>
+                      <p className="text-xs text-zinc-400 leading-relaxed line-clamp-2">{evt.description}</p>
                     )}
 
                     {evt.dj && (
@@ -203,6 +220,15 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
             );
           })}
         </div>
+      )}
+
+      {detailsEvent && (
+        <EventDetailsModal
+          event={detailsEvent}
+          onClose={() => setDetailsEvent(null)}
+          onBuyTicket={(evt) => setTicketEvent(evt)}
+          onReserveTable={handleEventBooking}
+        />
       )}
 
       {ticketEvent && (
