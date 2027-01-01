@@ -3,6 +3,7 @@ import { supabase } from '../../supabaseClient';
 import { WaiterLogin } from './WaiterLogin';
 import { WaiterHeader } from './WaiterHeader';
 import { PassVerifier } from './PassVerifier';
+import { GateGuestList } from './GateGuestList';
 import { WaiterOrderFeed } from './WaiterOrderFeed';
 import { WaiterCallQueue } from './WaiterCallQueue';
 import { OpenTabsPanel } from './OpenTabsPanel';
@@ -337,7 +338,8 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
 
           {session.role === 'waiter' && (
             <>
-              <PassVerifier />
+              <PassVerifier staffName={session.username} />
+              <GateGuestList staffName={session.username} />
               <WaiterCallQueue
                 username={session.username}
                 onSoundAlert={() => {
@@ -362,6 +364,8 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
           {session.role === 'chef' && <KitchenInventoryTab />}
           {session.role === 'cashier' && (
             <>
+              <PassVerifier staffName={session.username} />
+              <GateGuestList staffName={session.username} />
               <OpenTabsPanel sessionToken={session.sessionToken} onAuthExpired={clearLocalSession} />
               <CashierCounterTab />
             </>
