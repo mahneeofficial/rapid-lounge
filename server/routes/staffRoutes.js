@@ -102,7 +102,10 @@ router.patch('/api/staff/orders/:id', requireStaffAuth, smallJson, async (req, r
   }
 
   try {
-    const isAdmin = String(req.staff.role || '').toLowerCase() === 'admin';
+    const staffRole = String(req.staff.role || '').toLowerCase();
+    const isAdmin = staffRole === 'admin';
+    const isCashier = staffRole === 'cashier';
+
     const { data: existingRows } = await axios.get(
       `${SUPABASE_URL}/rest/v1/orders?id=eq.${encodeURIComponent(id)}&select=id,ticket_code,unit_booked,status,is_redeemed,total_amount,claimed_by&limit=1`,
       { headers: sbHeaders(), timeout: 8000 }
@@ -113,14 +116,37 @@ router.patch('/api/staff/orders/:id', requireStaffAuth, smallJson, async (req, r
     }
 
     const prevStatusUpper = String(existing.status || '').toUpperCase();
+    const nextStatusUpper = String(allowed.status || '').toUpperCase();
     const wasDelivered = prevStatusUpper.includes('DELIVERED') || prevStatusUpper.includes('COMPLETED');
+    const wasUnverified =
+      prevStatusUpper.includes('VERIFY SMS') ||
+      prevStatusUpper.includes('PENDING') ||
+      prevStatusUpper.includes('AWAITING') ||
+      prevStatusUpper.includes('UNVERIFIED');
+    const wasClosedOrVoid =
+      prevStatusUpper.includes('NO-SHOW') ||
+      prevStatusUpper.includes('CANCELLED') ||
+      prevStatusUpper.includes('VOIDED');
+    const triesToConfirmPayment =
+      Boolean(allowed.status) &&
+      (nextStatusUpper.includes('PAID') ||
+        nextStatusUpper.includes('DELIVERED') ||
+        nextStatusUpper.includes('COMPLETED'));
 
     if (!isAdmin) {
       if (existing.is_redeemed && allowed.is_redeemed === false) {
         return res.status(403).json({ error: 'Redeemed tickets cannot be reversed without a Manager.' });
       }
-      if (prevStatusUpper.includes('DELIVERED & COMPLETED') && allowed.status && allowed.status.toUpperCase() !== prevStatusUpper) {
+      if (prevStatusUpper.includes('DELIVERED & COMPLETED') && allowed.status && nextStatusUpper !== prevStatusUpper) {
         return res.status(403).json({ error: 'Completed orders are locked and require a Manager to edit.' });
+      }
+      if (wasClosedOrVoid && allowed.status && nextStatusUpper !== prevStatusUpper) {
+        return res.status(403).json({ error: 'Cancelled, voided, or no-show orders require a Manager to reopen.' });
+      }
+      if (wasUnverified && triesToConfirmPayment && !isCashier) {
+        return res.status(403).json({
+          error: 'Only a Cashier or Manager can verify payment before marking this order paid or delivered.',
+        });
       }
     }
 
@@ -130,7 +156,6 @@ router.patch('/api/staff/orders/:id', requireStaffAuth, smallJson, async (req, r
       { headers: { ...sbHeaders(), Prefer: 'return=representation' }, timeout: 10000 }
     );
 
-    const nextStatusUpper = String(allowed.status || '').toUpperCase();
     const isNowDelivered = nextStatusUpper.includes('DELIVERED') || nextStatusUpper.includes('COMPLETED');
     const isFlagged =
       nextStatusUpper.includes('NO-SHOW') ||
