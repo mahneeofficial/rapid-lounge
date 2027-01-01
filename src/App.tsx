@@ -39,9 +39,19 @@ const VENUE_PHONE = String(import.meta.env.VITE_VENUE_PHONE || '254788652156').r
 
 export type ThemeMode = 'dark' | 'light' | 'system';
 
+const getInitialTab = (): 'home' | 'menu' | 'events' | 'vip' => {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('table') || params.get('t')) return 'menu';
+  } catch {
+    // Ignore URL parse errors
+  }
+  return 'home';
+};
+
 export default function App() {
   const [vibeStatus, setVibeStatus] = useState('🔥 Packed & Lit - Doors Open!');
-  const [activeTab, setActiveTab] = useState<'home' | 'menu' | 'events' | 'vip'>('home');
+  const [activeTab, setActiveTab] = useState<'home' | 'menu' | 'events' | 'vip'>(getInitialTab);
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
       const saved = localStorage.getItem(CART_STORAGE_KEY);
