@@ -118,18 +118,26 @@ export async function resolveVerifiedAmount(body) {
     return computeVerifiedTotal(body.cartItems, catalog);
   }
   if (body?.unitBooking?.unitId) {
-    const id = encodeURIComponent(String(body.unitBooking.unitId));
+    const rawUnitId = String(body.unitBooking.unitId).trim();
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(rawUnitId)) {
+      throw new Error('Invalid table or room identifier.');
+    }
+    const id = encodeURIComponent(rawUnitId);
     const { data: rows } = await axios.get(
       `${SUPABASE_URL}/rest/v1/inventory_units?or=(id.eq.${id},unit_id.eq.${id})&select=price,category&limit=1`,
       { headers: sbHeaders(), timeout: 8000 }
     );
     const unit = Array.isArray(rows) ? rows[0] : null;
     if (!unit) throw new Error('Selected table or room not found.');
+    const unitPrice = Number(unit.price);
+    if (!Number.isFinite(unitPrice) || unitPrice < 1) {
+      throw new Error('Selected table or room does not have a valid price configured.');
+    }
     const qty =
       unit.category === 'room'
         ? Math.max(1, Math.min(30, Math.floor(Number(body.unitBooking.nights) || 1)))
         : Math.max(1, Math.min(50, Math.floor(Number(body.unitBooking.seats) || 1)));
-    return Math.round(Number(unit.price)) * qty;
+    return Math.round(unitPrice) * qty;
   }
   throw new Error('Unverified payment rejected: cartItems or unitBooking is required.');
 }
