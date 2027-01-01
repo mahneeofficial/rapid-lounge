@@ -21,14 +21,23 @@ interface TableTabData {
 interface SettleTabPanelProps {
   defaultTableCode?: string;
   defaultPhone?: string;
+  tillNumber?: string;
   onSettled?: (receiptSummary: string) => void;
 }
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
+const DEFAULT_TILL = String(import.meta.env.VITE_MPESA_TILL || '1815773');
+
+const maskPhone = (raw?: string): string => {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length < 7) return '';
+  return `${digits.slice(0, 3)}***${digits.slice(-3)}`;
+};
 
 export const SettleTabPanel: React.FC<SettleTabPanelProps> = ({
   defaultTableCode = '',
   defaultPhone = '',
+  tillNumber = DEFAULT_TILL,
   onSettled,
 }) => {
   const [tableCode, setTableCode] = useState(defaultTableCode.toUpperCase());
@@ -38,12 +47,19 @@ export const SettleTabPanel: React.FC<SettleTabPanelProps> = ({
   const [paying, setPaying] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err' | 'info'; text: string } | null>(null);
   const pollRef = useRef<number | null>(null);
+  const inFlightRef = useRef(false);
 
   useEffect(() => {
-    return () => {
-      if (pollRef.current !== null) window.clearInterval(pollRef.current);
-    };
-  }, []);
+    if (defaultTableCode && !tableCode) {
+      setTableCode(defaultTableCode.toUpperCase());
+    }
+  }, [defaultTableCode, tableCode]);
+
+  useEffect(() => {
+    if (defaultPhone && !phone) {
+      setPhone(defaultPhone);
+    }
+  }, [defaultPhone, phone]);
 
   const stopPoll = () => {
     if (pollRef.current !== null) {
@@ -51,6 +67,8 @@ export const SettleTabPanel: React.FC<SettleTabPanelProps> = ({
       pollRef.current = null;
     }
   };
+
+  useEffect(() => () => stopPoll(), []);
 
   const handleLookup = async () => {
     const clean = tableCode.trim().toUpperCase();
@@ -84,7 +102,7 @@ export const SettleTabPanel: React.FC<SettleTabPanelProps> = ({
   };
 
   const handleSettle = async () => {
-    if (!tab) return;
+    if (!tab || inFlightRef.current) return;
     if (phone.replace(/\D/g, '').length < 9) {
       setStatusMsg({ type: 'err', text: 'Enter a valid M-Pesa number (07XX / 01XX) to pay.' });
       return;
@@ -97,12 +115,13 @@ export const SettleTabPanel: React.FC<SettleTabPanelProps> = ({
     if (cartItems.length === 0) {
       setStatusMsg({
         type: 'err',
-        text: 'This tab has unlinked items. Please settle with your waiter via Till 1815773.',
+        text: `This tab has unlinked items. Please settle with your waiter via Till ${tillNumber}.`,
       });
       return;
     }
 
     stopPoll();
+    inFlightRef.current = true;
     setPaying(true);
     setStatusMsg({ type: 'info', text: 'Sending M-Pesa STK Push to your phone...' });
 
@@ -114,10 +133,12 @@ export const SettleTabPanel: React.FC<SettleTabPanelProps> = ({
           phone: phone.trim(),
           table: tab.table_code,
           cartItems,
+          tabId: tab.id,
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || String(data.ResponseCode) !== '0' || !data.CheckoutRequestID) {
+        inFlightRef.current = false;
         setPaying(false);
         const errMsg = data?.error || 'Could not start M-Pesa payment.';
         setStatusMsg({ type: 'err', text: errMsg });
@@ -134,6 +155,7 @@ export const SettleTabPanel: React.FC<SettleTabPanelProps> = ({
 
       let attempts = 0;
       pollRef.current = window.setInterval(async () => {
+        if (document.hidden) return;
         attempts++;
         try {
           const qRes = await fetch(`${API_BASE_URL}/api/stk-query`, {
@@ -147,6 +169,7 @@ export const SettleTabPanel: React.FC<SettleTabPanelProps> = ({
           if (code === 'PENDING' || code === '') {
             if (attempts >= 20) {
               stopPoll();
+              inFlightRef.current = false;
               setPaying(false);
               const timeoutMsg = 'Payment prompt timed out before PIN entry.';
               setStatusMsg({ type: 'err', text: timeoutMsg });
@@ -156,16 +179,39 @@ export const SettleTabPanel: React.FC<SettleTabPanelProps> = ({
           }
 
           stopPoll();
-          setPaying(false);
 
           if (code === '0') {
             const receipt = qData.MpesaReceiptNumber || 'PAID';
-            const summary = `Tab ${tab.table_code} settled — KES ${Number(tab.subtotal).toLocaleString()} [${receipt}].`;
-            setStatusMsg({ type: 'ok', text: summary });
+            let closedOnServer = false;
+            try {
+              const closeRes = await fetch(`${API_BASE_URL}/api/tabs/${tab.id}/settle`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  checkoutRequestId: cid,
+                  receiptNumber: receipt,
+                  phone: phone.trim(),
+                }),
+              });
+              closedOnServer = closeRes.ok;
+            } catch {
+              closedOnServer = false;
+            }
+
+            inFlightRef.current = false;
+            setPaying(false);
+
+            const summary = closedOnServer
+              ? `Tab ${tab.table_code} settled — KES ${Number(tab.subtotal).toLocaleString()} [${receipt}].`
+              : `Payment received [${receipt}], KES ${Number(tab.subtotal).toLocaleString()}. Show this code to your waiter to close Tab ${tab.table_code}.`;
+
+            setStatusMsg({ type: closedOnServer ? 'ok' : 'info', text: summary });
             emitCustomerNotification('tab_settled', summary);
             setTab(null);
             onSettled?.(summary);
           } else {
+            inFlightRef.current = false;
+            setPaying(false);
             const failMsg = qData.ResultDesc || 'Payment cancelled or declined.';
             setStatusMsg({ type: 'err', text: failMsg });
             emitCustomerNotification('payment_failed', failMsg);
@@ -173,6 +219,7 @@ export const SettleTabPanel: React.FC<SettleTabPanelProps> = ({
         } catch {
           if (attempts >= 20) {
             stopPoll();
+            inFlightRef.current = false;
             setPaying(false);
             const netMsg = 'Could not verify M-Pesa payment status.';
             setStatusMsg({ type: 'err', text: netMsg });
@@ -181,10 +228,13 @@ export const SettleTabPanel: React.FC<SettleTabPanelProps> = ({
         }
       }, 3000);
     } catch {
+      inFlightRef.current = false;
       setPaying(false);
       setStatusMsg({ type: 'err', text: 'Payment server offline. Please try again.' });
     }
   };
+
+  const maskedTabPhone = maskPhone(tab?.phone);
 
   return (
     <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3.5 space-y-3 text-xs">
@@ -221,7 +271,7 @@ export const SettleTabPanel: React.FC<SettleTabPanelProps> = ({
             <div>
               <p className="font-bold text-white">{tab.customer_name}</p>
               <p className="text-[10px] font-mono text-zinc-400">
-                Table {tab.table_code}{tab.phone ? ` • ${tab.phone}` : ''}
+                Table {tab.table_code}{maskedTabPhone ? ` • ${maskedTabPhone}` : ''}
               </p>
             </div>
             <span className="font-mono font-black text-emerald-400 text-sm">
