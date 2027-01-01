@@ -2,7 +2,7 @@ import express from 'express';
 import axios from 'axios';
 import * as webpush from 'web-push';
 import { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, sbHeaders } from '../config.js';
-import { requireAdminSession } from '../middleware.js';
+import { requireAdminSession, requireStaffAuth } from '../middleware.js';
 
 const router = express.Router();
 router.use(express.json({ limit: '64kb' }));
@@ -200,18 +200,67 @@ router.get('/api/push/public-key', (req, res) => {
   });
 });
 
+// Public endpoint: strictly restricted to customer role to prevent staff alert snooping
 router.post('/api/push/subscribe', async (req, res) => {
-  const { subscription, phone, tableCode, role } = req.body || {};
+  const { subscription, phone, tableCode } = req.body || {};
   if (!subscription || !subscription.endpoint || !subscription.keys) {
     return res.status(400).json({ error: 'Invalid push subscription object.' });
   }
 
   try {
-    const totalSubscribers = await saveSubscription({ subscription, phone, tableCode, role });
-    res.json({ ok: true, totalSubscribers, role: normalizeRole(role) });
+    const totalSubscribers = await saveSubscription({
+      subscription,
+      phone,
+      tableCode,
+      role: 'customer',
+    });
+    res.json({ ok: true, totalSubscribers, role: 'customer' });
   } catch (err) {
     console.error('Push Subscribe Error:', err.response?.data || err.message);
     res.status(500).json({ error: 'Failed to save push subscription.' });
+  }
+});
+
+// Authenticated staff endpoint: binds subscription strictly to the logged-in staff member's role
+router.post('/api/push/subscribe-staff', requireStaffAuth, async (req, res) => {
+  const { subscription, phone, tableCode } = req.body || {};
+  if (!subscription || !subscription.endpoint || !subscription.keys) {
+    return res.status(400).json({ error: 'Invalid push subscription object.' });
+  }
+
+  const verifiedRole = normalizeRole(req.staff?.role || 'waiter');
+  try {
+    const totalSubscribers = await saveSubscription({
+      subscription,
+      phone,
+      tableCode,
+      role: verifiedRole,
+    });
+    res.json({ ok: true, totalSubscribers, role: verifiedRole });
+  } catch (err) {
+    console.error('Staff Push Subscribe Error:', err.response?.data || err.message);
+    res.status(500).json({ error: 'Failed to save staff push subscription.' });
+  }
+});
+
+// Authenticated admin endpoint: binds subscription strictly to admin role
+router.post('/api/push/subscribe-admin', requireAdminSession, async (req, res) => {
+  const { subscription, phone, tableCode } = req.body || {};
+  if (!subscription || !subscription.endpoint || !subscription.keys) {
+    return res.status(400).json({ error: 'Invalid push subscription object.' });
+  }
+
+  try {
+    const totalSubscribers = await saveSubscription({
+      subscription,
+      phone,
+      tableCode,
+      role: 'admin',
+    });
+    res.json({ ok: true, totalSubscribers, role: 'admin' });
+  } catch (err) {
+    console.error('Admin Push Subscribe Error:', err.response?.data || err.message);
+    res.status(500).json({ error: 'Failed to save admin push subscription.' });
   }
 });
 
