@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { emitCustomerNotification } from '../notifications/notificationCatalog';
 import { resolveTillForZone } from '../../utils/tillConfig';
+import { useAppLanguage } from '../../utils/i18n';
 
 interface CheckoutExtrasPanelProps {
   subtotal: number;
@@ -25,6 +26,7 @@ export const CheckoutExtrasPanel: React.FC<CheckoutExtrasPanelProps> = ({
   onExtrasChange,
   onManualTillSubmit,
 }) => {
+  const { t } = useAppLanguage();
   const activeTill = tillNumber || resolveTillForZone().tillNumber;
   const [tipMode, setTipMode] = useState<'none' | '50' | '100' | '200' | '5%' | '10%'>('none');
   const [promoInput, setPromoInput] = useState('');
@@ -101,7 +103,7 @@ export const CheckoutExtrasPanel: React.FC<CheckoutExtrasPanelProps> = ({
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
         setAppliedPromo(null);
-        setPromoMsg({ type: 'err', text: data?.error || 'Invalid promo code.' });
+        setPromoMsg({ type: 'err', text: data?.error || t('promoInvalid', 'Invalid promo code.') });
         emit(tipMode, null, depositPercent);
         return;
       }
@@ -115,7 +117,10 @@ export const CheckoutExtrasPanel: React.FC<CheckoutExtrasPanelProps> = ({
       );
       emit(tipMode, nextPromo, depositPercent);
     } catch {
-      setPromoMsg({ type: 'err', text: 'Could not verify promo code right now.' });
+      setPromoMsg({
+        type: 'err',
+        text: t('promoVerifyError', 'Could not verify promo code right now.'),
+      });
     }
   };
 
@@ -141,7 +146,7 @@ export const CheckoutExtrasPanel: React.FC<CheckoutExtrasPanelProps> = ({
       {/* Tip Toggle */}
       <div className="space-y-1.5">
         <p className="text-[10px] font-mono uppercase text-zinc-400 font-bold">
-          Add Waiter / Bartender Tip (Optional)
+          {t('checkoutTipLabel', 'Add Waiter / Bartender Tip (Optional)')}
         </p>
         <div className="grid grid-cols-6 gap-1">
           {(['none', '50', '100', '200', '5%', '10%'] as const).map((opt) => (
@@ -173,7 +178,7 @@ export const CheckoutExtrasPanel: React.FC<CheckoutExtrasPanelProps> = ({
                 : 'bg-zinc-900 text-zinc-400 border-zinc-800'
             }`}
           >
-            Pay Full 100%
+            {t('checkoutPayFull', 'Pay Full 100%')}
           </button>
           <button
             type="button"
@@ -184,7 +189,7 @@ export const CheckoutExtrasPanel: React.FC<CheckoutExtrasPanelProps> = ({
                 : 'bg-zinc-900 text-zinc-400 border-zinc-800'
             }`}
           >
-            50% Deposit Now
+            {t('checkoutDeposit50', '50% Deposit Now')}
           </button>
         </div>
       )}
@@ -194,7 +199,7 @@ export const CheckoutExtrasPanel: React.FC<CheckoutExtrasPanelProps> = ({
         <div className="flex gap-1.5">
           <input
             type="text"
-            placeholder="Promo code (e.g. RAPID10)"
+            placeholder={t('checkoutPromoPlaceholder', 'Promo code (e.g. RAPID10)')}
             value={promoInput}
             onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
             className="flex-1 bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-white"
@@ -204,7 +209,7 @@ export const CheckoutExtrasPanel: React.FC<CheckoutExtrasPanelProps> = ({
             onClick={applyPromo}
             className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-amber-400 font-bold text-[10px]"
           >
-            Apply
+            {t('checkoutApplyBtn', 'Apply')}
           </button>
         </div>
         {promoMsg && (
@@ -223,8 +228,8 @@ export const CheckoutExtrasPanel: React.FC<CheckoutExtrasPanelProps> = ({
             className="text-[10px] text-amber-400 hover:text-amber-300 underline font-mono"
           >
             {showManualTill
-              ? 'Hide manual till receipt'
-              : `Already paid via Till ${activeTill}? Enter SMS code`}
+              ? t('checkoutHideManualTill', 'Hide manual till receipt')
+              : `${t('checkoutAlreadyPaidTill', 'Already paid via Till')} ${activeTill}? ${t('checkoutEnterSmsCode', 'Enter SMS code')}`}
           </button>
           {showManualTill && (
             <div className="flex gap-1.5 mt-2">
@@ -241,7 +246,7 @@ export const CheckoutExtrasPanel: React.FC<CheckoutExtrasPanelProps> = ({
                 onClick={handleTillSubmit}
                 className="px-3 py-1.5 rounded-lg bg-emerald-500 disabled:opacity-50 text-black font-bold text-[10px]"
               >
-                {submittingTill ? 'Sending...' : 'Verify'}
+                {submittingTill ? t('checkoutSending', 'Sending...') : t('checkoutVerifyBtn', 'Verify')}
               </button>
             </div>
           )}

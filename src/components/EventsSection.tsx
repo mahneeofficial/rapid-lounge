@@ -62,7 +62,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
       <div className="border-b border-zinc-800/80 pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1.5">
           <p className="text-[10px] font-mono uppercase tracking-[0.25em] text-amber-400">
-            Rapid Lounge Voi • Live Lineup
+            {t('eventsEyebrow', 'Rapid Lounge Voi • Live Lineup')}
           </p>
           <h2 className="text-2xl sm:text-3xl font-serif font-extrabold text-white tracking-wide">
             {t('eventsHeading')}
@@ -89,7 +89,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
             const left = cap > 0 ? Math.max(0, cap - sold) : null;
             const isSoldOut = cap > 0 && left === 0;
             const hasFlyer = Boolean(evt.image_url && evt.image_url.trim().length > 0);
-            const badgeText = evt.tag || (price > 0 ? 'LIVE EVENT' : t('eventsFreeEntry'));
+            const badgeText = evt.tag || (price > 0 ? t('eventsLiveTag', 'LIVE EVENT') : t('eventsFreeEntry'));
 
             return (
               <div
@@ -108,7 +108,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
                     <div className="flex flex-col items-center justify-center gap-2 text-center px-4">
                       <span className="text-4xl">🎧</span>
                       <span className="text-xs font-mono text-zinc-500 tracking-wide">
-                        Rapid Lounge Voi Event
+                        {t('eventsFlyerFallback', 'Rapid Lounge Voi Event')}
                       </span>
                     </div>
                   )}
@@ -137,7 +137,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
                 <div className="p-6 flex-1 flex flex-col justify-between gap-5">
                   <div className="space-y-2.5">
                     <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono font-bold text-amber-400 uppercase tracking-wider">
-                      <span>{evt.event_date || 'Weekly Session'}</span>
+                      <span>{evt.event_date || t('eventsWeeklySession', 'Weekly Session')}</span>
                       {evt.time_slot && (
                         <>
                           <span className="text-zinc-600">•</span>
@@ -185,8 +185,8 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
                       {isSoldOut
                         ? t('eventsSoldOutBtn')
                         : price > 0
-                        ? `🎟️ Buy Ticket (KES ${price.toLocaleString()})`
-                        : '🎟️ Get Free Entry Pass'}
+                        ? `🎟️ ${t('eventsBuyTicketBtn', 'Buy Ticket')} (KES ${price.toLocaleString()})`
+                        : `🎟️ ${t('eventsFreePassBtn', 'Get Free Entry Pass')}`}
                     </button>
 
                     <button
