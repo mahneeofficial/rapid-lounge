@@ -32,6 +32,39 @@ setInterval(() => {
   }
 }, 10 * 60 * 1000).unref();
 
+async function persistPendingGroupTx(cid, amount) {
+  const record = {
+    status: 'pending',
+    expectedAmount: Math.round(Number(amount)),
+    paidAmount: 0,
+    resultCode: null,
+    resultDesc: 'Awaiting M-Pesa PIN',
+    receiptNumber: null,
+    orderSaved: false,
+    updatedAt: new Date().toISOString(),
+  };
+  setCallbackResult(cid, record);
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return;
+  await axios
+    .post(
+      `${SUPABASE_URL}/rest/v1/mpesa_transactions`,
+      {
+        checkout_request_id: cid,
+        status: 'pending',
+        expected_amount: record.expectedAmount,
+        paid_amount: 0,
+        result_code: null,
+        result_desc: record.resultDesc,
+        receipt_number: null,
+        order_saved: false,
+        ticket_code: null,
+        updated_at: record.updatedAt,
+      },
+      { headers: { ...sbHeaders(), Prefer: 'resolution=merge-duplicates' }, timeout: 5000 }
+    )
+    .catch(() => {});
+}
+
 async function sendSingleStk(accessToken, phone, amount, accountRef) {
   const timestamp = getTimestamp();
   const password = Buffer.from(SHORTCODE + PASSKEY + timestamp).toString('base64');
@@ -178,16 +211,7 @@ router.post('/api/group-pay/create', stkLimiter, smallJson, getAccessToken, asyn
           c.checkoutRequestId = data.CheckoutRequestID;
           c.status = 'pending';
           c.statusMessage = 'Awaiting M-Pesa PIN';
-          setCallbackResult(c.checkoutRequestId, {
-            status: 'pending',
-            expectedAmount: c.amount,
-            paidAmount: 0,
-            resultCode: null,
-            resultDesc: 'Awaiting M-Pesa PIN',
-            receiptNumber: null,
-            orderSaved: false,
-            updatedAt: new Date().toISOString(),
-          });
+          await persistPendingGroupTx(c.checkoutRequestId, c.amount);
         } else {
           c.status = 'failed';
           c.statusMessage = data?.errorMessage || 'Could not send prompt';
@@ -229,16 +253,7 @@ router.post('/api/group-pay/:groupId/retry/:contributorId', stkLimiter, getAcces
       c.checkoutRequestId = data.CheckoutRequestID;
       c.status = 'pending';
       c.statusMessage = 'Awaiting M-Pesa PIN';
-      setCallbackResult(c.checkoutRequestId, {
-        status: 'pending',
-        expectedAmount: c.amount,
-        paidAmount: 0,
-        resultCode: null,
-        resultDesc: 'Awaiting M-Pesa PIN',
-        receiptNumber: null,
-        orderSaved: false,
-        updatedAt: new Date().toISOString(),
-      });
+      await persistPendingGroupTx(c.checkoutRequestId, c.amount);
     } else {
       c.status = 'failed';
       c.statusMessage = data?.errorMessage || 'Retry failed';

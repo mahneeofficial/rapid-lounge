@@ -256,7 +256,10 @@ router.post('/api/callback', smallJson, async (req, res) => {
   if (cid) {
     const existing = await loadTransaction(cid);
     if (existing) {
-      if (existing.status === 'paid') return res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
+      // Only skip if already paid AND receiptNumber is captured (prevents stk-query race condition)
+      if (existing.status === 'paid' && existing.receiptNumber) {
+        return res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
+      }
 
       const resultCode = Number(cb.ResultCode);
       const items = Array.isArray(cb.CallbackMetadata?.Item) ? cb.CallbackMetadata.Item : [];
