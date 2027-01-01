@@ -28,6 +28,12 @@ interface ScannerTabProps {
   loading: boolean;
 }
 
+const needsPaymentCheck = (res: Reservation): boolean => {
+  const st = String(res.status || '').toLowerCase();
+  const pay = String(res.payment_status || '').toLowerCase();
+  return st.includes('pending') || pay.includes('manual till');
+};
+
 export const ScannerTab: React.FC<ScannerTabProps> = ({
   reservations,
   passSearch,
@@ -45,6 +51,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
   const getDynamicStatus = (res: Reservation) => {
     if (res.status === 'Checked-In') return 'Checked-In';
     if (res.date < todayStr) return 'Expired';
+    if (needsPaymentCheck(res)) return 'Check SMS';
     return res.status || 'Confirmed';
   };
 
@@ -122,6 +129,8 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         <form onSubmit={onSearch} className="flex flex-col sm:flex-row gap-2">
           <input
             type="text"
+            autoComplete="off"
+            data-lpignore="true"
             placeholder="Pass Code (e.g. RL-VIP-104227) or Phone..."
             value={passSearch}
             onChange={(e) => setPassSearch(e.target.value)}
@@ -172,7 +181,13 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
             </div>
           )}
 
-          {resultStatus !== 'Checked-In' && resultStatus !== 'Expired' && (
+          {resultStatus === 'Check SMS' && (
+            <div className="p-2.5 rounded-xl bg-amber-500/20 border border-amber-500/50 text-amber-200 text-[11px] font-bold">
+              ⚠️ MANUAL TILL PAYMENT — Verify the real M-Pesa / Airtel SMS on the lounge phone before checking in.
+            </div>
+          )}
+
+          {resultStatus !== 'Checked-In' && resultStatus !== 'Expired' && resultStatus !== 'Check SMS' && (
             <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[10px] font-bold">
               ✅ Valid single-use pass — mark Checked-In and issue physical wristband / UV stamp at the gate.
             </div>
@@ -237,6 +252,12 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
               </p>
             </div>
           </div>
+
+          {searchResult.payment_status && (
+            <p className="text-[11px] font-mono text-zinc-300 bg-zinc-950/80 border border-zinc-800 rounded-lg px-2.5 py-1.5">
+              Payment Note: {searchResult.payment_status}
+            </p>
+          )}
         </div>
       )}
 

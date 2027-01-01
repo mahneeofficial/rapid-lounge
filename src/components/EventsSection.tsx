@@ -102,14 +102,14 @@ export const EventsSection: React.FC<EventsSectionProps> = ({ setActiveTab, onSe
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') setDetailsEvent(evt);
                   }}
-                  className="relative w-full h-56 sm:h-64 bg-zinc-950 border-b border-zinc-800/80 overflow-hidden flex items-center justify-center cursor-pointer"
+                  className="relative w-full aspect-[4/3] bg-zinc-950 border-b border-zinc-800/80 overflow-hidden flex items-center justify-center cursor-pointer"
                 >
                   {hasFlyer ? (
                     <img
                       src={evt.image_url}
                       alt={evt.title}
                       loading="lazy"
-                      className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
+                      className="w-full h-full object-contain group-hover:scale-[1.02] transition duration-500"
                     />
                   ) : (
                     <div className="flex flex-col items-center justify-center gap-2 text-center px-4">
