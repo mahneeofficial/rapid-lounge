@@ -51,7 +51,7 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
   });
   const [newPassword, setNewPassword] = useState('');
 
-  // 2FA State (secret is synced strictly to server, never localStorage)
+  // 2FA State (strictly synced to server, never localStorage)
   const [totpEnabled, setTotpEnabled] = useState(Boolean(userProfile?.totp_enabled));
   const [pendingSecret, setPendingSecret] = useState('');
   const [verifyInput, setVerifyInput] = useState('');
@@ -78,7 +78,23 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
 
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
+  // Keep local state in sync whenever userProfile loads or updates
   useEffect(() => {
+    if (!userProfile) return;
+    if (userProfile.username) setDisplayName(userProfile.username);
+    if (userProfile.email) setEmail(userProfile.email);
+    if (userProfile.phone) setPhone(userProfile.phone);
+    if (typeof userProfile.totp_enabled === 'boolean') {
+      setTotpEnabled(userProfile.totp_enabled);
+    }
+    if (userProfile.avatar_url && !localStorage.getItem(ADMIN_AVATAR_STORAGE_KEY)) {
+      setAvatarUrl(userProfile.avatar_url);
+    }
+  }, [userProfile]);
+
+  useEffect(() => {
+    let active = true;
+
     try {
       localStorage.removeItem(TOTP_STORAGE_KEY);
     } catch {
@@ -106,14 +122,37 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
       // Ignore parse errors
     }
 
+    // Fetch authoritative 2FA status directly from the server session
+    fetch(`${API_BASE_URL}/api/admin/me`, { credentials: 'include' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        const user = data.user || data.admin || data;
+        if (typeof user?.totp_enabled === 'boolean') {
+          setTotpEnabled(user.totp_enabled);
+        } else if (typeof user?.totpEnabled === 'boolean') {
+          setTotpEnabled(user.totpEnabled);
+        }
+        if (user?.email) setEmail(user.email);
+        if (user?.phone) setPhone(user.phone);
+        if (user?.username) setDisplayName(user.username);
+      })
+      .catch(() => {
+        // Ignore network error on mount
+      });
+
     supabase
       .from('lounge_status')
       .select('status_text')
       .eq('id', 1)
       .maybeSingle()
       .then(({ data }) => {
-        if (data?.status_text) setVibeText(data.status_text);
+        if (active && data?.status_text) setVibeText(data.status_text);
       });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   const flashMsg = (type: 'success' | 'error', text: string) => {
@@ -194,7 +233,6 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
       email,
       phone,
       avatar_url: avatarUrl,
-      totp_enabled: totpEnabled,
     };
     if (newPassword.trim()) payload.newPassword = newPassword.trim();
 
