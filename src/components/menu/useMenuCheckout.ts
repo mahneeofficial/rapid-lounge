@@ -4,78 +4,24 @@ import {
   emitCustomerNotification,
   emitStaffNotification,
 } from '../notifications/notificationCatalog';
+import {
+  createIdempotencyKey,
+  persistOrder,
+  readGuestProfile,
+  readInitialTable,
+  readSavedOrder,
+  saveGuestProfile,
+  saveGuestTable,
+  type SubmittedOrder,
+} from './checkoutUtils';
+import {
+  confirmPaidOrder,
+  initiateStkPush,
+  queryStkStatus,
+  submitCashOrder,
+} from './checkoutApi';
 
-export interface SubmittedOrder {
-  ticketCode: string;
-  method: 'mpesa' | 'cash';
-  total: number;
-  table: string;
-  cashTendered?: number | null;
-  changeDue?: number;
-  createdAt?: string;
-}
-
-const ACTIVE_ORDER_STORAGE_KEY = 'rl_active_order_tracker_v1';
-const GUEST_PROFILE_STORAGE_KEY = 'rl_guest_profile_v1';
-const GUEST_TABLE_STORAGE_KEY = 'rl_guest_table_v1';
-const ORDER_EXPIRY_MS = 24 * 60 * 60 * 1000;
-
-const readInitialTable = (): string => {
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const qrTable = params.get('table')?.trim();
-    if (qrTable) {
-      const formatted = qrTable.toLowerCase().startsWith('table') ? qrTable : `Table ${qrTable}`;
-      localStorage.setItem(GUEST_TABLE_STORAGE_KEY, formatted);
-      return formatted;
-    }
-    const saved = localStorage.getItem(GUEST_TABLE_STORAGE_KEY)?.trim();
-    if (saved) return saved;
-  } catch {
-    // Ignore URL / storage errors
-  }
-  return 'Table MAIN-01';
-};
-
-const readGuestProfile = (): { name: string; phone: string } => {
-  try {
-    const raw = localStorage.getItem(GUEST_PROFILE_STORAGE_KEY);
-    if (!raw) return { name: '', phone: '' };
-    const parsed = JSON.parse(raw);
-    return {
-      name: typeof parsed?.name === 'string' ? parsed.name : '',
-      phone: typeof parsed?.phone === 'string' ? parsed.phone : '',
-    };
-  } catch {
-    return { name: '', phone: '' };
-  }
-};
-
-const readSavedOrder = (): SubmittedOrder | null => {
-  try {
-    const raw = localStorage.getItem(ACTIVE_ORDER_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as SubmittedOrder;
-    if (!parsed?.ticketCode) return null;
-    if (parsed.createdAt) {
-      const age = Date.now() - new Date(parsed.createdAt).getTime();
-      if (Number.isFinite(age) && age > ORDER_EXPIRY_MS) {
-        localStorage.removeItem(ACTIVE_ORDER_STORAGE_KEY);
-        return null;
-      }
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-};
-
-const createIdempotencyKey = () => {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `rl-bar-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
-};
+export type { SubmittedOrder } from './checkoutUtils';
 
 export const useMenuCheckout = (cart: CartItem[]) => {
   const initialProfile = readGuestProfile();
@@ -92,56 +38,29 @@ export const useMenuCheckout = (cart: CartItem[]) => {
   const pollTimerRef = useRef<number | null>(null);
   const inFlightRef = useRef(false);
 
-  const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
   const cartTotal = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
 
   const setTableNumber = (value: string) => {
     setTableNumberState(value);
-    try {
-      if (value.trim()) {
-        localStorage.setItem(GUEST_TABLE_STORAGE_KEY, value.trim());
-      }
-    } catch {
-      // Ignore storage errors
-    }
+    saveGuestTable(value);
   };
 
   const setCustomerName = (value: string) => {
     setCustomerNameState(value);
-    try {
-      localStorage.setItem(
-        GUEST_PROFILE_STORAGE_KEY,
-        JSON.stringify({ name: value, phone })
-      );
-    } catch {
-      // Ignore storage errors
-    }
+    saveGuestProfile(value, phone);
   };
 
   const setPhone = (value: string) => {
     setPhoneState(value);
-    try {
-      localStorage.setItem(
-        GUEST_PROFILE_STORAGE_KEY,
-        JSON.stringify({ name: customerName, phone: value })
-      );
-    } catch {
-      // Ignore storage errors
-    }
+    saveGuestProfile(customerName, value);
   };
 
   const setOrderSubmitted = (next: SubmittedOrder | null) => {
-    const withTimestamp = next ? { ...next, createdAt: next.createdAt || new Date().toISOString() } : null;
+    const withTimestamp = next
+      ? { ...next, createdAt: next.createdAt || new Date().toISOString() }
+      : null;
     setOrderSubmittedState(withTimestamp);
-    try {
-      if (withTimestamp) {
-        localStorage.setItem(ACTIVE_ORDER_STORAGE_KEY, JSON.stringify(withTimestamp));
-      } else {
-        localStorage.removeItem(ACTIVE_ORDER_STORAGE_KEY);
-      }
-    } catch {
-      // Ignore storage errors
-    }
+    persistOrder(withTimestamp);
   };
 
   const stopPolling = () => {
@@ -151,35 +70,40 @@ export const useMenuCheckout = (cart: CartItem[]) => {
     }
   };
 
+  const failCheckout = (message: string) => {
+    stopPolling();
+    inFlightRef.current = false;
+    setSubmitting(false);
+    setStkStatusMsg(null);
+    setSubmitError(message);
+    emitCustomerNotification('payment_failed', message);
+  };
+
   useEffect(() => () => stopPolling(), []);
 
   const handleCheckout = async (e: React.FormEvent, totalOverride?: number) => {
     e.preventDefault();
-    if (inFlightRef.current) return;
+    if (inFlightRef.current || cart.length === 0) return;
 
     setSubmitError(null);
     setStkStatusMsg(null);
     stopPolling();
 
-    if (cart.length === 0) return;
-    if (!customerName.trim() || !phone.trim()) {
+    const cleanName = customerName.trim();
+    const cleanPhone = phone.trim();
+    const cleanTable = tableNumber.trim();
+
+    if (!cleanName || !cleanPhone) {
       setSubmitError('Please enter your full name and phone number.');
       return;
     }
-    if (!tableNumber.trim()) {
-      setSubmitError('Please enter your table number or section.');
+    if (!cleanTable) {
+      setSubmitError('Please enter your table number or room (e.g. DJ-04).');
       return;
     }
 
-    try {
-      localStorage.setItem(
-        GUEST_PROFILE_STORAGE_KEY,
-        JSON.stringify({ name: customerName.trim(), phone: phone.trim() })
-      );
-      localStorage.setItem(GUEST_TABLE_STORAGE_KEY, tableNumber.trim());
-    } catch {
-      // Ignore storage errors
-    }
+    saveGuestProfile(cleanName, cleanPhone);
+    saveGuestTable(cleanTable);
 
     const expectedTotal =
       typeof totalOverride === 'number' && totalOverride > 0 ? totalOverride : cartTotal;
@@ -205,28 +129,22 @@ export const useMenuCheckout = (cart: CartItem[]) => {
     const cartItems = cart.map((i) => ({ id: i.id, qty: i.qty }));
 
     inFlightRef.current = true;
+    setSubmitting(true);
 
     if (paymentMethod === 'cash') {
-      setSubmitting(true);
       try {
-        const res = await fetch(`${API_BASE_URL}/api/orders/cash`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            customerName: customerName.trim(),
-            phone: phone.trim(),
-            tableNumber: tableNumber.trim(),
-            itemsDescription,
-            ticketCode,
-            cartItems,
-          }),
+        const { ok, data } = await submitCashOrder({
+          customerName: cleanName,
+          phone: cleanPhone,
+          tableNumber: cleanTable,
+          itemsDescription,
+          ticketCode,
+          cartItems,
         });
-        const data = await res.json().catch(() => ({}));
-
         inFlightRef.current = false;
         setSubmitting(false);
 
-        if (!res.ok) {
+        if (!ok) {
           setSubmitError(data?.error || 'Could not dispatch cash order.');
           return;
         }
@@ -240,7 +158,7 @@ export const useMenuCheckout = (cart: CartItem[]) => {
           ticketCode: finalCode,
           method: 'cash',
           total: finalTotal,
-          table: tableNumber.trim(),
+          table: cleanTable,
           cashTendered,
           changeDue: finalChange,
         });
@@ -248,19 +166,19 @@ export const useMenuCheckout = (cart: CartItem[]) => {
         emitCustomerNotification(
           'order_received',
           finalChange > 0
-            ? `Cash order ${finalCode} sent for ${tableNumber.trim()}. Pay KES ${cashTendered?.toLocaleString()}. Waiter will bring KES ${finalChange.toLocaleString()} change.`
-            : `Cash order ${finalCode} sent to the bar for ${tableNumber.trim()}. Pay KES ${finalTotal.toLocaleString()} on delivery.`
+            ? `Cash order ${finalCode} sent for ${cleanTable}. Pay KES ${cashTendered?.toLocaleString()}. Waiter will bring KES ${finalChange.toLocaleString()} change.`
+            : `Cash order ${finalCode} sent to the bar for ${cleanTable}. Pay KES ${finalTotal.toLocaleString()} on delivery.`
         );
         emitStaffNotification(
           'admin',
           'admin_new_order',
-          `${tableNumber.trim()} Cash order ${finalCode} (KES ${finalTotal.toLocaleString()})`
+          `${cleanTable} Cash order ${finalCode} (KES ${finalTotal.toLocaleString()})`
         );
         if (finalChange > 0) {
           emitStaffNotification(
             'waiter',
             'waiter_cash_change',
-            `${tableNumber.trim()} (${finalCode}): Guest pays KES ${cashTendered?.toLocaleString()} — bring KES ${finalChange.toLocaleString()} change.`
+            `${cleanTable} (${finalCode}): Guest pays KES ${cashTendered?.toLocaleString()} — bring KES ${finalChange.toLocaleString()} change.`
           );
         }
         setCashTendered(null);
@@ -273,38 +191,25 @@ export const useMenuCheckout = (cart: CartItem[]) => {
     }
 
     const idempotencyKey = createIdempotencyKey();
-    setSubmitting(true);
     setStkStatusMsg('Sending M-Pesa PIN prompt to your phone...');
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/stk-push`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-idempotency-key': idempotencyKey,
-        },
-        body: JSON.stringify({
-          phone: phone.trim(),
-          amount: expectedTotal,
-          cartItems,
-          table: tableNumber.trim(),
-          idempotencyKey,
-        }),
+      const { ok, data } = await initiateStkPush({
+        phone: cleanPhone,
+        amount: expectedTotal,
+        cartItems,
+        table: cleanTable,
+        idempotencyKey,
       });
-      const data = await response.json();
 
-      if (!response.ok || String(data.ResponseCode) !== '0' || !data.CheckoutRequestID) {
-        const reason =
+      if (!ok || String(data.ResponseCode) !== '0' || !data.CheckoutRequestID) {
+        failCheckout(
           data?.details?.errorMessage ||
-          data?.details?.ResponseDescription ||
-          data?.errorMessage ||
-          data?.error ||
-          'M-Pesa STK Push failed.';
-        inFlightRef.current = false;
-        setSubmitError(reason);
-        setStkStatusMsg(null);
-        setSubmitting(false);
-        emitCustomerNotification('payment_failed', reason);
+            data?.details?.ResponseDescription ||
+            data?.errorMessage ||
+            data?.error ||
+            'M-Pesa STK Push failed.'
+        );
         return;
       }
 
@@ -312,95 +217,65 @@ export const useMenuCheckout = (cart: CartItem[]) => {
       setStkStatusMsg('Prompt sent! Enter your M-Pesa PIN on your phone to confirm payment...');
       emitCustomerNotification(
         'mpesa_stk_sent',
-        `Check ${phone.trim()} and enter your M-Pesa PIN for KES ${expectedTotal.toLocaleString()}.`
+        `Check ${cleanPhone} and enter your M-Pesa PIN for KES ${expectedTotal.toLocaleString()}.`
       );
 
       let attempts = 0;
       pollTimerRef.current = window.setInterval(async () => {
         attempts++;
         try {
-          const queryRes = await fetch(`${API_BASE_URL}/api/stk-query`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ checkoutRequestId: checkoutReqId }),
-          });
-          const queryData = await queryRes.json();
+          const queryData = await queryStkStatus(checkoutReqId);
           const resultCode = String(queryData.ResultCode ?? '').trim();
 
           if (resultCode === 'PENDING' || resultCode === '') {
             if (attempts >= 20) {
-              stopPolling();
-              inFlightRef.current = false;
-              setSubmitting(false);
-              setStkStatusMsg(null);
-              const timeoutMsg = 'Payment timed out before M-Pesa PIN was entered.';
-              setSubmitError(timeoutMsg);
-              emitCustomerNotification('payment_failed', timeoutMsg);
+              failCheckout('Payment timed out before M-Pesa PIN was entered.');
             }
             return;
           }
 
           if (resultCode === '0') {
             stopPolling();
-            const confirmRes = await fetch(`${API_BASE_URL}/api/orders/confirm`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                checkoutRequestId: checkoutReqId,
-                customerName: customerName.trim(),
-                phone: phone.trim(),
-                tableNumber: tableNumber.trim(),
-                itemsDescription: baseItemsDescription,
-                ticketCode,
-              }),
+            const confirm = await confirmPaidOrder({
+              checkoutRequestId: checkoutReqId,
+              customerName: cleanName,
+              phone: cleanPhone,
+              tableNumber: cleanTable,
+              itemsDescription: baseItemsDescription,
+              ticketCode,
             });
-            const confirmData = await confirmRes.json().catch(() => ({}));
             inFlightRef.current = false;
             setSubmitting(false);
             setStkStatusMsg(null);
 
-            if (confirmRes.ok) {
-              const finalTotal = confirmData.total || expectedTotal;
-              const finalCode = confirmData.ticketCode || ticketCode;
+            if (confirm.ok) {
+              const finalTotal = confirm.data.total || expectedTotal;
+              const finalCode = confirm.data.ticketCode || ticketCode;
               setOrderSubmitted({
                 ticketCode: finalCode,
                 method: 'mpesa',
                 total: finalTotal,
-                table: tableNumber.trim(),
+                table: cleanTable,
               });
               emitCustomerNotification(
                 'payment_verified',
-                `Payment received! Order ${finalCode} (KES ${Number(finalTotal).toLocaleString()}) sent to the bar for ${tableNumber.trim()}.`
+                `Payment received! Order ${finalCode} (KES ${Number(finalTotal).toLocaleString()}) sent to the bar for ${cleanTable}.`
               );
               emitStaffNotification(
                 'admin',
                 'admin_new_order',
-                `${tableNumber.trim()} M-Pesa order ${finalCode} (KES ${Number(finalTotal).toLocaleString()})`
+                `${cleanTable} M-Pesa order ${finalCode} (KES ${Number(finalTotal).toLocaleString()})`
               );
             } else {
-              const errMsg = confirmData?.error || 'Could not save verified order.';
-              setSubmitError(errMsg);
-              emitCustomerNotification('payment_failed', errMsg);
+              failCheckout(confirm.data?.error || 'Could not save verified order.');
             }
             return;
           }
 
-          stopPolling();
-          inFlightRef.current = false;
-          setSubmitting(false);
-          setStkStatusMsg(null);
-          const failMsg = queryData.ResultDesc || 'Payment was cancelled or declined on M-Pesa.';
-          setSubmitError(failMsg);
-          emitCustomerNotification('payment_failed', failMsg);
+          failCheckout(queryData.ResultDesc || 'Payment was cancelled or declined on M-Pesa.');
         } catch {
           if (attempts >= 20) {
-            stopPolling();
-            inFlightRef.current = false;
-            setSubmitting(false);
-            setStkStatusMsg(null);
-            const netErr = 'Could not confirm M-Pesa payment status. Order was NOT dispatched.';
-            setSubmitError(netErr);
-            emitCustomerNotification('payment_failed', netErr);
+            failCheckout('Could not confirm M-Pesa payment status. Order was NOT dispatched.');
           }
         }
       }, 3000);
