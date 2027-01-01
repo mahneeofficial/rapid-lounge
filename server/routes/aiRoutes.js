@@ -15,6 +15,7 @@ const aiJson = express.json({ limit: '5mb' });
 const feedbackJson = express.json({ limit: '16kb' });
 
 const RAPID_LOUNGE_MAPS_URL = 'https://maps.app.goo.gl/dz4Vodu6qLTf9ga26';
+const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
 const SYSTEM_PROMPT = `You are Rapid AI, the concierge assistant for Rapid Lounge Voi ("Sherehe Lazima!"), located on Kaloleni Main Road, Voi, Kenya (Plus Code: JH2Q+53 Voi).
 
@@ -63,18 +64,25 @@ router.post('/api/ai-chat', aiLimiter, aiJson, async (req, res) => {
       parts: [{ text: `${SYSTEM_PROMPT}\n\nLANGUAGE RULE:\n${langHint}` }],
     };
 
-    const contents = (Array.isArray(history) ? history.slice(-10) : []).map((h) => ({
-      role: h.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: String(h.text || '').slice(0, 1000) }],
-    }));
+    const contents = (Array.isArray(history) ? history.slice(-10) : [])
+      .filter((h) => h && typeof h === 'object' && String(h.text || '').trim())
+      .map((h) => ({
+        role: h.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: String(h.text || '').trim().slice(0, 1000) }],
+      }));
 
     const userParts = [];
     if (cleanMsg) userParts.push({ text: cleanMsg });
     if (imageBase64) {
+      const normalizedMime = String(imageMimeType || 'image/jpeg').trim().toLowerCase();
+      if (!ALLOWED_IMAGE_MIMES.has(normalizedMime)) {
+        return res.status(400).json({ error: 'Only JPEG, PNG, WebP, or GIF images are supported.' });
+      }
+      const rawData = String(imageBase64);
       userParts.push({
         inlineData: {
-          mimeType: imageMimeType || 'image/jpeg',
-          data: imageBase64.includes(',') ? imageBase64.split(',')[1] : imageBase64,
+          mimeType: normalizedMime,
+          data: rawData.includes(',') ? rawData.split(',')[1] : rawData,
         },
       });
     }
