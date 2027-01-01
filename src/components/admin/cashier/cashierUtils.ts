@@ -4,16 +4,25 @@ export interface BlockedPhone {
   reason: string;
 }
 
-export type OrderPaymentKind = 'cash' | 'card' | 'mpesa' | 'excluded';
+export type OrderPaymentKind = 'cash' | 'card' | 'mpesa' | 'pending' | 'excluded';
 
 export const getOrderPaymentKind = (order: any): OrderPaymentKind => {
   const status = String(order?.status || '').toUpperCase();
   if (
     status.includes('NO-SHOW') ||
     status.includes('CANCELLED') ||
-    status.includes('VOIDED')
+    status.includes('VOIDED') ||
+    status.includes('RELEASED')
   ) {
     return 'excluded';
+  }
+  if (
+    status.includes('VERIFY SMS') ||
+    status.includes('PENDING') ||
+    status.includes('AWAITING') ||
+    status.includes('UNVERIFIED')
+  ) {
+    return 'pending';
   }
 
   const method = String(order?.payment_method || '').toUpperCase();
@@ -43,7 +52,8 @@ export const isCashOrder = (orderOrStatus: any = '') => {
     if (
       upper.includes('NO-SHOW') ||
       upper.includes('CANCELLED') ||
-      upper.includes('VOIDED')
+      upper.includes('VOIDED') ||
+      upper.includes('RELEASED')
     ) {
       return false;
     }

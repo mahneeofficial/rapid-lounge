@@ -170,7 +170,7 @@ export const CashierCounterTab: React.FC = () => {
     orders.forEach((o) => {
       const amt = Number(o.total_amount || 0);
       const kind = getOrderPaymentKind(o);
-      if (kind === 'excluded') return;
+      if (kind === 'excluded' || kind === 'pending') return;
 
       if (kind === 'cash') {
         cashTotal += amt;
@@ -181,8 +181,11 @@ export const CashierCounterTab: React.FC = () => {
           const waiter = o.claimed_by || 'Unassigned';
           byWaiter[waiter] = (byWaiter[waiter] || 0) + amt;
         }
-      } else if (kind === 'card') cardTotal += amt;
-      else mpesaTotal += amt;
+      } else if (kind === 'card') {
+        cardTotal += amt;
+      } else if (kind === 'mpesa') {
+        mpesaTotal += amt;
+      }
     });
 
     const floatVal = Math.max(0, Number(openingFloat) || 0);
