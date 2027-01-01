@@ -24,7 +24,7 @@ import {
   type SoundPresetId,
 } from '../../utils/notificationSounds';
 
-type StaffRole = 'waiter' | 'bartender' | 'chef' | 'cashier' | 'housekeeping';
+type StaffRole = 'waiter' | 'bartender' | 'chef' | 'cashier' | 'housekeeping' | 'bouncer';
 
 interface WaiterSession {
   username: string;
@@ -34,7 +34,7 @@ interface WaiterSession {
 }
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
-const VALID_ROLES: StaffRole[] = ['waiter', 'bartender', 'chef', 'cashier', 'housekeeping'];
+const VALID_ROLES: StaffRole[] = ['waiter', 'bartender', 'chef', 'cashier', 'housekeeping', 'bouncer'];
 
 const ROLE_META: Record<StaffRole, { icon: string; title: string; subtitle: string }> = {
   waiter: { icon: '🛵', title: 'WAITER FLOOR DISPATCH', subtitle: 'Table Delivery & Pass Scan' },
@@ -42,12 +42,14 @@ const ROLE_META: Record<StaffRole, { icon: string; title: string; subtitle: stri
   chef: { icon: '📋', title: 'KITCHEN MANAGER CONSOLE', subtitle: 'Daily Stock, Waste & Prep QC' },
   cashier: { icon: '💵', title: 'CASHIER / COUNTER DESK', subtitle: 'Cash Handover & M-Pesa Totals' },
   housekeeping: { icon: '🛏️', title: 'ROOM CHECKER PORTAL', subtitle: 'Check-Out Inspections & Linen QC' },
+  bouncer: { icon: '🚪', title: 'GATE SECURITY PORTAL', subtitle: 'Pass Scan & Guest List Check-In' },
 };
 
 const normalizeRole = (role?: string, badge: string = ''): StaffRole => {
   const r = String(role || '').toLowerCase() as StaffRole;
   if (VALID_ROLES.includes(r)) return r;
   const b = badge.toLowerCase();
+  if (b.includes('bounc') || b.includes('secur') || b.includes('gate') || b.includes('door')) return 'bouncer';
   if (b.includes('bar')) return 'bartender';
   if (b.includes('chef') || b.includes('kitchen') || b.includes('cook')) return 'chef';
   if (b.includes('cashier') || b.includes('counter')) return 'cashier';
@@ -56,7 +58,7 @@ const normalizeRole = (role?: string, badge: string = ''): StaffRole => {
 };
 
 const shouldAlertRole = (role: StaffRole | undefined, orderStatus: string): boolean => {
-  if (!role || role === 'housekeeping') return false;
+  if (!role || role === 'housekeeping' || role === 'bouncer') return false;
   if (role === 'cashier') return orderStatus.toLowerCase().includes('cash');
   return true;
 };
@@ -128,7 +130,7 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
   }, []);
 
   const fetchOrders = useCallback(async () => {
-    if (!session?.sessionToken) return;
+    if (!session?.sessionToken || session.role === 'bouncer' || session.role === 'housekeeping') return;
     try {
       const res = await fetch(`${API_BASE_URL}/api/staff/orders`, {
         headers: { Authorization: `Bearer ${session.sessionToken}` },
@@ -186,9 +188,13 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
 
   useEffect(() => {
     if (!isOpen || !session?.sessionToken) return;
-    fetchOrders();
-    if (session.role === 'housekeeping') fetchInspections();
+    if (session.role === 'housekeeping') {
+      fetchInspections();
+      return;
+    }
+    if (session.role === 'bouncer') return;
 
+    fetchOrders();
     const interval = setInterval(() => {
       if (document.hidden) return;
       fetchOrders();
@@ -336,6 +342,12 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
             </div>
           )}
 
+          {session.role === 'bouncer' && (
+            <>
+              <PassVerifier staffName={session.username} />
+              <GateGuestList staffName={session.username} />
+            </>
+          )}
           {session.role === 'waiter' && (
             <>
               <PassVerifier staffName={session.username} />

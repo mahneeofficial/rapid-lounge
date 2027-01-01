@@ -70,8 +70,41 @@ const sendLockoutAlertIfLocked = (lockKey, admin, reason, req) => {
     .catch((err) => console.error('Lockout Alert Email Error:', err.response?.data || err.message));
 };
 
-router.get('/api/admin/me', requireAdminSession, (req, res) => {
-  res.json({ authenticated: true, admin: { id: req.admin.id, username: req.admin.username, role: 'admin' } });
+router.get('/api/admin/me', requireAdminSession, async (req, res) => {
+  const baseAdmin = {
+    id: req.admin.id,
+    username: req.admin.username,
+    role: 'admin',
+  };
+
+  if (!req.admin?.id || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    return res.json({ authenticated: true, admin: baseAdmin });
+  }
+
+  try {
+    const { data: rows } = await axios.get(
+      `${SUPABASE_URL}/rest/v1/admin_users?id=eq.${encodeURIComponent(String(req.admin.id))}&select=id,username,email,phone,avatar_url,totp_enabled&limit=1`,
+      { headers: sbHeaders(), timeout: 6000 }
+    );
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row) {
+      return res.json({ authenticated: true, admin: baseAdmin });
+    }
+    return res.json({
+      authenticated: true,
+      admin: {
+        id: row.id,
+        username: row.username,
+        email: row.email || '',
+        phone: row.phone || '',
+        avatar_url: row.avatar_url || '',
+        totp_enabled: Boolean(row.totp_enabled),
+        role: 'admin',
+      },
+    });
+  } catch {
+    return res.json({ authenticated: true, admin: baseAdmin });
+  }
 });
 
 router.post('/api/admin/hash-pin', requireAdminKey, smallJson, (req, res) => {
@@ -159,8 +192,13 @@ router.patch('/api/admin/profile', requireAdminSession, profileJson, async (req,
     if (!isSafeUrlOrDataImage(body.avatar_url)) return res.status(400).json({ error: 'Avatar must be HTTPS or an image under 2MB.' });
     updates.avatar_url = body.avatar_url;
   }
-  if (typeof body.totp_enabled === 'boolean') updates.totp_enabled = body.totp_enabled;
-  if (typeof body.totp_secret === 'string') {
+  if (typeof body.totp_enabled === 'boolean') {
+    updates.totp_enabled = body.totp_enabled;
+    if (!body.totp_enabled) {
+      updates.totp_secret = '';
+    }
+  }
+  if (typeof body.totp_secret === 'string' && updates.totp_enabled !== false) {
     updates.totp_secret = body.totp_secret.replace(/[^A-Z2-7]/gi, '').toUpperCase().slice(0, 64);
   }
 

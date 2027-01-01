@@ -5,7 +5,8 @@ export type NotificationRole =
   | 'bartender'
   | 'chef'
   | 'cashier'
-  | 'housekeeping';
+  | 'housekeeping'
+  | 'bouncer';
 
 export type CustomerNotificationKey =
   | 'mpesa_stk_sent'
@@ -63,7 +64,10 @@ export type CustomerNotificationKey =
   | 'cashier_new_cash_order'
   | 'cashier_manual_till'
   // Housekeeping
-  | 'housekeeping_room_checkout';
+  | 'housekeeping_room_checkout'
+  // Bouncer / Gate Security
+  | 'bouncer_new_booking'
+  | 'bouncer_sms_check';
 
 export interface CustomerNotificationItem {
   id: string;
@@ -137,6 +141,9 @@ export const NOTIFICATION_DEFAULTS: Record<
   cashier_manual_till: { title: 'Manual Till Receipt Submitted', tone: 'info', icon: '🧾' },
   // Housekeeping
   housekeeping_room_checkout: { title: 'Room Ready for Inspection', tone: 'info', icon: '🛏️' },
+  // Bouncer / Gate Security
+  bouncer_new_booking: { title: 'New Guest Pass Issued', tone: 'info', icon: '🚪' },
+  bouncer_sms_check: { title: 'Manual Till SMS Check', tone: 'warning', icon: '⚠️' },
 };
 
 export function emitCustomerNotification(
