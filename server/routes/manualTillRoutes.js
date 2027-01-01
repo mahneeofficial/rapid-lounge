@@ -20,6 +20,39 @@ const ensureSupabase = (res) => {
   return true;
 };
 
+async function releaseClaimedReceipt(receiptCode) {
+  if (!receiptCode || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return;
+  await axios
+    .delete(
+      `${SUPABASE_URL}/rest/v1/used_mpesa_receipts?receipt_code=eq.${encodeURIComponent(receiptCode)}`,
+      { headers: sbHeaders(), timeout: 5000 }
+    )
+    .catch(() => {});
+}
+
+async function buildVerifiedItemsDescription(cartItems, fallbackText = '') {
+  if (!Array.isArray(cartItems) || cartItems.length === 0) {
+    return String(fallbackText || '').trim().replace(/[[\]]/g, '').slice(0, 300);
+  }
+  try {
+    const { data } = await axios.get(
+      `${SUPABASE_URL}/rest/v1/menu_items?select=id,name&limit=500`,
+      { headers: sbHeaders(), timeout: 8000 }
+    );
+    const byId = new Map((Array.isArray(data) ? data : []).map((m) => [String(m.id), String(m.name || 'Item').trim()]));
+    const parts = [];
+    for (const item of cartItems) {
+      const qty = Math.max(1, Math.min(100, Math.floor(Number(item?.qty || 1))));
+      const realName = byId.get(String(item?.id));
+      if (realName) parts.push(`${qty}x ${realName}`);
+    }
+    if (parts.length > 0) return parts.join(', ').slice(0, 300);
+  } catch {
+    // Fall back to sanitized text if catalog lookup temporarily fails
+  }
+  return String(fallbackText || '').trim().replace(/[[\]]/g, '').slice(0, 300);
+}
+
 async function fetchPromoDiscountPercent(rawCode) {
   const code = String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
   if (!code) return { code: null, discountPercent: 0 };
@@ -126,15 +159,18 @@ router.post('/api/orders/manual-till', orderLimiter, smallJson, async (req, res)
   }
 
   try {
+    const verifiedDesc = await buildVerifiedItemsDescription(req.body?.cartItems, req.body?.itemsDescription);
+    const unitBooked = verifiedDesc ? `${tableNumber} [${verifiedDesc}]` : tableNumber;
     const promoNote = appliedPromo.code ? ` [${appliedPromo.code} -${appliedPromo.discountPercent}%]` : '';
     const tipNote = tipAmount > 0 ? ` + Tip KES ${tipAmount}` : '';
+
     await axios.post(
       `${SUPABASE_URL}/rest/v1/orders`,
       {
         ticket_code: ticketCode,
         customer_name: customerName,
         phone,
-        unit_booked: tableNumber,
+        unit_booked: unitBooked,
         total_amount: totalAmount,
         status: `MANUAL TILL ${TILL_NUMBER} [${receiptCode}]${promoNote}${tipNote} — Verify SMS & Amount`,
         is_redeemed: false,
@@ -152,6 +188,7 @@ router.post('/api/orders/manual-till', orderLimiter, smallJson, async (req, res)
     });
     res.json({ ok: true, ticketCode, receiptCode, total: totalAmount });
   } catch (error) {
+    await releaseClaimedReceipt(receiptCode);
     console.error('Manual Till Error:', error.response?.data || error.message);
     res.status(500).json({ error: 'Could not submit manual till receipt.' });
   }
@@ -289,6 +326,7 @@ router.post('/api/events/book-ticket', orderLimiter, smallJson, async (req, res)
 
     res.json({ ok: true, ticketCode, totalAmount });
   } catch (error) {
+    if (unitPrice > 0) await releaseClaimedReceipt(receiptCode);
     console.error('Event Ticket Booking Error:', error.response?.data || error.message);
     res.status(500).json({ error: 'Could not save event ticket. Please try again.' });
   }

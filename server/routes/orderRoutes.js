@@ -102,7 +102,13 @@ async function checkCashAbuseRules(normalizedPhone, ip) {
 
     const activeCashCount = rows.filter((r) => {
       const st = String(r.status || '').toUpperCase();
-      return st.includes('CASH') && st !== 'DELIVERED & COMPLETED' && !st.includes('NO-SHOW');
+      return (
+        st.includes('CASH') &&
+        st !== 'DELIVERED & COMPLETED' &&
+        !st.includes('NO-SHOW') &&
+        !st.includes('CANCELLED') &&
+        !st.includes('VOIDED')
+      );
     }).length;
 
     if (activeCashCount >= MAX_ACTIVE_CASH_ORDERS_PER_PHONE) {
