@@ -215,21 +215,26 @@ router.patch('/api/admin/profile', requireAdminSession, profileJson, async (req,
   if (Object.keys(updates).length === 0) return res.status(400).json({ error: 'No valid profile updates provided.' });
 
   try {
+    let nextTv = null;
     if (rotatedPassword) {
       const { data: currRows } = await axios.get(
         `${SUPABASE_URL}/rest/v1/admin_users?id=eq.${encodeURIComponent(String(req.admin.id))}&select=token_version&limit=1`,
         { headers: sbHeaders(), timeout: 8000 }
       );
-      const nextTv = Number(currRows?.[0]?.token_version || 1) + 1;
+      nextTv = Number(currRows?.[0]?.token_version || 1) + 1;
       updates.token_version = nextTv;
-      const freshToken = signSessionToken({ id: req.admin.id, username: req.admin.username, role: 'admin', tv: nextTv });
-      res.setHeader('Set-Cookie', `rl_admin_session=${encodeURIComponent(freshToken)}; ${COOKIE_OPTS}; Max-Age=7200`);
     }
 
     await axios.patch(`${SUPABASE_URL}/rest/v1/admin_users?id=eq.${encodeURIComponent(String(req.admin.id))}`, updates, {
       headers: sbHeaders(),
       timeout: 10000,
     });
+
+    if (rotatedPassword && nextTv !== null) {
+      const freshToken = signSessionToken({ id: req.admin.id, username: req.admin.username, role: 'admin', tv: nextTv });
+      res.setHeader('Set-Cookie', `rl_admin_session=${encodeURIComponent(freshToken)}; ${COOKIE_OPTS}; Max-Age=7200`);
+    }
+
     pushAuditLog({
       event: rotatedPassword ? 'ADMIN_PASSWORD_ROTATED' : 'ADMIN_PROFILE_UPDATED',
       name: req.admin.username,
