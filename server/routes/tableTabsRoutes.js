@@ -23,6 +23,16 @@ const ensureSupabase = (res) => {
   return true;
 };
 
+async function releaseClaimedReceipt(receiptCode) {
+  if (!receiptCode || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return;
+  await axios
+    .delete(
+      `${SUPABASE_URL}/rest/v1/used_mpesa_receipts?receipt_code=eq.${encodeURIComponent(receiptCode)}`,
+      { headers: sbHeaders(), timeout: 5000 }
+    )
+    .catch(() => {});
+}
+
 async function loadVerifiedStkRecord(cid) {
   if (callbackResults.has(cid)) return callbackResults.get(cid);
   try {
@@ -177,6 +187,7 @@ router.post('/api/tabs/:id/settle', orderLimiter, smallJson, async (req, res) =>
     return res.status(400).json({ error: 'Tab id and checkoutRequestId are required.' });
   }
 
+  let claimedReceipt = '';
   try {
     const { data: rows } = await axios.get(
       `${SUPABASE_URL}/rest/v1/table_tabs?id=eq.${encodeURIComponent(id)}&status=eq.open&limit=1`,
@@ -197,14 +208,16 @@ router.post('/api/tabs/:id/settle', orderLimiter, smallJson, async (req, res) =>
       });
     }
 
-    const verifiedReceipt = String(payment.receiptNumber || req.body?.receiptNumber || '')
+    const verifiedReceipt = String(payment.receiptNumber || '')
       .trim()
       .toUpperCase()
       .replace(/[^A-Z0-9_-]/g, '')
       .slice(0, 32);
 
     if (!verifiedReceipt) {
-      return res.status(400).json({ error: 'Verified M-Pesa receipt number is missing.' });
+      return res.status(409).json({
+        error: 'M-Pesa receipt confirmation is still arriving. Please retry in a few seconds.',
+      });
     }
 
     try {
@@ -219,6 +232,7 @@ router.post('/api/tabs/:id/settle', orderLimiter, smallJson, async (req, res) =>
         },
         { headers: sbHeaders(), timeout: 8000 }
       );
+      claimedReceipt = verifiedReceipt;
     } catch (err) {
       if (err.response?.status === 409 || err.response?.data?.code === '23505') {
         pushAuditLog({ event: 'DUPLICATE_TAB_RECEIPT_BLOCKED', tabId: tab.id, receiptNumber: verifiedReceipt, ip: req.ip, timestamp: new Date().toISOString() });
@@ -237,6 +251,7 @@ router.post('/api/tabs/:id/settle', orderLimiter, smallJson, async (req, res) =>
     pushAuditLog({ event: 'TAB_SETTLED_MPESA', tabId: tab.id, tableCode: tab.table_code, subtotal: tabSubtotal, receiptNumber: verifiedReceipt, checkoutRequestId, timestamp: nowIso });
     res.json({ ok: true, tab: Array.isArray(updated) ? updated[0] : { ...tab, status: 'paid' }, receiptNumber: verifiedReceipt });
   } catch (error) {
+    if (claimedReceipt) await releaseClaimedReceipt(claimedReceipt);
     console.error('Tab Settle Error:', error.response?.data || error.message);
     res.status(500).json({ error: 'Could not close settled tab right now.' });
   }
