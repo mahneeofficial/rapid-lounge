@@ -93,6 +93,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
             }}
             onDisable2fa={s.handleDisable2fa}
             onCopyRecoveryCodes={s.handleCopyRecoveryCodes}
+            onRefreshProfile={() => s.refreshProfileFromServer(true)}
           />
         )}
 
