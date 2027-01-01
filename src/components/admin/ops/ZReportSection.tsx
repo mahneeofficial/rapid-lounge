@@ -14,9 +14,18 @@ const classifyOrderPayment = (
   order: any
 ): 'mpesa' | 'cash' | 'card' | 'pending' | 'excluded' => {
   const st = String(order?.status || '').toUpperCase();
-  if (st.includes('NO-SHOW') || st.includes('CANCELLED') || st.includes('VOIDED')) {
+  if (st.includes('NO-SHOW') || st.includes('CANCELLED') || st.includes('VOIDED') || st.includes('RELEASED')) {
     return 'excluded';
   }
+  if (
+    st.includes('VERIFY SMS') ||
+    st.includes('PENDING') ||
+    st.includes('AWAITING') ||
+    st.includes('UNVERIFIED')
+  ) {
+    return 'pending';
+  }
+
   const method = String(order?.payment_method || '').toUpperCase();
   const desc = String(order?.unit_booked || order?.items_description || '').toUpperCase();
 
@@ -42,6 +51,12 @@ const classifyOrderPayment = (
   return 'pending';
 };
 
+const matchesReportDate = (rawIso: unknown, reportDate: string): boolean => {
+  if (!rawIso) return true;
+  const s = String(rawIso);
+  return s.slice(0, 10) === reportDate;
+};
+
 export const ZReportSection: React.FC<ZReportSectionProps> = ({
   reportDate,
   setReportDate,
@@ -59,6 +74,7 @@ export const ZReportSection: React.FC<ZReportSectionProps> = ({
     let pendingOrders = 0;
 
     orders.forEach((o) => {
+      if (!matchesReportDate(o.created_at, reportDate)) return;
       const amt = Number(o.total_amount || 0);
       const bucket = classifyOrderPayment(o);
       if (bucket === 'cash') cashOrders += amt;
@@ -67,9 +83,21 @@ export const ZReportSection: React.FC<ZReportSectionProps> = ({
       else if (bucket === 'pending') pendingOrders += amt;
     });
 
-    const bookingRev = reservations
-      .filter((r) => r.status !== 'Cancelled')
-      .reduce((sum, r) => sum + Number(r.total_amount || 0), 0);
+    let bookingRev = 0;
+    reservations.forEach((r) => {
+      if (String(r.date || '') !== reportDate) return;
+      const st = String(r.status || '').toUpperCase();
+      const paySt = String(r.payment_status || '').toUpperCase();
+      if (st.includes('CANCEL') || st.includes('NO-SHOW') || st.includes('RELEASED') || st.includes('VOID')) {
+        return;
+      }
+      const amt = Number(r.total_amount || 0);
+      if (st.includes('PENDING') || paySt.includes('VERIFY SMS') || paySt.includes('UNVERIFIED')) {
+        pendingOrders += amt;
+      } else {
+        bookingRev += amt;
+      }
+    });
 
     const totalExpenses = expenses
       .filter((e) => e.expense_date === reportDate)
@@ -96,9 +124,9 @@ export const ZReportSection: React.FC<ZReportSectionProps> = ({
       `Cash Bar Orders,${zTotals.cashOrders}`,
       `Card (PDQ) Orders,${zTotals.cardOrders}`,
       `VIP & Room Bookings,${zTotals.bookingRev}`,
-      `Pending/Unpaid Orders,${zTotals.pendingOrders}`,
+      `Pending / Unverified,${zTotals.pendingOrders}`,
       `Gross Revenue,${zTotals.grossRevenue}`,
-      `Today's Expenses,${zTotals.totalExpenses}`,
+      `Expenses (${reportDate}),${zTotals.totalExpenses}`,
       `Estimated Net Profit,${zTotals.netProfit}`,
     ];
     const link = document.createElement('a');
@@ -141,7 +169,7 @@ export const ZReportSection: React.FC<ZReportSectionProps> = ({
             📊 1-Click End-of-Night Z-Report
           </h4>
           <p className="text-[11px] text-zinc-400 mt-0.5">
-            Live breakdown of M-Pesa Till, Cash orders, Card (PDQ), VIP bookings, expenses, and estimated net profit.
+            Live breakdown for <span className="font-mono text-zinc-200">{reportDate}</span> — unverified Manual Till / SMS entries stay in Pending until confirmed.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -199,13 +227,13 @@ export const ZReportSection: React.FC<ZReportSectionProps> = ({
           </p>
         </div>
         <div className="bg-zinc-900 border border-zinc-800 p-4 rounded-xl">
-          <p className="text-[10px] font-mono text-zinc-400 uppercase">VIP &amp; Room Bookings</p>
+          <p className="text-[10px] font-mono text-zinc-400 uppercase">Confirmed Bookings</p>
           <p className="text-lg font-black text-white font-mono">
             KES {zTotals.bookingRev.toLocaleString()}
           </p>
         </div>
         <div className="bg-red-500/10 border border-red-500/30 p-4 rounded-xl">
-          <p className="text-[10px] font-mono text-red-400 uppercase">Pending / Unpaid</p>
+          <p className="text-[10px] font-mono text-red-400 uppercase">Pending / Unverified</p>
           <p className="text-lg font-black text-red-300 font-mono">
             KES {zTotals.pendingOrders.toLocaleString()}
           </p>
@@ -221,7 +249,7 @@ export const ZReportSection: React.FC<ZReportSectionProps> = ({
       <div className="bg-amber-500 text-black p-4 rounded-xl flex justify-between items-center">
         <div>
           <p className="text-[10px] font-mono font-bold uppercase opacity-80">
-            Gross: KES {zTotals.grossRevenue.toLocaleString()}
+            Gross Confirmed: KES {zTotals.grossRevenue.toLocaleString()}
           </p>
           <p className="text-xs font-extrabold uppercase">Estimated Net Profit</p>
         </div>

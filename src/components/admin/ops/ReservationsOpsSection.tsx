@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../../../supabaseClient';
 
 interface ReservationsOpsSectionProps {
@@ -7,6 +7,39 @@ interface ReservationsOpsSectionProps {
   onRefresh: () => void;
   onNotice: (msg: string) => void;
 }
+
+const GRACE_MINUTES = 30;
+
+const formatEatTimestamp = (iso?: string): string => {
+  if (!iso) return '';
+  try {
+    return new Date(iso).toLocaleString('en-KE', {
+      timeZone: 'Africa/Nairobi',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+};
+
+const getGraceBadge = (
+  row: any,
+  nowMs: number
+): { label: string; overdue: boolean } | null => {
+  const refIso = row?.created_at;
+  if (!refIso) return null;
+  const createdMs = new Date(refIso).getTime();
+  if (!Number.isFinite(createdMs)) return null;
+  const deadlineMs = createdMs + GRACE_MINUTES * 60 * 1000;
+  const diffMin = Math.ceil((deadlineMs - nowMs) / 60000);
+  if (diffMin > 0) {
+    return { label: `Grace: ${diffMin}m left`, overdue: false };
+  }
+  return { label: `Overdue +${Math.abs(diffMin)}m`, overdue: true };
+};
 
 export const ReservationsOpsSection: React.FC<ReservationsOpsSectionProps> = ({
   todayStr,
@@ -17,6 +50,12 @@ export const ReservationsOpsSection: React.FC<ReservationsOpsSectionProps> = ({
   const [filter, setFilter] = useState<'today' | 'pending' | 'all'>('today');
   const [search, setSearch] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -107,6 +146,8 @@ export const ReservationsOpsSection: React.FC<ReservationsOpsSectionProps> = ({
             const isArrived = lower.includes('arrived') || lower.includes('checked in');
             const isReleased = lower.includes('no-show') || lower.includes('cancel') || lower.includes('released');
             const isBusy = busyId === r.id;
+            const bookedAt = formatEatTimestamp(r.created_at);
+            const grace = !isArrived && !isReleased ? getGraceBadge(r, nowMs) : null;
 
             return (
               <div
@@ -128,6 +169,17 @@ export const ReservationsOpsSection: React.FC<ReservationsOpsSectionProps> = ({
                     >
                       {status}
                     </span>
+                    {grace && (
+                      <span
+                        className={`text-[10px] px-2 py-0.5 rounded-full font-mono font-bold border ${
+                          grace.overdue
+                            ? 'bg-red-500/20 text-red-300 border-red-500/40'
+                            : 'bg-sky-500/15 text-sky-300 border-sky-500/40'
+                        }`}
+                      >
+                        {grace.label}
+                      </span>
+                    )}
                   </div>
                   <p className="text-[11px] text-zinc-400 font-mono">
                     {r.unit_booked || 'VIP Unit'} • {r.date || '—'} {r.time ? `• ${r.time}` : ''} • KES{' '}
@@ -135,6 +187,7 @@ export const ReservationsOpsSection: React.FC<ReservationsOpsSectionProps> = ({
                   </p>
                   <p className="text-[10px] text-zinc-500 font-mono">
                     {r.phone || 'No phone'} • {r.payment_status || 'Unverified'}
+                    {bookedAt ? ` • Booked ${bookedAt} EAT` : ''}
                   </p>
                 </div>
 
