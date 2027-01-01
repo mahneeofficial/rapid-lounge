@@ -6,7 +6,10 @@ import { GroupSplitPay, type GroupPayState } from '../payments/GroupSplitPay';
 import { CheckoutExtrasPanel } from '../payments/CheckoutExtrasPanel';
 import { SettleTabPanel } from '../payments/SettleTabPanel';
 import { MpesaWaitingAnimation } from '../ui/MpesaWaitingAnimation';
+import { QrTableBar } from './sidebar/QrTableBar';
+import { CashChangePanel } from './sidebar/CashChangePanel';
 import { useAppLanguage } from '../../utils/i18n';
+import { resolveTillForZone } from '../../utils/tillConfig';
 
 interface MenuOrderSidebarProps {
   cart: CartItem[];
@@ -23,6 +26,8 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
 }) => {
   const { t } = useAppLanguage();
   const c = useMenuCheckout(cart);
+  const tillInfo = resolveTillForZone(c.tableNumber);
+
   const [mode, setMode] = useState<'single' | 'group' | 'tab'>('single');
   const [qrTableDetected, setQrTableDetected] = useState<string | null>(null);
   const [qrSig, setQrSig] = useState<string | null>(null);
@@ -40,7 +45,6 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
   const [tabMsg, setTabMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [tabLoading, setTabLoading] = useState(false);
 
-  // Table-Specific QR Auto-Fill: reads ?table=DJ-04&sig=<hmac>
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -48,13 +52,9 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
       const sig = (params.get('sig') || '').trim();
       if (scanned) {
         setQrTableDetected(scanned);
-        if (!c.tableNumber.trim()) {
-          c.setTableNumber(scanned);
-        }
+        if (!c.tableNumber.trim()) c.setTableNumber(scanned);
       }
-      if (sig) {
-        setQrSig(sig);
-      }
+      if (sig) setQrSig(sig);
     } catch {
       // Ignore URL parse errors
     }
@@ -71,9 +71,7 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
   const effectiveTotal = extras.finalPayable > 0 ? extras.finalPayable : c.cartTotal;
   const verifiedCartPayload = cart.map((i) => ({ id: i.id, qty: i.qty }));
   const liveChange =
-    c.cashTendered !== null && c.cashTendered > effectiveTotal
-      ? c.cashTendered - effectiveTotal
-      : 0;
+    c.cashTendered !== null && c.cashTendered > effectiveTotal ? c.cashTendered - effectiveTotal : 0;
   const cashTooLow = c.cashTendered !== null && c.cashTendered < effectiveTotal;
 
   const handleCallWaiter = async () => {
@@ -91,22 +89,13 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) {
-        setCallWaiterMsg({
-          type: 'err',
-          text: data?.error || 'Could not alert a waiter right now.',
-        });
-      } else {
-        setCallWaiterMsg({
-          type: 'ok',
-          text: data?.message || `Waiter notified for ${qrTableDetected}!`,
-        });
-      }
+      setCallWaiterMsg(
+        !res.ok || !data.ok
+          ? { type: 'err', text: data?.error || 'Could not alert a waiter right now.' }
+          : { type: 'ok', text: data?.message || `Waiter notified for ${qrTableDetected}!` }
+      );
     } catch {
-      setCallWaiterMsg({
-        type: 'err',
-        text: 'Server offline. Please wave a waiter or use WhatsApp.',
-      });
+      setCallWaiterMsg({ type: 'err', text: 'Server offline. Please wave a waiter or use WhatsApp.' });
     } finally {
       setCallingWaiter(false);
     }
@@ -201,6 +190,9 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
     }
   };
 
+  const showMpesaStage =
+    c.paymentMethod === 'mpesa' && (c.submitting || Boolean(c.submitError));
+
   return (
     <div className="space-y-4">
       <div className="bg-zinc-900/90 border border-zinc-800/80 p-5 sm:p-6 rounded-3xl space-y-5 shadow-2xl backdrop-blur-md sticky top-24">
@@ -214,39 +206,13 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
         </div>
 
         {qrTableDetected && !c.orderSubmitted && (
-          <div className="space-y-2">
-            <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-[11px] font-mono">
-              <div className="min-w-0">
-                <span className="text-emerald-400 font-bold block truncate">
-                  QR Table: {qrTableDetected}
-                </span>
-                <span className="text-emerald-300/80 text-[10px]">
-                  {qrSig ? 'Verified table link' : 'Auto-filled'}
-                </span>
-              </div>
-              {qrSig && (
-                <button
-                  type="button"
-                  onClick={handleCallWaiter}
-                  disabled={callingWaiter}
-                  className="shrink-0 bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-black font-bold px-3 py-1.5 rounded-lg text-[10px] transition"
-                >
-                  {callingWaiter ? 'Calling...' : '🔔 Call Waiter'}
-                </button>
-              )}
-            </div>
-            {callWaiterMsg && (
-              <div
-                className={`text-[11px] font-bold px-3 py-2 rounded-xl border ${
-                  callWaiterMsg.type === 'ok'
-                    ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-400'
-                    : 'bg-red-500/10 border-red-500/40 text-red-400'
-                }`}
-              >
-                {callWaiterMsg.text}
-              </div>
-            )}
-          </div>
+          <QrTableBar
+            qrTableDetected={qrTableDetected}
+            qrSig={qrSig}
+            callingWaiter={callingWaiter}
+            callWaiterMsg={callWaiterMsg}
+            onCallWaiter={handleCallWaiter}
+          />
         )}
 
         {c.orderSubmitted ? (
@@ -303,12 +269,16 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
               <div className="space-y-1 text-xs">
                 <div className="flex justify-between items-center font-bold">
                   <span className="text-zinc-400">{t('totalPayable', 'Total Payable')}:</span>
-                  <span className="text-amber-400 font-mono text-base">{formatPrice(effectiveTotal)}</span>
+                  <span className="text-amber-400 font-mono text-base">
+                    {formatPrice(effectiveTotal)}
+                  </span>
                 </div>
                 {(extras.discountAmount > 0 || extras.tipAmount > 0) && (
                   <p className="text-[10px] font-mono text-zinc-400 text-right">
                     Subtotal KES {c.cartTotal.toLocaleString()}
-                    {extras.discountAmount > 0 ? ` − KES ${extras.discountAmount.toLocaleString()} (${extras.promoCode})` : ''}
+                    {extras.discountAmount > 0
+                      ? ` - KES ${extras.discountAmount.toLocaleString()} (${extras.promoCode})`
+                      : ''}
                     {extras.tipAmount > 0 ? ` + KES ${extras.tipAmount.toLocaleString()} tip` : ''}
                   </p>
                 )}
@@ -317,6 +287,7 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
               <CheckoutExtrasPanel
                 subtotal={c.cartTotal}
                 allowDeposit={false}
+                tillNumber={tillInfo.tillNumber}
                 onExtrasChange={setExtras}
                 onManualTillSubmit={handleManualTillSubmit}
               />
@@ -334,8 +305,19 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
                 <div className="grid grid-cols-4 gap-1">
                   {(['mpesa', 'group', 'tab', 'cash'] as const).map((opt) => {
                     const active =
-                      opt === 'group' ? mode === 'group' : opt === 'tab' ? mode === 'tab' : mode === 'single' && c.paymentMethod === opt;
-                    const label = opt === 'mpesa' ? 'M-Pesa' : opt === 'group' ? 'Group' : opt === 'tab' ? 'Tab' : t('payCash', 'Cash');
+                      opt === 'group'
+                        ? mode === 'group'
+                        : opt === 'tab'
+                        ? mode === 'tab'
+                        : mode === 'single' && c.paymentMethod === opt;
+                    const label =
+                      opt === 'mpesa'
+                        ? 'M-Pesa'
+                        : opt === 'group'
+                        ? 'Group'
+                        : opt === 'tab'
+                        ? 'Tab'
+                        : t('payCash', 'Cash');
                     return (
                       <button
                         key={opt}
@@ -362,11 +344,12 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
 
               <input
                 type="text"
-                placeholder="Table Number (e.g. DJ-04, Main-02)"
+                placeholder="Enter your table / room (e.g. DJ-04)"
                 value={c.tableNumber}
                 onChange={(e) => c.setTableNumber(e.target.value)}
                 className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500 font-bold"
               />
+
               <input
                 type="text"
                 placeholder={t('fullName', 'Full Name')}
@@ -408,7 +391,9 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
                     onClick={handleAddToOpenTab}
                     className="w-full bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-black font-extrabold py-3.5 rounded-xl text-xs transition"
                   >
-                    {tabLoading ? 'Adding to Tab...' : `Add KES ${c.cartTotal.toLocaleString()} to Table Tab`}
+                    {tabLoading
+                      ? 'Adding to Tab...'
+                      : `Add KES ${c.cartTotal.toLocaleString()} to Table Tab`}
                   </button>
                   <SettleTabPanel defaultTableCode={c.tableNumber} defaultPhone={c.phone} />
                 </div>
@@ -427,92 +412,33 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
                   />
 
                   {c.paymentMethod === 'cash' && (
-                    <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 space-y-2">
-                      <label className="text-[10px] text-zinc-400 font-mono uppercase font-bold block">
-                        Paying with Cash — Need Change?
-                      </label>
-                      <div className="grid grid-cols-4 gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCustomCashMode(false);
-                            c.setCashTendered(null);
-                          }}
-                          className={`py-1.5 rounded-lg text-[10px] font-bold border transition ${
-                            !customCashMode && c.cashTendered === null
-                              ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/50'
-                              : 'bg-zinc-900 border-zinc-800 text-zinc-400'
-                          }`}
-                        >
-                          Exact
-                        </button>
-                        {[1000, 2000].map((note) => (
-                          <button
-                            key={note}
-                            type="button"
-                            onClick={() => {
-                              setCustomCashMode(false);
-                              c.setCashTendered(note);
-                            }}
-                            className={`py-1.5 rounded-lg text-[10px] font-bold border transition font-mono ${
-                              !customCashMode && c.cashTendered === note
-                                ? 'bg-amber-500/20 text-amber-400 border-amber-500/50'
-                                : 'bg-zinc-900 border-zinc-800 text-zinc-400'
-                            }`}
-                          >
-                            {note.toLocaleString()}
-                          </button>
-                        ))}
-                        <button
-                          type="button"
-                          onClick={() => setCustomCashMode(true)}
-                          className={`py-1.5 rounded-lg text-[10px] font-bold border transition ${
-                            customCashMode
-                              ? 'bg-amber-500/20 text-amber-400 border-amber-500/50'
-                              : 'bg-zinc-900 border-zinc-800 text-zinc-400'
-                          }`}
-                        >
-                          Custom
-                        </button>
-                      </div>
-
-                      {customCashMode && (
-                        <input
-                          type="number"
-                          min={0}
-                          inputMode="numeric"
-                          placeholder="Enter cash amount (e.g. 1500)"
-                          value={c.cashTendered ?? ''}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            c.setCashTendered(val === '' ? null : Math.max(0, Number(val)));
-                          }}
-                          className="w-full bg-zinc-900 border border-zinc-700 rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-amber-500"
-                        />
-                      )}
-
-                      {cashTooLow ? (
-                        <p className="text-[10px] font-mono font-bold text-red-400">
-                          Amount is below KES {effectiveTotal.toLocaleString()}.
-                        </p>
-                      ) : liveChange > 0 ? (
-                        <p className="text-[10px] font-mono font-bold text-emerald-400">
-                          Waiter brings KES {liveChange.toLocaleString()} change
-                        </p>
-                      ) : (
-                        <p className="text-[10px] font-mono text-zinc-500">
-                          No change needed — exact KES {effectiveTotal.toLocaleString()}.
-                        </p>
-                      )}
-                    </div>
+                    <CashChangePanel
+                      effectiveTotal={effectiveTotal}
+                      cashTendered={c.cashTendered}
+                      setCashTendered={c.setCashTendered}
+                      customCashMode={customCashMode}
+                      setCustomCashMode={setCustomCashMode}
+                      liveChange={liveChange}
+                      cashTooLow={cashTooLow}
+                    />
                   )}
 
-                  {c.submitting && c.paymentMethod === 'mpesa' ? (
+                  {showMpesaStage ? (
                     <MpesaWaitingAnimation
                       compact
                       amount={effectiveTotal}
-                      tillNumber="1815773"
+                      tillNumber={tillInfo.tillNumber}
+                      status={c.submitting ? 'waiting' : 'failed'}
+                      resultDesc={c.submitError || undefined}
                       statusText={c.stkStatusMsg || 'Sending M-Pesa PIN prompt...'}
+                      onSwitchToManualTill={() => {
+                        setMode('single');
+                        c.setPaymentMethod('cash');
+                      }}
+                      onTryAgain={() => {
+                        const fakeEvent = { preventDefault: () => {} } as React.FormEvent;
+                        c.handleCheckout(fakeEvent, effectiveTotal);
+                      }}
                     />
                   ) : (
                     c.stkStatusMsg && (
@@ -522,7 +448,7 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
                     )
                   )}
 
-                  {c.submitError && (
+                  {c.submitError && c.paymentMethod === 'cash' && (
                     <div className="bg-red-500/10 border border-red-500/40 text-red-400 text-[11px] font-bold p-2.5 rounded-xl">
                       {c.submitError}
                     </div>
@@ -542,10 +468,10 @@ export const MenuOrderSidebar: React.FC<MenuOrderSidebarProps> = ({
                         ? 'Sending to Bar...'
                         : 'Waiting for M-Pesa PIN...'
                       : c.paymentMethod === 'cash'
-                        ? liveChange > 0
-                          ? `Order Cash (${c.cashTendered?.toLocaleString()} • Change ${liveChange.toLocaleString()})`
-                          : `Order Now — Pay KES ${effectiveTotal.toLocaleString()} Cash`
-                        : `Pay KES ${effectiveTotal.toLocaleString()} via M-Pesa`}
+                      ? liveChange > 0
+                        ? `Order Cash (${c.cashTendered?.toLocaleString()} — Change ${liveChange.toLocaleString()})`
+                        : `Order Now — Pay KES ${effectiveTotal.toLocaleString()} Cash`
+                      : `Pay KES ${effectiveTotal.toLocaleString()} via M-Pesa`}
                   </button>
                 </>
               )}
