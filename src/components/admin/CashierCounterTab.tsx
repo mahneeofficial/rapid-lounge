@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { supabase } from '../../supabaseClient';
-import { adminInsert, adminDelete } from '../../utils/adminApi';
+import { adminFetchTable, adminInsert, adminDelete } from '../../utils/adminApi';
 import {
   getOrderPaymentKind,
   isCashOrder,
@@ -104,17 +103,22 @@ export const CashierCounterTab: React.FC<CashierCounterTabProps> = ({
       return;
     }
 
-    const [{ data: orderData }, { data: handoverData }, { data: blockedData }] =
-      await Promise.all([
-        supabase.from('orders').select('*').order('id', { ascending: false }),
-        supabase.from('cash_handovers').select('id, order_id'),
-        supabase.from('blocked_phones').select('id, phone, reason'),
+    try {
+      const [orderData, handoverData, blockedData] = await Promise.all([
+        adminFetchTable<any>('orders', { order: 'id.desc', limit: 200 }),
+        adminFetchTable<any>('cash_handovers', { select: 'id,order_id' }),
+        adminFetchTable<BlockedPhone>('blocked_phones', { select: 'id,phone,reason' }),
       ]);
 
-    if (orderData) setOrders(orderData);
-    if (handoverData) applyHandoverRows(handoverData);
-    if (blockedData) setBlockedPhones(blockedData as BlockedPhone[]);
-    setLoading(false);
+      setOrders(orderData);
+      applyHandoverRows(handoverData);
+      setBlockedPhones(blockedData);
+      setErrorMsg('');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not load cashier desk data.');
+    } finally {
+      setLoading(false);
+    }
   }, [sessionToken, onAuthExpired]);
 
   useEffect(() => {
@@ -264,12 +268,12 @@ export const CashierCounterTab: React.FC<CashierCounterTabProps> = ({
       const amt = Number(o.total_amount || 0);
       const kind = getOrderPaymentKind(o);
       if (kind === 'excluded' || kind === 'pending') return;
-
       if (kind === 'cash') {
         cashTotal += amt;
         if (findFlaggedPhone(o.phone, blockedPhones)) flaggedCount++;
-        if (handedOverIds.includes(Number(o.id))) cashCollectedAtTill += amt;
-        else {
+        if (handedOverIds.includes(Number(o.id))) {
+          cashCollectedAtTill += amt;
+        } else {
           cashOutstanding += amt;
           const waiter = o.claimed_by || 'Unassigned';
           byWaiter[waiter] = (byWaiter[waiter] || 0) + amt;
@@ -288,9 +292,19 @@ export const CashierCounterTab: React.FC<CashierCounterTabProps> = ({
     const actualDrawer = hasCounted ? Number(countedCash) || 0 : 0;
 
     return {
-      mpesaTotal, cardTotal, cashTotal, cashCollectedAtTill, cashOutstanding, flaggedCount,
+      mpesaTotal,
+      cardTotal,
+      cashTotal,
+      cashCollectedAtTill,
+      cashOutstanding,
+      flaggedCount,
       grandTotal: mpesaTotal + cardTotal + cashTotal,
-      byWaiter, floatVal, pettyVal, expectedDrawer, hasCounted, actualDrawer,
+      byWaiter,
+      floatVal,
+      pettyVal,
+      expectedDrawer,
+      hasCounted,
+      actualDrawer,
       variance: hasCounted ? actualDrawer - expectedDrawer : 0,
     };
   }, [orders, handedOverIds, blockedPhones, openingFloat, pettyCash, countedCash]);
@@ -309,7 +323,6 @@ export const CashierCounterTab: React.FC<CashierCounterTabProps> = ({
       findFlaggedPhone(o.phone, blockedPhones) ? 'YES' : 'No',
     ]);
     const footer = [
-      '',
       `Opening Float (KES),${summary.floatVal}`,
       `Cash Collected at Till (KES),${summary.cashCollectedAtTill}`,
       `Petty Cash Out (KES),${summary.pettyVal}`,
@@ -329,20 +342,22 @@ export const CashierCounterTab: React.FC<CashierCounterTabProps> = ({
 
   const cashOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return orders.filter((o) => isCashOrder(o)).filter((o) => {
-      const received = handedOverIds.includes(Number(o.id));
-      const flagged = Boolean(findFlaggedPhone(o.phone, blockedPhones));
-      if (filterMode === 'pending' && received) return false;
-      if (filterMode === 'received' && !received) return false;
-      if (filterMode === 'flagged' && !flagged) return false;
-      if (!q) return true;
-      return (
-        String(o.ticket_code || '').toLowerCase().includes(q) ||
-        String(o.customer_name || '').toLowerCase().includes(q) ||
-        String(o.phone || '').toLowerCase().includes(q) ||
-        String(o.claimed_by || '').toLowerCase().includes(q)
-      );
-    });
+    return orders
+      .filter((o) => isCashOrder(o))
+      .filter((o) => {
+        const received = handedOverIds.includes(Number(o.id));
+        const flagged = Boolean(findFlaggedPhone(o.phone, blockedPhones));
+        if (filterMode === 'pending' && received) return false;
+        if (filterMode === 'received' && !received) return false;
+        if (filterMode === 'flagged' && !flagged) return false;
+        if (!q) return true;
+        return (
+          String(o.ticket_code || '').toLowerCase().includes(q) ||
+          String(o.customer_name || '').toLowerCase().includes(q) ||
+          String(o.phone || '').toLowerCase().includes(q) ||
+          String(o.claimed_by || '').toLowerCase().includes(q)
+        );
+      });
   }, [orders, handedOverIds, blockedPhones, searchQuery, filterMode]);
 
   return (
@@ -351,20 +366,18 @@ export const CashierCounterTab: React.FC<CashierCounterTabProps> = ({
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
           <div>
             <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider">
-              💵 Cashier &amp; Counter Cash-Handover Desk (Supabase Synced)
+              Cashier &amp; Counter Cash-Handover Desk
             </h4>
             <p className="text-xs text-zinc-400 mt-1">
               Track M-Pesa Till 1815773, Card (PDQ), and Cash collected by waiters, with drawer float &amp; variance tracking.
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <button onClick={handleExportCSV} className="bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/40 font-bold px-3 py-2 rounded-xl text-xs">⬇️ Export CSV</button>
-            <button onClick={fetchAll} className="bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold px-3.5 py-2 rounded-xl text-xs">↻ Refresh Totals</button>
+            <button onClick={handleExportCSV} className="bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/40 font-bold px-3 py-2 rounded-xl text-xs">Export CSV</button>
+            <button onClick={fetchAll} className="bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold px-3.5 py-2 rounded-xl text-xs">Refresh Totals</button>
           </div>
         </div>
-
         {errorMsg && <div className="bg-red-500/15 border border-red-500/40 text-red-300 text-xs font-bold p-3 rounded-xl">Error: {errorMsg}</div>}
-
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
           <div className="bg-emerald-500/10 border border-emerald-500/30 p-3.5 rounded-xl">
             <p className="text-[10px] text-emerald-400 font-mono uppercase">M-Pesa Sales</p>
@@ -403,7 +416,7 @@ export const CashierCounterTab: React.FC<CashierCounterTabProps> = ({
 
       {Object.keys(summary.byWaiter).length > 0 && (
         <div className="bg-zinc-950 border border-red-500/30 p-5 rounded-2xl space-y-3">
-          <h5 className="text-xs font-bold text-red-400 uppercase tracking-wider">⚠️ Pending Cash Handover by Waiter</h5>
+          <h5 className="text-xs font-bold text-red-400 uppercase tracking-wider">Pending Cash Handover by Waiter</h5>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
             {Object.entries(summary.byWaiter).map(([waiterName, owed]) => (
               <div key={waiterName} className="bg-zinc-900 border border-zinc-800 p-3.5 rounded-xl flex justify-between items-center gap-2">
@@ -422,10 +435,26 @@ export const CashierCounterTab: React.FC<CashierCounterTabProps> = ({
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
           <h5 className="text-xs font-bold text-zinc-300 uppercase tracking-wider">Cash Orders Verification ({cashOrders.length})</h5>
           <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
-            <input type="text" placeholder="Search ticket, phone, waiter..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="flex-1 md:w-56 bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500" />
+            <input
+              type="text"
+              placeholder="Search ticket, phone, waiter..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="flex-1 md:w-56 bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500"
+            />
             {(['all', 'pending', 'received', 'flagged'] as const).map((mode) => (
-              <button key={mode} onClick={() => setFilterMode(mode)} className={`px-2.5 py-1.5 rounded-xl text-[10px] font-bold uppercase transition ${filterMode === mode ? (mode === 'flagged' ? 'bg-red-500 text-white' : 'bg-amber-500 text-black') : 'bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white'}`}>
-                {mode === 'flagged' ? `⚠ Flagged (${summary.flaggedCount})` : mode}
+              <button
+                key={mode}
+                onClick={() => setFilterMode(mode)}
+                className={`px-2.5 py-1.5 rounded-xl text-[10px] font-bold uppercase transition ${
+                  filterMode === mode
+                    ? mode === 'flagged'
+                      ? 'bg-red-500 text-white'
+                      : 'bg-amber-500 text-black'
+                    : 'bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white'
+                }`}
+              >
+                {mode === 'flagged' ? `Flagged (${summary.flaggedCount})` : mode}
               </button>
             ))}
           </div>
@@ -438,7 +467,13 @@ export const CashierCounterTab: React.FC<CashierCounterTabProps> = ({
         ) : (
           <div className="space-y-2">
             {cashOrders.map((order) => (
-              <CashierOrderRow key={order.id} order={order} received={handedOverIds.includes(Number(order.id))} flagged={findFlaggedPhone(order.phone, blockedPhones)} onToggleHandover={toggleHandover} />
+              <CashierOrderRow
+                key={order.id}
+                order={order}
+                received={handedOverIds.includes(Number(order.id))}
+                flagged={findFlaggedPhone(order.phone, blockedPhones)}
+                onToggleHandover={toggleHandover}
+              />
             ))}
           </div>
         )}

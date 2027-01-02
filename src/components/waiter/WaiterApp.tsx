@@ -392,7 +392,9 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
               />
             </>
           )}
-          {session.role === 'chef' && <KitchenInventoryTab />}
+          {session.role === 'chef' && (
+            <KitchenInventoryTab staffSessionToken={session.sessionToken} />
+          )}
           {session.role === 'cashier' && (
             <>
               <PassVerifier
@@ -425,6 +427,7 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
             username={session.username}
             badge={session.badge}
             role={session.role}
+            sessionToken={session.sessionToken}
           />
         </div>
       )}

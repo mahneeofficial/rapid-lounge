@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { supabase } from '../../supabaseClient';
-import { adminUpdate, adminDelete } from '../../utils/adminApi';
+import { adminFetchTable, adminUpdate, adminDelete } from '../../utils/adminApi';
 import {
   getPaymentKind,
   isCompletedStatus,
@@ -90,16 +89,27 @@ export const KitchenBarDisplayTab: React.FC<KitchenBarDisplayTabProps> = ({
       return;
     }
 
-    const [{ data: orderData }, { data: waiterData }, { data: menuData }] = await Promise.all([
-      supabase.from('orders').select('*').order('id', { ascending: false }),
-      supabase.from('waiters').select('id, name, badge, is_online, is_blocked').order('is_online', { ascending: false }),
-      supabase.from('menu_items').select('id, name, station, is_available').order('name', { ascending: true }),
-    ]);
+    try {
+      const [orderData, waiterData, menuData] = await Promise.all([
+        adminFetchTable<any>('orders', { order: 'id.desc', limit: 150 }),
+        adminFetchTable<KdsWaiter>('waiters', {
+          select: 'id,name,badge,is_online,is_blocked',
+          order: 'is_online.desc',
+        }),
+        adminFetchTable<KdsMenuItem>('menu_items', {
+          select: 'id,name,station,is_available',
+          order: 'name.asc',
+        }),
+      ]);
 
-    if (orderData) setOrders(orderData);
-    if (waiterData) setWaiters((waiterData as KdsWaiter[]).filter((w) => !w.is_blocked));
-    if (menuData) applyMenuItems(menuData);
-    setLoading(false);
+      setOrders(orderData);
+      setWaiters(waiterData.filter((w) => !w.is_blocked));
+      applyMenuItems(menuData);
+    } catch (err: any) {
+      flash('err', err?.message || 'Could not load KDS queue.');
+    } finally {
+      setLoading(false);
+    }
   }, [sessionToken, onAuthExpired, flash]);
 
   useEffect(() => {
