@@ -13,6 +13,30 @@ async function requestJson(url: string, options: RequestInit) {
   return body;
 }
 
+export interface AdminFetchOptions {
+  select?: string;
+  order?: string;
+  eq?: string;
+  neq?: string;
+  limit?: number;
+}
+
+export async function adminFetchTable<T = any>(
+  table: string,
+  opts: AdminFetchOptions = {}
+): Promise<T[]> {
+  const params = new URLSearchParams();
+  if (opts.select) params.set('select', opts.select);
+  if (opts.order) params.set('order', opts.order);
+  if (opts.eq) params.set('eq', opts.eq);
+  if (opts.neq) params.set('neq', opts.neq);
+  if (opts.limit) params.set('limit', String(opts.limit));
+  const qs = params.toString();
+  const url = `${API_BASE_URL}/api/admin/table/${encodeURIComponent(table)}${qs ? `?${qs}` : ''}`;
+  const res = await requestJson(url, { method: 'GET' });
+  return Array.isArray(res?.data) ? (res.data as T[]) : [];
+}
+
 export async function adminInsert<T = any>(table: string, payload: Record<string, any> | Record<string, any>[]) {
   const res = await requestJson(`${API_BASE_URL}/api/admin/table/${encodeURIComponent(table)}`, {
     method: 'POST',

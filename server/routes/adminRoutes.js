@@ -14,6 +14,29 @@ const smallJson = express.json({ limit: '100kb' });
 const profileJson = express.json({ limit: '3mb' });
 
 const SENSITIVE_AUDIT_TABLES = new Set(['waiters', 'menu_items', 'orders', 'reservations']);
+const ADMIN_READABLE_TABLES = new Set([
+  ...ADMIN_WRITABLE_TABLES,
+  'orders',
+  'reservations',
+  'waiters',
+  'menu_items',
+  'inventory_units',
+  'expenses',
+  'bottle_keeps',
+  'dj_requests',
+  'kitchen_logs',
+  'supplier_debts',
+  'room_inspections',
+  'lost_and_found',
+  'staff_advances',
+  'maintenance_logs',
+  'shift_checklists',
+  'blocked_phones',
+  'vip_deposits',
+  'cash_handovers',
+  'staff_issues',
+]);
+const SAFE_IDENT = /^[a-zA-Z0-9_]+$/;
 const COOKIE_OPTS = 'HttpOnly; Secure; SameSite=None; Path=/';
 
 const RESEND_API_KEY = process.env.RESEND_API_KEY || '';
@@ -248,13 +271,89 @@ router.patch('/api/admin/profile', requireAdminSession, profileJson, async (req,
   }
 });
 
+// Admin-authenticated table reader (keeps RLS locked down for anon users)
+router.get('/api/admin/table/:table', requireAdminSession, async (req, res) => {
+  const table = String(req.params.table || '').trim();
+  if (!ADMIN_READABLE_TABLES.has(table)) {
+    return res.status(403).json({ error: 'Table not allowed.' });
+  }
+
+  const params = new URLSearchParams();
+  const selectRaw = String(req.query?.select || '*').trim();
+  if (selectRaw === '*' || selectRaw.split(',').every((c) => SAFE_IDENT.test(c.trim()))) {
+    params.set('select', selectRaw);
+  } else {
+    params.set('select', '*');
+  }
+
+  const orderRaw = String(req.query?.order || '').trim();
+  if (orderRaw) {
+    const [col, dir] = orderRaw.split('.');
+    if (SAFE_IDENT.test(col) && (dir === 'asc' || dir === 'desc')) {
+      params.set('order', `${col}.${dir}`);
+    }
+  }
+
+  const eqRaw = String(req.query?.eq || '').trim();
+  if (eqRaw && eqRaw.includes(':')) {
+    const idx = eqRaw.indexOf(':');
+    const col = eqRaw.slice(0, idx).trim();
+    const val = eqRaw.slice(idx + 1).trim();
+    if (SAFE_IDENT.test(col) && val.length <= 120) {
+      params.set(col, `eq.${val}`);
+    }
+  }
+
+  const neqRaw = String(req.query?.neq || '').trim();
+  if (neqRaw && neqRaw.includes(':')) {
+    const idx = neqRaw.indexOf(':');
+    const col = neqRaw.slice(0, idx).trim();
+    const val = neqRaw.slice(idx + 1).trim();
+    if (SAFE_IDENT.test(col) && val.length <= 120) {
+      params.set(col, `neq.${val}`);
+    }
+  }
+
+  const limitNum = Number(req.query?.limit);
+  if (Number.isFinite(limitNum) && limitNum > 0 && limitNum <= 1000) {
+    params.set('limit', String(Math.floor(limitNum)));
+  }
+
+  try {
+    const { data } = await axios.get(`${SUPABASE_URL}/rest/v1/${table}?${params.toString()}`, {
+      headers: sbHeaders(),
+      timeout: 10000,
+    });
+    const rows = Array.isArray(data) ? data : [];
+    const safeRows =
+      table === 'waiters'
+        ? rows.map(({ pin: _p, token_version: _tv, ...rest }) => rest)
+        : rows;
+    res.json({ data: safeRows });
+  } catch (error) {
+    res.status(500).json({ error: error.response?.data?.message || 'Read failed.' });
+  }
+});
+
 router.post('/api/admin/table/:table', requireAdminSession, smallJson, async (req, res) => {
   const table = String(req.params.table);
   if (!ADMIN_WRITABLE_TABLES.has(table)) return res.status(403).json({ error: 'Table not allowed.' });
   try {
-    const payload = { ...(req.body || {}) };
-    if (table === 'waiters' && payload.pin && !String(payload.pin).startsWith('scrypt:')) {
-      payload.pin = hashSecret(payload.pin);
+    const rawBody = req.body;
+    let payload;
+    if (Array.isArray(rawBody)) {
+      payload = rawBody.map((item) => {
+        const row = { ...(item || {}) };
+        if (table === 'waiters' && row.pin && !String(row.pin).startsWith('scrypt:')) {
+          row.pin = hashSecret(row.pin);
+        }
+        return row;
+      });
+    } else {
+      payload = { ...(rawBody || {}) };
+      if (table === 'waiters' && payload.pin && !String(payload.pin).startsWith('scrypt:')) {
+        payload.pin = hashSecret(payload.pin);
+      }
     }
     const { data } = await axios.post(`${SUPABASE_URL}/rest/v1/${table}`, payload, {
       headers: { ...sbHeaders(), Prefer: 'return=representation' },
