@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { supabase } from '../../supabaseClient';
+import React, { useState, useEffect, useCallback } from 'react';
+import { adminFetchTable } from '../../utils/adminApi';
 import { SupplierDebtsSection } from './backoffice/SupplierDebtsSection';
 import { RoomInspectionsSection } from './backoffice/RoomInspectionsSection';
 import { LostAndFoundSection } from './backoffice/LostAndFoundSection';
@@ -13,6 +13,7 @@ export const BackOfficeSuiteTab: React.FC = () => {
   const [subTab, setSubTab] = useState<BackOfficeSubTab>('debts');
   const todayStr = new Date().toISOString().slice(0, 10);
   const [notice, setNotice] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
 
   const [debts, setDebts] = useState<any[]>([]);
   const [inspections, setInspections] = useState<any[]>([]);
@@ -20,30 +21,35 @@ export const BackOfficeSuiteTab: React.FC = () => {
   const [advances, setAdvances] = useState<any[]>([]);
   const [maintLogs, setMaintLogs] = useState<any[]>([]);
 
-  useEffect(() => {
-    fetchAll();
-  }, []);
-
-  const flash = (msg: string) => {
+  const flash = useCallback((msg: string) => {
     setNotice(msg);
     setTimeout(() => setNotice(''), 3000);
-  };
+  }, []);
 
-  const fetchAll = async () => {
-    const [d, r, l, a, m] = await Promise.all([
-      supabase.from('supplier_debts').select('*').order('id', { ascending: false }),
-      supabase.from('room_inspections').select('*').order('id', { ascending: false }).limit(20),
-      supabase.from('lost_and_found').select('*').order('id', { ascending: false }),
-      supabase.from('staff_advances').select('*').order('id', { ascending: false }),
-      supabase.from('maintenance_logs').select('*').order('id', { ascending: false }),
-    ]);
+  const fetchAll = useCallback(async () => {
+    setErrorMsg('');
+    try {
+      const [d, r, l, a, m] = await Promise.all([
+        adminFetchTable<any>('supplier_debts', { select: '*', order: 'id.desc' }),
+        adminFetchTable<any>('room_inspections', { select: '*', order: 'id.desc', limit: 20 }),
+        adminFetchTable<any>('lost_and_found', { select: '*', order: 'id.desc' }),
+        adminFetchTable<any>('staff_advances', { select: '*', order: 'id.desc' }),
+        adminFetchTable<any>('maintenance_logs', { select: '*', order: 'id.desc' }),
+      ]);
 
-    if (d.data) setDebts(d.data);
-    if (r.data) setInspections(r.data);
-    if (l.data) setLostItems(l.data);
-    if (a.data) setAdvances(a.data);
-    if (m.data) setMaintLogs(m.data);
-  };
+      setDebts(d);
+      setInspections(r);
+      setLostItems(l);
+      setAdvances(a);
+      setMaintLogs(m);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not load back-office records.');
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchAll();
+  }, [fetchAll]);
 
   return (
     <div className="space-y-5">
@@ -73,6 +79,11 @@ export const BackOfficeSuiteTab: React.FC = () => {
       {notice && (
         <div className="p-3 bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-bold rounded-xl">
           {notice}
+        </div>
+      )}
+      {errorMsg && (
+        <div className="p-3 bg-red-500/15 border border-red-500/40 text-red-300 text-xs font-bold rounded-xl">
+          Error: {errorMsg}
         </div>
       )}
 

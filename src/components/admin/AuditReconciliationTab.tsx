@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { supabase } from '../../supabaseClient';
-import { adminInsert, adminUpdate } from '../../utils/adminApi';
+import { adminFetchTable, adminInsert, adminUpdate } from '../../utils/adminApi';
 import { AuditMpesaView, type MpesaTransaction } from './audit/AuditMpesaView';
 import { AuditLogsView, type AuditLogEntry } from './audit/AuditLogsView';
 import {
@@ -91,70 +90,78 @@ export const AuditReconciliationTab: React.FC = () => {
 
   const calculateLiveShifts = useCallback(async () => {
     setLoading(true);
-    const [waiterRes, orderRes, settingRes] = await Promise.all([
-      supabase.from('waiters').select('id, name, badge'),
-      supabase.from('orders').select('claimed_by, status, total_amount, unit_booked, payment_method, created_at'),
-      supabase
-        .from('lounge_settings')
-        .select('id, setting_value')
-        .eq('setting_key', CLOSED_SHIFTS_SETTING_KEY)
-        .maybeSingle(),
-    ]);
+    setErrorMsg('');
+    try {
+      const [waiters, allOrders, settingRows] = await Promise.all([
+        adminFetchTable<any>('waiters', { select: 'id,name,badge' }),
+        adminFetchTable<any>('orders', {
+          select: 'claimed_by,status,total_amount,unit_booked,payment_method,created_at',
+          limit: 1000,
+        }),
+        adminFetchTable<any>('lounge_settings', {
+          select: 'id,setting_value',
+          eq: `setting_key:${CLOSED_SHIFTS_SETTING_KEY}`,
+          limit: 1,
+        }),
+      ]);
 
-    const waiters = waiterRes.data || [];
-    const allOrders = orderRes.data || [];
-    const orders = allOrders.filter((o: any) => !o.created_at || String(o.created_at).slice(0, 10) === todayStr);
+      const orders = allOrders.filter((o: any) => !o.created_at || String(o.created_at).slice(0, 10) === todayStr);
+      const settingRow = settingRows[0] || null;
 
-    if (settingRes.data) {
-      if (settingRes.data.id !== undefined && settingRes.data.id !== null) {
-        setClosedSettingId(settingRes.data.id);
-      }
-      try {
-        const parsed = settingRes.data.setting_value
-          ? JSON.parse(String(settingRes.data.setting_value))
-          : null;
-        if (parsed?.date === todayStr && Array.isArray(parsed.ids)) {
-          setClosedIds(parsed.ids);
-          localStorage.setItem(CLOSED_SHIFTS_STORAGE_KEY, JSON.stringify(parsed));
-        } else {
-          setClosedIds([]);
-          localStorage.removeItem(CLOSED_SHIFTS_STORAGE_KEY);
+      if (settingRow) {
+        if (settingRow.id !== undefined && settingRow.id !== null) {
+          setClosedSettingId(settingRow.id);
         }
-      } catch {
-        // Ignore malformed JSON
+        try {
+          const parsed = settingRow.setting_value
+            ? JSON.parse(String(settingRow.setting_value))
+            : null;
+          if (parsed?.date === todayStr && Array.isArray(parsed.ids)) {
+            setClosedIds(parsed.ids);
+            localStorage.setItem(CLOSED_SHIFTS_STORAGE_KEY, JSON.stringify(parsed));
+          } else {
+            setClosedIds([]);
+            localStorage.removeItem(CLOSED_SHIFTS_STORAGE_KEY);
+          }
+        } catch {
+          // Ignore malformed JSON
+        }
       }
+
+      setShiftSummaries(
+        waiters.map((w: any) => {
+          const waiterOrders = orders.filter((o: any) => o.claimed_by === w.name);
+          const deliveredOrders = waiterOrders.filter((o: any) => isDeliveredStatus(String(o.status || '')));
+          let cashSettlement = 0;
+          let mpesaSettlement = 0;
+          let cardSettlement = 0;
+
+          deliveredOrders.forEach((o: any) => {
+            const amt = Number(o.total_amount || 0);
+            const kind = getPaymentKind(o);
+            if (kind === 'cash') cashSettlement += amt;
+            else if (kind === 'card') cardSettlement += amt;
+            else if (kind === 'mpesa') mpesaSettlement += amt;
+          });
+
+          return {
+            id: w.id,
+            name: w.name,
+            badge: w.badge,
+            claimedCount: waiterOrders.length,
+            deliveredCount: deliveredOrders.length,
+            cashSettlement,
+            mpesaSettlement,
+            cardSettlement,
+            totalSettlements: cashSettlement + mpesaSettlement + cardSettlement,
+          };
+        })
+      );
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not calculate live shift reconciliations.');
+    } finally {
+      setLoading(false);
     }
-
-    setShiftSummaries(
-      waiters.map((w: any) => {
-        const waiterOrders = orders.filter((o: any) => o.claimed_by === w.name);
-        const deliveredOrders = waiterOrders.filter((o: any) => isDeliveredStatus(String(o.status || '')));
-        let cashSettlement = 0;
-        let mpesaSettlement = 0;
-        let cardSettlement = 0;
-
-        deliveredOrders.forEach((o: any) => {
-          const amt = Number(o.total_amount || 0);
-          const kind = getPaymentKind(o);
-          if (kind === 'cash') cashSettlement += amt;
-          else if (kind === 'card') cardSettlement += amt;
-          else if (kind === 'mpesa') mpesaSettlement += amt;
-        });
-
-        return {
-          id: w.id,
-          name: w.name,
-          badge: w.badge,
-          claimedCount: waiterOrders.length,
-          deliveredCount: deliveredOrders.length,
-          cashSettlement,
-          mpesaSettlement,
-          cardSettlement,
-          totalSettlements: cashSettlement + mpesaSettlement + cardSettlement,
-        };
-      })
-    );
-    setLoading(false);
   }, [todayStr]);
 
   const fetchAuditLogs = useCallback(async () => {

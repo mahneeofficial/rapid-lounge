@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { supabase } from '../../supabaseClient';
+import React, { useState, useEffect, useCallback } from 'react';
+import { adminFetchTable } from '../../utils/adminApi';
 import { QrGeneratorSection } from './protools/QrGeneratorSection';
 import { LeaderboardSection } from './protools/LeaderboardSection';
 import { BottleKeepSection } from './protools/BottleKeepSection';
@@ -19,33 +19,39 @@ export const LoungeProToolsTab: React.FC = () => {
   const [bottleKeeps, setBottleKeeps] = useState<any[]>([]);
   const [djRequests, setDjRequests] = useState<any[]>([]);
   const [notice, setNotice] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const flash = useCallback((msg: string) => {
+    setNotice(msg);
+    setTimeout(() => setNotice(''), 3000);
+  }, []);
+
+  const fetchAll = useCallback(async () => {
+    setErrorMsg('');
+    try {
+      const [u, o, e, r, b, d] = await Promise.all([
+        adminFetchTable<any>('inventory_units', { select: 'unit_id,name,category', order: 'id.asc' }),
+        adminFetchTable<any>('orders', { select: '*', order: 'id.desc', limit: 500 }),
+        adminFetchTable<any>('expenses', { select: '*', eq: `expense_date:${todayStr}` }),
+        adminFetchTable<any>('reservations', { select: '*', neq: 'status:Cancelled', limit: 500 }),
+        adminFetchTable<any>('bottle_keeps', { select: '*', order: 'id.desc' }),
+        adminFetchTable<any>('dj_requests', { select: '*', order: 'id.desc' }),
+      ]);
+
+      setUnits(u);
+      setOrders(o);
+      setExpenses(e);
+      setReservations(r);
+      setBottleKeeps(b);
+      setDjRequests(d);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not load Lounge Pro Tools data.');
+    }
+  }, [todayStr]);
 
   useEffect(() => {
     fetchAll();
-  }, []);
-
-  const flash = (msg: string) => {
-    setNotice(msg);
-    setTimeout(() => setNotice(''), 3000);
-  };
-
-  const fetchAll = async () => {
-    const [u, o, e, r, b, d] = await Promise.all([
-      supabase.from('inventory_units').select('unit_id, name, category').order('id', { ascending: true }),
-      supabase.from('orders').select('*').order('id', { ascending: false }),
-      supabase.from('expenses').select('*').eq('expense_date', todayStr),
-      supabase.from('reservations').select('*').neq('status', 'Cancelled'),
-      supabase.from('bottle_keeps').select('*').order('id', { ascending: false }),
-      supabase.from('dj_requests').select('*').order('id', { ascending: false }),
-    ]);
-
-    if (u.data) setUnits(u.data);
-    if (o.data) setOrders(o.data);
-    if (e.data) setExpenses(e.data);
-    if (r.data) setReservations(r.data);
-    if (b.data) setBottleKeeps(b.data);
-    if (d.data) setDjRequests(d.data);
-  };
+  }, [fetchAll]);
 
   return (
     <div className="space-y-5">
@@ -80,6 +86,11 @@ export const LoungeProToolsTab: React.FC = () => {
       {notice && (
         <div className="p-3 bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-bold rounded-xl">
           {notice}
+        </div>
+      )}
+      {errorMsg && (
+        <div className="p-3 bg-red-500/15 border border-red-500/40 text-red-300 text-xs font-bold rounded-xl">
+          Error: {errorMsg}
         </div>
       )}
 
