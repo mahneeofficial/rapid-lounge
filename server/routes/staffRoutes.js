@@ -9,6 +9,8 @@ import { sendPushNotifications } from './pushRoutes.js';
 const router = express.Router();
 const smallJson = express.json({ limit: '100kb' });
 const GATE_ROLES = new Set(['admin', 'bouncer', 'waiter', 'cashier']);
+const CASHIER_ROLES = new Set(['admin', 'cashier']);
+const KDS_MANAGE_ROLES = new Set(['admin', 'bartender']);
 
 function parseOrderItems(unitBooked = '') {
   const cleaned = String(unitBooked || '').replace(/\s*\[CASH:[^\]]+\]/gi, '').trim();
@@ -86,6 +88,158 @@ router.get('/api/staff/orders', requireStaffAuth, async (req, res) => {
     res.json({ data: data || [] });
   } catch {
     res.status(500).json({ error: 'Failed to load orders.' });
+  }
+});
+
+// Cashier Counter Desk data (works with Cashier Bearer token or Admin token under RLS)
+router.get('/api/staff/cashier-data', requireStaffAuth, async (req, res) => {
+  const role = String(req.staff?.role || '').toLowerCase();
+  if (!CASHIER_ROLES.has(role)) {
+    return res.status(403).json({ error: 'Only Cashier or Manager accounts can access the Cashier Desk.' });
+  }
+  try {
+    const [ordersRes, handoversRes, blockedRes] = await Promise.all([
+      axios.get(`${SUPABASE_URL}/rest/v1/orders?select=*&order=id.desc&limit=200`, {
+        headers: sbHeaders(),
+        timeout: 10000,
+      }),
+      axios.get(`${SUPABASE_URL}/rest/v1/cash_handovers?select=id,order_id`, {
+        headers: sbHeaders(),
+        timeout: 10000,
+      }),
+      axios.get(`${SUPABASE_URL}/rest/v1/blocked_phones?select=id,phone,reason`, {
+        headers: sbHeaders(),
+        timeout: 10000,
+      }),
+    ]);
+    res.json({
+      orders: Array.isArray(ordersRes.data) ? ordersRes.data : [],
+      cash_handovers: Array.isArray(handoversRes.data) ? handoversRes.data : [],
+      blocked_phones: Array.isArray(blockedRes.data) ? blockedRes.data : [],
+    });
+  } catch {
+    res.status(500).json({ error: 'Failed to load cashier desk data.' });
+  }
+});
+
+router.post('/api/staff/cash-handovers', requireStaffAuth, smallJson, async (req, res) => {
+  const role = String(req.staff?.role || '').toLowerCase();
+  if (!CASHIER_ROLES.has(role)) {
+    return res.status(403).json({ error: 'Only Cashier or Manager accounts can record cash handovers.' });
+  }
+  const items = Array.isArray(req.body) ? req.body : req.body ? [req.body] : [];
+  const payload = items
+    .map((item) => ({
+      order_id: Number(item?.order_id),
+      received_at: typeof item?.received_at === 'string' ? item.received_at : new Date().toISOString(),
+    }))
+    .filter((item) => Number.isFinite(item.order_id) && item.order_id > 0);
+
+  if (payload.length === 0) {
+    return res.status(400).json({ error: 'Valid order_id is required.' });
+  }
+
+  try {
+    const { data } = await axios.post(`${SUPABASE_URL}/rest/v1/cash_handovers`, payload, {
+      headers: { ...sbHeaders(), Prefer: 'return=representation' },
+      timeout: 10000,
+    });
+    pushAuditLog({
+      event: 'CASH_HANDOVER_RECORDED',
+      staff: req.staff.name,
+      role,
+      orderIds: payload.map((p) => p.order_id),
+      timestamp: new Date().toISOString(),
+    });
+    res.json({ data: Array.isArray(data) ? data : data ? [data] : [] });
+  } catch (error) {
+    res.status(500).json({ error: error.response?.data?.message || 'Could not record cash handover.' });
+  }
+});
+
+router.delete('/api/staff/cash-handovers/:id', requireStaffAuth, async (req, res) => {
+  const role = String(req.staff?.role || '').toLowerCase();
+  if (!CASHIER_ROLES.has(role)) {
+    return res.status(403).json({ error: 'Only Cashier or Manager accounts can update cash handovers.' });
+  }
+  const id = String(req.params.id || '').trim();
+  if (!id) return res.status(400).json({ error: 'Handover id is required.' });
+
+  try {
+    await axios.delete(`${SUPABASE_URL}/rest/v1/cash_handovers?id=eq.${encodeURIComponent(id)}`, {
+      headers: sbHeaders(),
+      timeout: 10000,
+    });
+    pushAuditLog({
+      event: 'CASH_HANDOVER_REVERSED',
+      staff: req.staff.name,
+      role,
+      handoverId: id,
+      timestamp: new Date().toISOString(),
+    });
+    res.json({ ok: true });
+  } catch {
+    res.status(500).json({ error: 'Could not reverse cash handover.' });
+  }
+});
+
+// Bartender & KDS data (works with Bartender Bearer token or Admin token under RLS)
+router.get('/api/staff/kds-data', requireStaffAuth, async (req, res) => {
+  const role = String(req.staff?.role || '').toLowerCase();
+  if (!KDS_MANAGE_ROLES.has(role)) {
+    return res.status(403).json({ error: 'Only Bartender or Manager accounts can access KDS Command.' });
+  }
+  try {
+    const [ordersRes, waitersRes, menuRes] = await Promise.all([
+      axios.get(`${SUPABASE_URL}/rest/v1/orders?select=*&order=id.desc&limit=150`, {
+        headers: sbHeaders(),
+        timeout: 10000,
+      }),
+      axios.get(
+        `${SUPABASE_URL}/rest/v1/waiters?select=id,name,badge,is_online,is_blocked&order=is_online.desc`,
+        { headers: sbHeaders(), timeout: 10000 }
+      ),
+      axios.get(
+        `${SUPABASE_URL}/rest/v1/menu_items?select=id,name,station,is_available&order=name.asc`,
+        { headers: sbHeaders(), timeout: 10000 }
+      ),
+    ]);
+    res.json({
+      orders: Array.isArray(ordersRes.data) ? ordersRes.data : [],
+      waiters: (Array.isArray(waitersRes.data) ? waitersRes.data : []).filter((w) => !w.is_blocked),
+      menu_items: Array.isArray(menuRes.data) ? menuRes.data : [],
+    });
+  } catch {
+    res.status(500).json({ error: 'Failed to load KDS queue.' });
+  }
+});
+
+router.patch('/api/staff/menu-items/:id/availability', requireStaffAuth, smallJson, async (req, res) => {
+  const role = String(req.staff?.role || '').toLowerCase();
+  if (!KDS_MANAGE_ROLES.has(role)) {
+    return res.status(403).json({ error: 'Only Bartender or Manager accounts can toggle 86 / Sold Out.' });
+  }
+  const id = String(req.params.id || '').trim();
+  if (!id || typeof req.body?.is_available !== 'boolean') {
+    return res.status(400).json({ error: 'Valid menu item id and is_available boolean are required.' });
+  }
+  try {
+    const { data } = await axios.patch(
+      `${SUPABASE_URL}/rest/v1/menu_items?id=eq.${encodeURIComponent(id)}`,
+      { is_available: req.body.is_available },
+      { headers: { ...sbHeaders(), Prefer: 'return=representation' }, timeout: 10000 }
+    );
+    pushAuditLog({
+      event: 'KDS_86_TOGGLE',
+      staff: req.staff.name,
+      role,
+      menuItemId: id,
+      isAvailable: req.body.is_available,
+      timestamp: new Date().toISOString(),
+    });
+    res.json({ data });
+  } catch {
+    res.status(500).json({ error: 'Could not update item availability.' });
   }
 });
 
@@ -212,8 +366,18 @@ router.post('/api/staff/reservations/:id/checkin', requireStaffAuth, smallJson, 
 router.patch('/api/staff/orders/:id', requireStaffAuth, smallJson, async (req, res) => {
   const id = String(req.params.id || '').trim();
   if (!id) return res.status(400).json({ error: 'Order id is required.' });
+  const staffRole = String(req.staff.role || '').toLowerCase();
+  const isAdmin = staffRole === 'admin';
+  const isCashier = staffRole === 'cashier';
+  const isBartender = staffRole === 'bartender';
+
   const allowed = {};
-  if (typeof req.body?.claimed_by === 'string') allowed.claimed_by = req.staff.name;
+  if (typeof req.body?.claimed_by === 'string') {
+    allowed.claimed_by =
+      isAdmin || isBartender
+        ? req.body.claimed_by.trim().slice(0, 60) || req.staff.name
+        : req.staff.name;
+  }
   if (typeof req.body?.status === 'string') allowed.status = req.body.status.slice(0, 120);
   if (typeof req.body?.is_redeemed === 'boolean') allowed.is_redeemed = req.body.is_redeemed;
   if (typeof req.body?.delivered_at === 'string') allowed.delivered_at = req.body.delivered_at.slice(0, 30);
@@ -223,10 +387,6 @@ router.patch('/api/staff/orders/:id', requireStaffAuth, smallJson, async (req, r
   }
 
   try {
-    const staffRole = String(req.staff.role || '').toLowerCase();
-    const isAdmin = staffRole === 'admin';
-    const isCashier = staffRole === 'cashier';
-
     const { data: existingRows } = await axios.get(
       `${SUPABASE_URL}/rest/v1/orders?id=eq.${encodeURIComponent(id)}&select=id,ticket_code,unit_booked,status,is_redeemed,total_amount,claimed_by&limit=1`,
       { headers: sbHeaders(), timeout: 8000 }
