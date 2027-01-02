@@ -386,7 +386,10 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
           {session.role === 'bartender' && (
             <>
               <OpenTabsPanel sessionToken={session.sessionToken} onAuthExpired={clearLocalSession} />
-              <KitchenBarDisplayTab />
+              <KitchenBarDisplayTab
+                sessionToken={session.sessionToken}
+                onAuthExpired={clearLocalSession}
+              />
             </>
           )}
           {session.role === 'chef' && <KitchenInventoryTab />}
@@ -403,7 +406,10 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
                 onAuthExpired={clearLocalSession}
               />
               <OpenTabsPanel sessionToken={session.sessionToken} onAuthExpired={clearLocalSession} />
-              <CashierCounterTab />
+              <CashierCounterTab
+                sessionToken={session.sessionToken}
+                onAuthExpired={clearLocalSession}
+              />
             </>
           )}
           {session.role === 'housekeeping' && (

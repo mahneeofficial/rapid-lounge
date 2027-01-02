@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../../supabaseClient';
 import { adminUpdate, adminDelete } from '../../utils/adminApi';
 import {
@@ -17,7 +17,17 @@ interface KdsMenuItem {
   is_available?: boolean;
 }
 
-export const KitchenBarDisplayTab: React.FC = () => {
+interface KitchenBarDisplayTabProps {
+  sessionToken?: string;
+  onAuthExpired?: () => void;
+}
+
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
+
+export const KitchenBarDisplayTab: React.FC<KitchenBarDisplayTabProps> = ({
+  sessionToken,
+  onAuthExpired,
+}) => {
   const [orders, setOrders] = useState<any[]>([]);
   const [waiters, setWaiters] = useState<KdsWaiter[]>([]);
   const [menuItems, setMenuItems] = useState<KdsMenuItem[]>([]);
@@ -35,6 +45,63 @@ export const KitchenBarDisplayTab: React.FC = () => {
   const [voidReason, setVoidReason] = useState('');
   const [voidSaving, setVoidSaving] = useState(false);
 
+  const flash = useCallback((type: 'ok' | 'err', text: string) => {
+    setNotice({ type, text });
+    setTimeout(() => setNotice(null), 4000);
+  }, []);
+
+  const applyMenuItems = (menuData: any[]) => {
+    setMenuItems(menuData as KdsMenuItem[]);
+    const map: Record<string, 'bar' | 'kitchen'> = {};
+    menuData.forEach((m: any) => {
+      if (m?.name && (m.station === 'bar' || m.station === 'kitchen')) {
+        map[String(m.name).trim().toLowerCase()] = m.station;
+      }
+    });
+    setStationMap(map);
+  };
+
+  const fetchData = useCallback(async () => {
+    if (sessionToken) {
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/staff/kds-data`, {
+          headers: { Authorization: `Bearer ${sessionToken}` },
+        });
+        if (res.status === 401) {
+          onAuthExpired?.();
+          return;
+        }
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          flash('err', json?.error || 'Could not load KDS queue.');
+          setLoading(false);
+          return;
+        }
+        if (Array.isArray(json?.orders)) setOrders(json.orders);
+        if (Array.isArray(json?.waiters)) {
+          setWaiters((json.waiters as KdsWaiter[]).filter((w) => !w.is_blocked));
+        }
+        if (Array.isArray(json?.menu_items)) applyMenuItems(json.menu_items);
+      } catch {
+        flash('err', 'Server offline while loading KDS queue.');
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    const [{ data: orderData }, { data: waiterData }, { data: menuData }] = await Promise.all([
+      supabase.from('orders').select('*').order('id', { ascending: false }),
+      supabase.from('waiters').select('id, name, badge, is_online, is_blocked').order('is_online', { ascending: false }),
+      supabase.from('menu_items').select('id, name, station, is_available').order('name', { ascending: true }),
+    ]);
+
+    if (orderData) setOrders(orderData);
+    if (waiterData) setWaiters((waiterData as KdsWaiter[]).filter((w) => !w.is_blocked));
+    if (menuData) applyMenuItems(menuData);
+    setLoading(false);
+  }, [sessionToken, onAuthExpired, flash]);
+
   useEffect(() => {
     fetchData();
     const interval = setInterval(() => {
@@ -48,40 +115,33 @@ export const KitchenBarDisplayTab: React.FC = () => {
       clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, []);
-
-  const flash = (type: 'ok' | 'err', text: string) => {
-    setNotice({ type, text });
-    setTimeout(() => setNotice(null), 4000);
-  };
-
-  const fetchData = async () => {
-    const [{ data: orderData }, { data: waiterData }, { data: menuData }] = await Promise.all([
-      supabase.from('orders').select('*').order('id', { ascending: false }),
-      supabase.from('waiters').select('id, name, badge, is_online, is_blocked').order('is_online', { ascending: false }),
-      supabase.from('menu_items').select('id, name, station, is_available').order('name', { ascending: true }),
-    ]);
-
-    if (orderData) setOrders(orderData);
-    if (waiterData) setWaiters((waiterData as KdsWaiter[]).filter((w) => !w.is_blocked));
-    if (menuData) {
-      setMenuItems(menuData as KdsMenuItem[]);
-      const map: Record<string, 'bar' | 'kitchen'> = {};
-      menuData.forEach((m: any) => {
-        if (m?.name && (m.station === 'bar' || m.station === 'kitchen')) {
-          map[String(m.name).trim().toLowerCase()] = m.station;
-        }
-      });
-      setStationMap(map);
-    }
-    setLoading(false);
-  };
+  }, [fetchData]);
 
   const handleToggle86 = async (item: KdsMenuItem) => {
     const nextAvailable = !item.is_available;
     setTogglingId(item.id);
     try {
-      await adminUpdate('menu_items', item.id, { is_available: nextAvailable });
+      if (sessionToken) {
+        const res = await fetch(
+          `${API_BASE_URL}/api/staff/menu-items/${encodeURIComponent(item.id)}/availability`,
+          {
+            method: 'PATCH',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${sessionToken}`,
+            },
+            body: JSON.stringify({ is_available: nextAvailable }),
+          }
+        );
+        if (res.status === 401) {
+          onAuthExpired?.();
+          return;
+        }
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json?.error || 'Could not update item availability.');
+      } else {
+        await adminUpdate('menu_items', item.id, { is_available: nextAvailable });
+      }
       setMenuItems((prev) =>
         prev.map((m) => (m.id === item.id ? { ...m, is_available: nextAvailable } : m))
       );
@@ -91,6 +151,28 @@ export const KitchenBarDisplayTab: React.FC = () => {
     } finally {
       setTogglingId(null);
     }
+  };
+
+  const updateOrderRecord = async (orderId: number, updates: Record<string, any>) => {
+    if (sessionToken) {
+      const res = await fetch(`${API_BASE_URL}/api/staff/orders/${encodeURIComponent(orderId)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify(updates),
+      });
+      if (res.status === 401) {
+        onAuthExpired?.();
+        return false;
+      }
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json?.error || 'Could not update order.');
+      return true;
+    }
+    await adminUpdate('orders', orderId, updates);
+    return true;
   };
 
   const assignWaiterToOrder = async (order: any) => {
@@ -107,7 +189,8 @@ export const KitchenBarDisplayTab: React.FC = () => {
         : 'PAID (M-Pesa) - Dispatched to Waiter';
 
     try {
-      await adminUpdate('orders', order.id, { claimed_by: waiterName, status: newStatus });
+      const ok = await updateOrderRecord(order.id, { claimed_by: waiterName, status: newStatus });
+      if (!ok) return;
       flash('ok', `Dispatched ${order.ticket_code} to ${waiterName}.`);
       fetchData();
     } catch (err: any) {
@@ -125,7 +208,8 @@ export const KitchenBarDisplayTab: React.FC = () => {
         : 'PAID (M-Pesa) - Ready at Bar';
 
     try {
-      await adminUpdate('orders', order.id, { status: newStatus });
+      const ok = await updateOrderRecord(order.id, { status: newStatus });
+      if (!ok) return;
       fetchData();
     } catch (err: any) {
       flash('err', err?.message || 'Could not mark order ready.');
@@ -135,6 +219,12 @@ export const KitchenBarDisplayTab: React.FC = () => {
   const handleConfirmVoid = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!voidTarget || !voidReason.trim()) return;
+    if (sessionToken) {
+      flash('err', 'Only a Manager can permanently void an order.');
+      setVoidTarget(null);
+      setVoidReason('');
+      return;
+    }
     setVoidSaving(true);
     try {
       await adminDelete('orders', voidTarget.id, voidReason.trim());
@@ -293,13 +383,20 @@ export const KitchenBarDisplayTab: React.FC = () => {
               onSelectWaiter={(id, name) => setSelectedWaiters((prev) => ({ ...prev, [id]: name }))}
               onDispatch={assignWaiterToOrder}
               onMarkReady={markOrderReady}
-              onVoid={(target) => { setVoidTarget(target); setVoidReason(''); }}
+              onVoid={(target) => {
+                if (sessionToken) {
+                  flash('err', 'Only a Manager can permanently void an order.');
+                  return;
+                }
+                setVoidTarget(target);
+                setVoidReason('');
+              }}
             />
           ))}
         </div>
       )}
 
-      {voidTarget && (
+      {voidTarget && !sessionToken && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <form onSubmit={handleConfirmVoid} className="w-full max-w-sm bg-zinc-950 border border-zinc-800 rounded-2xl p-5 space-y-4 shadow-2xl">
             <div>

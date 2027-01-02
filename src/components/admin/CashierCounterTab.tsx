@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase } from '../../supabaseClient';
 import { adminInsert, adminDelete } from '../../utils/adminApi';
 import {
@@ -10,6 +10,12 @@ import {
 import { CashierOrderRow } from './cashier/CashierOrderRow';
 import { CashierDrawerPanel } from './cashier/CashierDrawerPanel';
 
+interface CashierCounterTabProps {
+  sessionToken?: string;
+  onAuthExpired?: () => void;
+}
+
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 const DRAWER_STORAGE_KEY = 'rl_cashier_drawer_today';
 
 const loadDrawerState = () => {
@@ -29,7 +35,10 @@ const loadDrawerState = () => {
   }
 };
 
-export const CashierCounterTab: React.FC = () => {
+export const CashierCounterTab: React.FC<CashierCounterTabProps> = ({
+  sessionToken,
+  onAuthExpired,
+}) => {
   const [orders, setOrders] = useState<any[]>([]);
   const [handoverMap, setHandoverMap] = useState<Record<number, number>>({});
   const [blockedPhones, setBlockedPhones] = useState<BlockedPhone[]>([]);
@@ -57,6 +66,57 @@ export const CashierCounterTab: React.FC = () => {
     }
   }, [openingFloat, pettyCash, countedCash]);
 
+  const applyHandoverRows = (handoverData: any[]) => {
+    const map: Record<number, number> = {};
+    handoverData.forEach((row: any) => {
+      if (row.order_id !== undefined && row.id !== undefined) {
+        map[Number(row.order_id)] = Number(row.id);
+      }
+    });
+    setHandoverMap(map);
+  };
+
+  const fetchAll = useCallback(async () => {
+    if (sessionToken) {
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/staff/cashier-data`, {
+          headers: { Authorization: `Bearer ${sessionToken}` },
+        });
+        if (res.status === 401) {
+          onAuthExpired?.();
+          return;
+        }
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setErrorMsg(json?.error || 'Could not load cashier desk data.');
+          setLoading(false);
+          return;
+        }
+        if (Array.isArray(json?.orders)) setOrders(json.orders);
+        if (Array.isArray(json?.cash_handovers)) applyHandoverRows(json.cash_handovers);
+        if (Array.isArray(json?.blocked_phones)) setBlockedPhones(json.blocked_phones as BlockedPhone[]);
+        setErrorMsg('');
+      } catch {
+        setErrorMsg('Server offline while loading cashier desk.');
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    const [{ data: orderData }, { data: handoverData }, { data: blockedData }] =
+      await Promise.all([
+        supabase.from('orders').select('*').order('id', { ascending: false }),
+        supabase.from('cash_handovers').select('id, order_id'),
+        supabase.from('blocked_phones').select('id, phone, reason'),
+      ]);
+
+    if (orderData) setOrders(orderData);
+    if (handoverData) applyHandoverRows(handoverData);
+    if (blockedData) setBlockedPhones(blockedData as BlockedPhone[]);
+    setLoading(false);
+  }, [sessionToken, onAuthExpired]);
+
   useEffect(() => {
     fetchAll();
     const interval = setInterval(() => {
@@ -70,46 +130,59 @@ export const CashierCounterTab: React.FC = () => {
       clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, []);
-
-  const fetchAll = async () => {
-    const [{ data: orderData }, { data: handoverData }, { data: blockedData }] =
-      await Promise.all([
-        supabase.from('orders').select('*').order('id', { ascending: false }),
-        supabase.from('cash_handovers').select('id, order_id'),
-        supabase.from('blocked_phones').select('id, phone, reason'),
-      ]);
-
-    if (orderData) setOrders(orderData);
-    if (handoverData) {
-      const map: Record<number, number> = {};
-      handoverData.forEach((row: any) => {
-        if (row.order_id !== undefined && row.id !== undefined) {
-          map[Number(row.order_id)] = Number(row.id);
-        }
-      });
-      setHandoverMap(map);
-    }
-    if (blockedData) setBlockedPhones(blockedData as BlockedPhone[]);
-    setLoading(false);
-  };
+  }, [fetchAll]);
 
   const toggleHandover = async (orderId: number) => {
     setErrorMsg('');
     try {
       const existingHandoverId = handoverMap[orderId];
       if (existingHandoverId !== undefined) {
-        await adminDelete('cash_handovers', existingHandoverId);
+        if (sessionToken) {
+          const res = await fetch(
+            `${API_BASE_URL}/api/staff/cash-handovers/${encodeURIComponent(existingHandoverId)}`,
+            {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${sessionToken}` },
+            }
+          );
+          if (res.status === 401) {
+            onAuthExpired?.();
+            return;
+          }
+          if (!res.ok) {
+            const body = await res.json().catch(() => ({}));
+            throw new Error(body?.error || 'Could not reverse cash handover.');
+          }
+        } else {
+          await adminDelete('cash_handovers', existingHandoverId);
+        }
         setHandoverMap((prev) => {
           const next = { ...prev };
           delete next[orderId];
           return next;
         });
       } else {
-        const inserted = await adminInsert<any>('cash_handovers', {
-          order_id: orderId,
-          received_at: new Date().toISOString(),
-        });
+        let inserted: any;
+        const body = { order_id: orderId, received_at: new Date().toISOString() };
+        if (sessionToken) {
+          const res = await fetch(`${API_BASE_URL}/api/staff/cash-handovers`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${sessionToken}`,
+            },
+            body: JSON.stringify(body),
+          });
+          if (res.status === 401) {
+            onAuthExpired?.();
+            return;
+          }
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(json?.error || 'Could not record cash handover.');
+          inserted = json?.data;
+        } else {
+          inserted = await adminInsert<any>('cash_handovers', body);
+        }
         const row = Array.isArray(inserted) ? inserted[0] : inserted;
         if (row?.id !== undefined) {
           setHandoverMap((prev) => ({ ...prev, [orderId]: Number(row.id) }));
@@ -138,7 +211,27 @@ export const CashierCounterTab: React.FC = () => {
     }));
 
     try {
-      const inserted = await adminInsert<any>('cash_handovers', payload);
+      let inserted: any;
+      if (sessionToken) {
+        const res = await fetch(`${API_BASE_URL}/api/staff/cash-handovers`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${sessionToken}`,
+          },
+          body: JSON.stringify(payload),
+        });
+        if (res.status === 401) {
+          onAuthExpired?.();
+          return;
+        }
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json?.error || 'Could not settle waiter cash handovers.');
+        inserted = json?.data;
+      } else {
+        inserted = await adminInsert<any>('cash_handovers', payload);
+      }
+
       const rows = Array.isArray(inserted) ? inserted : inserted ? [inserted] : [];
       if (rows.length > 0) {
         setHandoverMap((prev) => {
