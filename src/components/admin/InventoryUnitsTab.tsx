@@ -1,6 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { supabase } from '../../supabaseClient';
-import { adminInsert, adminUpdate, adminDelete } from '../../utils/adminApi';
+import React, { useState, useEffect, useCallback } from 'react';
+import { adminFetchTable, adminInsert, adminUpdate, adminDelete } from '../../utils/adminApi';
 import { CustomModal } from '../ui/CustomModal';
 import { InventoryUnitForm } from './inventory/InventoryUnitForm';
 import { InventoryUnitList } from './inventory/InventoryUnitList';
@@ -67,19 +66,26 @@ export const InventoryUnitsTab: React.FC = () => {
     type: 'alert',
   });
 
-  useEffect(() => {
-    fetchUnits();
+  const fetchUnits = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await adminFetchTable<any>('inventory_units', { order: 'id.desc' });
+      setUnits(data);
+    } catch (err: any) {
+      setModalConfig({
+        isOpen: true,
+        title: 'Load Failed',
+        message: err?.message || 'Could not load inventory units.',
+        type: 'alert',
+      });
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const fetchUnits = async () => {
-    setLoading(true);
-    const { data } = await supabase
-      .from('inventory_units')
-      .select('*')
-      .order('id', { ascending: false });
-    if (data) setUnits(data);
-    setLoading(false);
-  };
+  useEffect(() => {
+    fetchUnits();
+  }, [fetchUnits]);
 
   const resetForm = () => {
     setEditingId(null);

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { supabase } from '../../../supabaseClient';
+import { adminUpdate } from '../../../utils/adminApi';
 
 interface ReservationsOpsSectionProps {
   todayStr: string;
@@ -80,19 +80,23 @@ export const ReservationsOpsSection: React.FC<ReservationsOpsSectionProps> = ({
   }, [reservations, filter, search, todayStr]);
 
   const updateStatus = async (row: any, nextStatus: string, label: string) => {
-    setBusyId(row.id);
-    const { error } = await supabase
-      .from('reservations')
-      .update({ status: nextStatus })
-      .eq('id', row.id);
-    setBusyId(null);
-
-    if (error) {
-      onNotice(`Could not update ${row.ticket_code || row.customer_name}: ${error.message}`);
-      return;
+    if (nextStatus.toLowerCase().includes('no-show')) {
+      const ok = window.confirm(
+        `Release ${row.unit_booked || 'this unit'} for ${row.customer_name || 'Guest'} (${row.ticket_code || 'No code'})?`
+      );
+      if (!ok) return;
     }
-    onNotice(`${row.unit_booked || 'Booking'} (${row.customer_name}) → ${label}.`);
-    onRefresh();
+
+    setBusyId(row.id);
+    try {
+      await adminUpdate('reservations', row.id, { status: nextStatus });
+      onNotice(`${row.unit_booked || 'Booking'} (${row.customer_name}) → ${label}.`);
+      onRefresh();
+    } catch (err: any) {
+      onNotice(`Could not update ${row.ticket_code || row.customer_name}: ${err?.message || 'Server error.'}`);
+    } finally {
+      setBusyId(null);
+    }
   };
 
   return (

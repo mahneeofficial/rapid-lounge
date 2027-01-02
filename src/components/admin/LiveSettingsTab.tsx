@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { supabase } from '../../supabaseClient';
+import React, { useState, useEffect, useCallback } from 'react';
+import { adminFetchTable } from '../../utils/adminApi';
 
 export const LIVE_LINKS_STORAGE_KEY = 'rl_live_links';
 
@@ -36,14 +36,40 @@ export const LiveSettingsTab: React.FC = () => {
   const [tiktokUrl, setTiktokUrl] = useState('');
   const [tiktokLive, setTiktokLive] = useState(false);
 
-  const persistConfig = (next: StoredLiveConfig) => {
+  const persistConfig = useCallback((next: StoredLiveConfig) => {
     try {
       localStorage.setItem(LIVE_LINKS_STORAGE_KEY, JSON.stringify(next));
       window.dispatchEvent(new CustomEvent('rl-live-status-change', { detail: next }));
     } catch {
       // Ignore storage errors
     }
-  };
+  }, []);
+
+  const fetchStatus = useCallback(async () => {
+    setLoading(true);
+    try {
+      const rows = await adminFetchTable<{ id: number | string; setting_key: string; setting_value: string }>(
+        'lounge_settings',
+        { select: 'id,setting_key,setting_value' }
+      );
+      const data = rows.find((r) => r.setting_key === 'is_live_active');
+      if (data) {
+        if (data.id !== undefined && data.id !== null) setSettingId(data.id);
+        const liveVal = data.setting_value === 'true';
+        setIsLive(liveVal);
+        try {
+          const saved = JSON.parse(localStorage.getItem(LIVE_LINKS_STORAGE_KEY) || '{}');
+          persistConfig({ ...saved, isLive: liveVal });
+        } catch {
+          // Ignore parse errors
+        }
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not load live broadcast status.');
+    } finally {
+      setLoading(false);
+    }
+  }, [persistConfig]);
 
   useEffect(() => {
     try {
@@ -64,29 +90,7 @@ export const LiveSettingsTab: React.FC = () => {
       // Ignore parse errors
     }
     fetchStatus();
-  }, []);
-
-  const fetchStatus = async () => {
-    setLoading(true);
-    const { data } = await supabase
-      .from('lounge_settings')
-      .select('id, setting_value')
-      .eq('setting_key', 'is_live_active')
-      .maybeSingle();
-
-    if (data) {
-      if (data.id !== undefined && data.id !== null) setSettingId(data.id);
-      const liveVal = data.setting_value === 'true';
-      setIsLive(liveVal);
-      try {
-        const saved = JSON.parse(localStorage.getItem(LIVE_LINKS_STORAGE_KEY) || '{}');
-        persistConfig({ ...saved, isLive: liveVal });
-      } catch {
-        // Ignore parse errors
-      }
-    }
-    setLoading(false);
-  };
+  }, [fetchStatus]);
 
   const buildCurrentConfig = (overrideLive?: boolean): StoredLiveConfig => ({
     isLive: overrideLive ?? isLive,
@@ -184,7 +188,7 @@ export const LiveSettingsTab: React.FC = () => {
   const handleSaveLinks = (e: React.FormEvent) => {
     e.preventDefault();
     persistConfig(buildCurrentConfig());
-    flash('Live platform links & per-platform statuses saved!');
+    flash('Live platform links saved to this device (DB sync coming next).');
   };
 
   const platforms = [

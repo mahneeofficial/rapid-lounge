@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { adminInsert } from '../../../utils/adminApi';
 import { emitStaffNotification } from '../../notifications/notificationCatalog';
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
+
 const ROOM_CHECK_ITEMS = [
   'Towels & bedsheets intact',
   'TV & remote working',
@@ -16,6 +18,9 @@ interface RoomInspectionsSectionProps {
   inspections: any[];
   onRefresh: () => void;
   onFlash: (msg: string) => void;
+  sessionToken?: string;
+  staffName?: string;
+  onAuthExpired?: () => void;
 }
 
 export const RoomInspectionsSection: React.FC<RoomInspectionsSectionProps> = ({
@@ -23,10 +28,13 @@ export const RoomInspectionsSection: React.FC<RoomInspectionsSectionProps> = ({
   inspections,
   onRefresh,
   onFlash,
+  sessionToken,
+  staffName,
+  onAuthExpired,
 }) => {
   const [rName, setRName] = useState('');
   const [rGuest, setRGuest] = useState('');
-  const [rInspector, setRInspector] = useState('Housekeeping');
+  const [rInspector, setRInspector] = useState(staffName || 'Housekeeping');
   const [rChecked, setRChecked] = useState<string[]>([]);
   const [rNotes, setRNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -52,25 +60,43 @@ export const RoomInspectionsSection: React.FC<RoomInspectionsSectionProps> = ({
       label,
       ok: rChecked.includes(label),
     }));
+    const payload = {
+      room_name: rName.trim(),
+      guest_name: rGuest.trim(),
+      inspector_name: staffName || rInspector.trim() || 'Housekeeping',
+      inspection_date: todayStr,
+      items: itemsPayload,
+      damage_notes: rNotes.trim(),
+      status: allChecked ? 'Cleared' : 'Issue Found',
+    };
 
     setSaving(true);
     try {
-      await adminInsert('room_inspections', {
-        room_name: rName.trim(),
-        guest_name: rGuest.trim(),
-        inspector_name: rInspector.trim() || 'Housekeeping',
-        inspection_date: todayStr,
-        items: itemsPayload,
-        damage_notes: rNotes.trim(),
-        status: allChecked ? 'Cleared' : 'Issue Found',
-      });
+      if (sessionToken) {
+        const res = await fetch(`${API_BASE_URL}/api/staff/room-inspections`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${sessionToken}`,
+          },
+          body: JSON.stringify(payload),
+        });
+        if (res.status === 401) {
+          onAuthExpired?.();
+          return;
+        }
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json?.error || 'Could not save room inspection.');
+      } else {
+        await adminInsert('room_inspections', payload);
+      }
 
       if (!allChecked) {
         const missing = ROOM_CHECK_ITEMS.filter((item) => !rChecked.includes(item)).join(', ');
         emitStaffNotification(
           'admin',
           'admin_staff_issue',
-          `Room ${rName.trim()} (${rGuest.trim()}) flagged by ${rInspector.trim() || 'Housekeeping'}. ${
+          `Room ${rName.trim()} (${rGuest.trim()}) flagged by ${payload.inspector_name}. ${
             rNotes.trim() ? `Note: ${rNotes.trim()}. ` : ''
           }${missing ? `Unchecked: ${missing}.` : ''}`,
           'Room Check-Out Issue!'
@@ -117,9 +143,10 @@ export const RoomInspectionsSection: React.FC<RoomInspectionsSectionProps> = ({
           <input
             type="text"
             placeholder="Inspector Name"
-            value={rInspector}
+            value={staffName || rInspector}
+            readOnly={Boolean(staffName)}
             onChange={(e) => setRInspector(e.target.value)}
-            className="bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2.5 text-white"
+            className="bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2.5 text-white read-only:text-zinc-400"
           />
         </div>
 

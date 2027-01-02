@@ -1,6 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
-import { supabase } from '../../supabaseClient';
-import { adminUpdate, adminDelete } from '../../utils/adminApi';
+import { adminFetchTable, adminUpdate, adminDelete } from '../../utils/adminApi';
 
 interface StaffIssueRow {
   id: number;
@@ -79,18 +78,21 @@ export const StaffIssuesTab: React.FC = () => {
 
   const loadIssues = useCallback(async () => {
     setLoading(true);
-    const { data, error } = await supabase
-      .from('staff_issues')
-      .select('*')
-      .order('id', { ascending: false })
-      .limit(150);
-
-    if (error) {
-      setMsg({ type: 'err', text: 'Could not load staff issues. Verify the staff_issues table.' });
-    } else {
-      setRows((data as StaffIssueRow[]) || []);
+    setMsg(null);
+    try {
+      const data = await adminFetchTable<StaffIssueRow>('staff_issues', {
+        order: 'id.desc',
+        limit: 150,
+      });
+      setRows(data);
+    } catch (err: any) {
+      setMsg({
+        type: 'err',
+        text: err?.message || 'Could not load staff issues. Verify the staff_issues table.',
+      });
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, []);
 
   useEffect(() => {

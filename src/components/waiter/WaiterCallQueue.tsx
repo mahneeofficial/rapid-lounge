@@ -1,8 +1,11 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { supabase } from '../../supabaseClient';
+
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 
 interface WaiterCallQueueProps {
   username: string;
+  sessionToken?: string;
+  onAuthExpired?: () => void;
   onSoundAlert?: () => void;
 }
 
@@ -20,33 +23,44 @@ const getMinutesAgo = (iso?: string): number => {
   return Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 60000) : 0;
 };
 
-export const WaiterCallQueue: React.FC<WaiterCallQueueProps> = ({ username, onSoundAlert }) => {
+export const WaiterCallQueue: React.FC<WaiterCallQueueProps> = ({
+  username,
+  sessionToken,
+  onAuthExpired,
+  onSoundAlert,
+}) => {
   const [calls, setCalls] = useState<CallRow[]>([]);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [lastSeenId, setLastSeenId] = useState<number | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadCalls = useCallback(async () => {
-    if (document.hidden) return;
-    const { data, error } = await supabase
-      .from('staff_issues')
-      .select('id, staff_name, message, status, created_at')
-      .eq('category', 'Call Waiter')
-      .ilike('status', 'Open%')
-      .order('id', { ascending: false })
-      .limit(15);
-
-    if (error || !Array.isArray(data)) return;
-    const rows = data as CallRow[];
-
-    if (rows.length > 0) {
-      const newestId = rows[0].id;
-      if (lastSeenId !== null && newestId > lastSeenId && onSoundAlert) {
-        onSoundAlert();
+    if (document.hidden || !sessionToken) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/staff/calls`, {
+        headers: { Authorization: `Bearer ${sessionToken}` },
+      });
+      if (res.status === 401) {
+        onAuthExpired?.();
+        return;
       }
-      setLastSeenId(newestId);
+      if (!res.ok) return;
+      const json = await res.json().catch(() => ({}));
+      const rows = Array.isArray(json?.data) ? (json.data as CallRow[]) : [];
+
+      if (rows.length > 0) {
+        const newestId = rows[0].id;
+        if (lastSeenId !== null && newestId > lastSeenId && onSoundAlert) {
+          onSoundAlert();
+        }
+        setLastSeenId(newestId);
+      }
+      setCalls(rows);
+      setErrorMsg(null);
+    } catch {
+      // Keep last known queue during brief Wi-Fi drops
     }
-    setCalls(rows);
-  }, [lastSeenId, onSoundAlert]);
+  }, [lastSeenId, onAuthExpired, onSoundAlert, sessionToken]);
 
   useEffect(() => {
     loadCalls();
@@ -62,14 +76,28 @@ export const WaiterCallQueue: React.FC<WaiterCallQueueProps> = ({ username, onSo
   }, [loadCalls]);
 
   const handleClaimCall = async (row: CallRow) => {
+    if (!sessionToken) return;
     setBusyId(row.id);
-    const { error } = await supabase
-      .from('staff_issues')
-      .update({ status: `Resolved (Claimed by ${username})` })
-      .eq('id', row.id);
-    setBusyId(null);
-    if (!error) {
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/staff/calls/${encodeURIComponent(row.id)}/claim`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${sessionToken}` },
+      });
+      if (res.status === 401) {
+        onAuthExpired?.();
+        return;
+      }
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(json?.error || 'Could not claim this table call.');
+        return;
+      }
       setCalls((prev) => prev.filter((c) => c.id !== row.id));
+    } catch {
+      setErrorMsg('Network error claiming call. Please retry.');
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -83,9 +111,15 @@ export const WaiterCallQueue: React.FC<WaiterCallQueueProps> = ({ username, onSo
           Live Table Calls ({calls.length})
         </h4>
         <span className="text-[10px] font-mono text-zinc-400">
-          First free waiter claims
+          Claiming as {username}
         </span>
       </div>
+
+      {errorMsg && (
+        <p className="text-[11px] font-bold text-red-400 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-1.5">
+          {errorMsg}
+        </p>
+      )}
 
       <div className="space-y-2">
         {calls.map((call) => {
