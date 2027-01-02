@@ -98,7 +98,7 @@ export const useMpesaBooking = ({
         }),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok || String(data.ResponseCode) !== '0' || !data.CheckoutRequestID) {
         const detailedReason =
           data?.details?.errorMessage ||
@@ -146,40 +146,48 @@ export const useMpesaBooking = ({
 
           if (resultCode === '0') {
             stopPolling();
-            const confirmRes = await fetch(`${API_BASE_URL}/api/reservations/confirm`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                checkoutRequestId: checkoutReqId,
-                customerName: customerName.trim(),
-                phone: activePhone,
-                date: safeDate,
-                time: activeBookingUnit?.category === 'room' ? '2:00 PM' : '9:00 PM',
-                guests:
-                  activeBookingUnit?.category === 'table'
-                    ? `${seatsToBook} Seats`
-                    : `${roomGuests} Guests (${nightsCount} Night${nightsCount > 1 ? 's' : ''})`,
-                unitBooked: `${activeBookingUnit?.name} [${activeBookingUnit?.zone}]${
-                  roomNotes.trim() ? ` - Note: ${roomNotes.trim()}` : ''
-                }`,
-              }),
-            });
-            const confirmData = await confirmRes.json().catch(() => ({}));
-            inFlightRef.current = false;
-            if (!confirmRes.ok) {
-              const errMsg = confirmData?.error || 'Could not confirm reservation.';
-              setErrorMessage(errMsg);
+            try {
+              const confirmRes = await fetch(`${API_BASE_URL}/api/reservations/confirm`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  checkoutRequestId: checkoutReqId,
+                  customerName: customerName.trim(),
+                  phone: activePhone,
+                  date: safeDate,
+                  time: activeBookingUnit?.category === 'room' ? '2:00 PM' : '9:00 PM',
+                  guests:
+                    activeBookingUnit?.category === 'table'
+                      ? `${seatsToBook} Seats`
+                      : `${roomGuests} Guests (${nightsCount} Night${nightsCount > 1 ? 's' : ''})`,
+                  unitBooked: `${activeBookingUnit?.name} [${activeBookingUnit?.zone}]${
+                    roomNotes.trim() ? ` - Note: ${roomNotes.trim()}` : ''
+                  }`,
+                }),
+              });
+              const confirmData = await confirmRes.json().catch(() => ({}));
+              inFlightRef.current = false;
+              if (!confirmRes.ok) {
+                const errMsg = confirmData?.error || 'Could not confirm reservation.';
+                setErrorMessage(errMsg);
+                setPaymentStep('error');
+                emitCustomerNotification('payment_failed', errMsg);
+                return;
+              }
+              setShowPaymentModal(false);
+              const isRoom = activeBookingUnit?.category === 'room';
+              emitCustomerNotification(
+                isRoom ? 'room_booking_confirmed' : 'vip_booth_confirmed',
+                `${activeBookingUnit?.name} confirmed for ${safeDate}. Ticket: ${confirmData.ticketCode}`
+              );
+              onSuccess(confirmData.ticketCode);
+            } catch {
+              inFlightRef.current = false;
+              const netMsg = `Payment succeeded on M-Pesa (Ref: ${checkoutReqId}), but the connection dropped while saving your booking. Do NOT pay again—show your M-Pesa SMS at the gate or counter.`;
+              setErrorMessage(netMsg);
               setPaymentStep('error');
-              emitCustomerNotification('payment_failed', errMsg);
-              return;
+              emitCustomerNotification('payment_failed', netMsg);
             }
-            setShowPaymentModal(false);
-            const isRoom = activeBookingUnit?.category === 'room';
-            emitCustomerNotification(
-              isRoom ? 'room_booking_confirmed' : 'vip_booth_confirmed',
-              `${activeBookingUnit?.name} confirmed for ${safeDate}. Ticket: ${confirmData.ticketCode}`
-            );
-            onSuccess(confirmData.ticketCode);
             return;
           }
 
