@@ -1,9 +1,9 @@
-import { useState, useEffect } from 'react';
-import { supabase } from '../../../supabaseClient';
-import { adminInsert, adminUpdate } from '../../../utils/adminApi';
+import { useState, useEffect, useCallback } from 'react';
+import { adminFetchTable, adminInsert, adminUpdate } from '../../../utils/adminApi';
 import { ADMIN_AVATAR_STORAGE_KEY } from '../settings/types';
 import { VIBE_PRESETS } from './navConfig';
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 const VIBE_STORAGE_KEY = 'rl_vibe_status';
 
 export function useManagerData(
@@ -43,6 +43,74 @@ export function useManagerData(
     return () => window.removeEventListener('rl-admin-avatar-change', handleAvatarChange);
   }, []);
 
+  const fetchLiveBadges = useCallback(async () => {
+    try {
+      const [ordersData, menuData] = await Promise.all([
+        adminFetchTable<any>('orders', { select: 'id,status', limit: 500 }),
+        adminFetchTable<any>('menu_items', { select: 'id,stock_quantity', limit: 500 }),
+      ]);
+
+      const waiting = ordersData.filter((o) =>
+        String(o.status || '').toLowerCase().includes('awaiting')
+      ).length;
+      setPendingOrdersCount(waiting);
+
+      const low = menuData.filter(
+        (i) => Number(i.stock_quantity ?? 50) <= 10
+      ).length;
+      setLowStockCount(low);
+    } catch {
+      // Ignore transient network errors
+    }
+  }, []);
+
+  const fetchDashboardData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const resvData = await adminFetchTable<any>('reservations', {
+        select: '*',
+        order: 'id.desc',
+        limit: 1000,
+      });
+      setReservations(resvData);
+    } catch {
+      // Keep existing reservations if request fails
+    }
+
+    try {
+      const vibeRows = await adminFetchTable<any>('lounge_status', {
+        select: 'status_text',
+        eq: 'id:1',
+        limit: 1,
+      });
+      const statusText = vibeRows[0]?.status_text;
+      if (statusText) {
+        setCurrentVibe(statusText);
+        if (setVibeStatus) setVibeStatus(statusText);
+        localStorage.setItem(VIBE_STORAGE_KEY, statusText);
+      }
+    } catch {
+      // Keep localStorage vibe if lounge_status is not in ADMIN_READABLE_TABLES yet
+    }
+
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/admin/me`, { credentials: 'include' });
+      if (res.ok) {
+        const json = await res.json();
+        const avatar = json?.admin?.avatar_url;
+        if (typeof avatar === 'string') {
+          setAdminAvatar(avatar);
+          if (avatar) localStorage.setItem(ADMIN_AVATAR_STORAGE_KEY, avatar);
+        }
+      }
+    } catch {
+      // Keep localStorage avatar if server is unreachable
+    }
+
+    await fetchLiveBadges();
+    setLoading(false);
+  }, [fetchLiveBadges, setVibeStatus]);
+
   useEffect(() => {
     if (!showManagerModal) return;
     fetchDashboardData();
@@ -57,75 +125,7 @@ export function useManagerData(
       clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [showManagerModal]);
-
-  const fetchLiveBadges = async () => {
-    try {
-      const [ordersRes, menuRes] = await Promise.all([
-        supabase.from('orders').select('id, status'),
-        supabase.from('menu_items').select('id, stock_quantity'),
-      ]);
-
-      if (ordersRes.data) {
-        const waiting = ordersRes.data.filter((o) =>
-          String(o.status || '').toLowerCase().includes('awaiting')
-        ).length;
-        setPendingOrdersCount(waiting);
-      }
-
-      if (menuRes.data) {
-        const low = menuRes.data.filter(
-          (i) => Number(i.stock_quantity ?? 50) <= 10
-        ).length;
-        setLowStockCount(low);
-      }
-    } catch {
-      // Ignore transient network errors
-    }
-  };
-
-  const fetchDashboardData = async () => {
-    setLoading(true);
-    const { data } = await supabase
-      .from('reservations')
-      .select('*')
-      .order('id', { ascending: false });
-    if (data) setReservations(data);
-
-    try {
-      const { data: vibeRow } = await supabase
-        .from('lounge_status')
-        .select('status_text')
-        .eq('id', 1)
-        .maybeSingle();
-      if (vibeRow?.status_text) {
-        setCurrentVibe(vibeRow.status_text);
-        if (setVibeStatus) setVibeStatus(vibeRow.status_text);
-        localStorage.setItem(VIBE_STORAGE_KEY, vibeRow.status_text);
-      }
-    } catch {
-      // Ignore if lounge_status is blocked by RLS
-    }
-
-    try {
-      const { data: adminRow } = await supabase
-        .from('admin_users')
-        .select('avatar_url')
-        .eq('username', 'admin')
-        .maybeSingle();
-      if (adminRow && typeof adminRow.avatar_url === 'string') {
-        setAdminAvatar(adminRow.avatar_url);
-        if (adminRow.avatar_url) {
-          localStorage.setItem(ADMIN_AVATAR_STORAGE_KEY, adminRow.avatar_url);
-        }
-      }
-    } catch {
-      // Keep localStorage avatar if Supabase row is unavailable
-    }
-
-    await fetchLiveBadges();
-    setLoading(false);
-  };
+  }, [showManagerModal, fetchDashboardData, fetchLiveBadges]);
 
   const handleVibeChange = async (newVibe: string) => {
     setCurrentVibe(newVibe);
@@ -183,7 +183,6 @@ export function useManagerData(
         setSearchResult({ ...searchResult, status: nextStatus });
       }
     } catch {
-      // Ignore or refresh state
       fetchDashboardData();
     }
   };

@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { supabase } from '../../supabaseClient';
+import React, { useState, useEffect, useCallback } from 'react';
+import { adminFetchTable } from '../../utils/adminApi';
 import { ZReportSection } from './ops/ZReportSection';
 import { LowStockSection } from './ops/LowStockSection';
 import { ExpensesSection } from './ops/ExpensesSection';
@@ -22,6 +22,7 @@ export const ManagerOpsSuiteTab: React.FC = () => {
   const todayStr = new Date().toISOString().slice(0, 10);
   const [reportDate, setReportDate] = useState(todayStr);
   const [statusMsg, setStatusMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
 
   const [orders, setOrders] = useState<any[]>([]);
   const [reservations, setReservations] = useState<any[]>([]);
@@ -31,34 +32,39 @@ export const ManagerOpsSuiteTab: React.FC = () => {
   const [blockedPhones, setBlockedPhones] = useState<any[]>([]);
   const [deposits, setDeposits] = useState<any[]>([]);
 
-  useEffect(() => {
-    fetchAll();
-  }, [reportDate]);
-
-  const showNotice = (msg: string) => {
+  const showNotice = useCallback((msg: string) => {
     setStatusMsg(msg);
     setTimeout(() => setStatusMsg(''), 3500);
-  };
+  }, []);
 
-  const fetchAll = async () => {
-    const [o, r, m, e, c, b, d] = await Promise.all([
-      supabase.from('orders').select('*').order('id', { ascending: false }),
-      supabase.from('reservations').select('*').order('id', { ascending: false }),
-      supabase.from('menu_items').select('*').order('stock_quantity', { ascending: true }),
-      supabase.from('expenses').select('*').order('id', { ascending: false }),
-      supabase.from('shift_checklists').select('*').order('id', { ascending: false }).limit(15),
-      supabase.from('blocked_phones').select('*').order('id', { ascending: false }),
-      supabase.from('vip_deposits').select('*').order('id', { ascending: false }),
-    ]);
+  const fetchAll = useCallback(async () => {
+    setErrorMsg('');
+    try {
+      const [o, r, m, e, c, b, d] = await Promise.all([
+        adminFetchTable<any>('orders', { select: '*', order: 'id.desc', limit: 1000 }),
+        adminFetchTable<any>('reservations', { select: '*', order: 'id.desc', limit: 1000 }),
+        adminFetchTable<any>('menu_items', { select: '*', order: 'stock_quantity.asc' }),
+        adminFetchTable<any>('expenses', { select: '*', order: 'id.desc', limit: 500 }),
+        adminFetchTable<any>('shift_checklists', { select: '*', order: 'id.desc', limit: 15 }),
+        adminFetchTable<any>('blocked_phones', { select: '*', order: 'id.desc' }),
+        adminFetchTable<any>('vip_deposits', { select: '*', order: 'id.desc' }),
+      ]);
 
-    if (o.data) setOrders(o.data);
-    if (r.data) setReservations(r.data);
-    if (m.data) setMenuItems(m.data);
-    if (e.data) setExpenses(e.data);
-    if (c.data) setChecklists(c.data);
-    if (b.data) setBlockedPhones(b.data);
-    if (d.data) setDeposits(d.data);
-  };
+      setOrders(o);
+      setReservations(r);
+      setMenuItems(m);
+      setExpenses(e);
+      setChecklists(c);
+      setBlockedPhones(b);
+      setDeposits(d);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not load Manager Ops data.');
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchAll();
+  }, [fetchAll, reportDate]);
 
   const lowStockItems = menuItems.filter((i) => Number(i.stock_quantity ?? 50) <= 10);
   const pendingTodayCount = reservations.filter((r) => {
@@ -95,6 +101,11 @@ export const ManagerOpsSuiteTab: React.FC = () => {
       {statusMsg && (
         <div className="p-3 bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-bold rounded-xl">
           {statusMsg}
+        </div>
+      )}
+      {errorMsg && (
+        <div className="p-3 bg-red-500/15 border border-red-500/40 text-red-300 text-xs font-bold rounded-xl">
+          Error: {errorMsg}
         </div>
       )}
 
