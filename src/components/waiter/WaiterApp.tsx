@@ -344,14 +344,30 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
 
           {session.role === 'bouncer' && (
             <>
-              <PassVerifier staffName={session.username} />
-              <GateGuestList staffName={session.username} />
+              <PassVerifier
+                staffName={session.username}
+                sessionToken={session.sessionToken}
+                onAuthExpired={clearLocalSession}
+              />
+              <GateGuestList
+                staffName={session.username}
+                sessionToken={session.sessionToken}
+                onAuthExpired={clearLocalSession}
+              />
             </>
           )}
           {session.role === 'waiter' && (
             <>
-              <PassVerifier staffName={session.username} />
-              <GateGuestList staffName={session.username} />
+              <PassVerifier
+                staffName={session.username}
+                sessionToken={session.sessionToken}
+                onAuthExpired={clearLocalSession}
+              />
+              <GateGuestList
+                staffName={session.username}
+                sessionToken={session.sessionToken}
+                onAuthExpired={clearLocalSession}
+              />
               <WaiterCallQueue
                 username={session.username}
                 onSoundAlert={() => {
@@ -376,8 +392,16 @@ export const WaiterApp: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
           {session.role === 'chef' && <KitchenInventoryTab />}
           {session.role === 'cashier' && (
             <>
-              <PassVerifier staffName={session.username} />
-              <GateGuestList staffName={session.username} />
+              <PassVerifier
+                staffName={session.username}
+                sessionToken={session.sessionToken}
+                onAuthExpired={clearLocalSession}
+              />
+              <GateGuestList
+                staffName={session.username}
+                sessionToken={session.sessionToken}
+                onAuthExpired={clearLocalSession}
+              />
               <OpenTabsPanel sessionToken={session.sessionToken} onAuthExpired={clearLocalSession} />
               <CashierCounterTab />
             </>

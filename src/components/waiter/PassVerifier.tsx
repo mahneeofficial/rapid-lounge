@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { supabase } from '../../supabaseClient';
+
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 
 interface MatchedReservation {
   id: number;
@@ -17,9 +18,11 @@ interface MatchedReservation {
 
 interface PassVerifierProps {
   staffName?: string;
+  sessionToken: string;
+  onAuthExpired?: () => void;
 }
 
-export const PassVerifier: React.FC<PassVerifierProps> = ({ staffName }) => {
+export const PassVerifier: React.FC<PassVerifierProps> = ({ sessionToken, onAuthExpired }) => {
   const [verifyInput, setVerifyInput] = useState('');
   const [scanAlert, setScanAlert] = useState<{
     type: 'success' | 'danger' | 'warning';
@@ -53,88 +56,78 @@ export const PassVerifier: React.FC<PassVerifierProps> = ({ staffName }) => {
     setVerifyInput(query);
     setMatchedRes(null);
 
-    // 1. Check bar/kitchen orders first
-    const { data: orderData } = await supabase
-      .from('orders')
-      .select('*')
-      .ilike('ticket_code', query)
-      .maybeSingle();
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/staff/verify-pass?code=${encodeURIComponent(query)}`, {
+        headers: { Authorization: `Bearer ${sessionToken}` },
+      });
+      if (res.status === 401) {
+        onAuthExpired?.();
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setScanAlert({ type: 'danger', message: data?.error || 'Could not verify pass right now.' });
+        return;
+      }
 
-    if (orderData) {
-      const statusText = String(orderData.status || '');
-      const isUsed = Boolean(orderData.is_redeemed) || statusText.includes('Delivered & Completed');
+      if (data.kind === 'order' && data.order) {
+        const orderData = data.order;
+        const statusText = String(orderData.status || '');
+        const isUsed = Boolean(orderData.is_redeemed) || statusText.includes('Delivered & Completed');
 
-      if (isUsed) {
+        if (isUsed) {
+          setScanAlert({
+            type: 'danger',
+            message: `🛑 FRAUD ALERT: Pass ${orderData.ticket_code} was ALREADY REDEEMED by ${orderData.claimed_by || 'Staff'} at ${orderData.delivered_at || 'earlier shift'}! DO NOT SERVE!`,
+          });
+        } else {
+          setScanAlert({
+            type: 'success',
+            message: `✅ VALID UNUSED ORDER PASS: ${orderData.ticket_code} for ${orderData.customer_name} (${String(orderData.unit_booked || '').split('[')[0]})`,
+          });
+        }
+        return;
+      }
+
+      if (data.kind !== 'reservation' || !data.reservation) {
         setScanAlert({
           type: 'danger',
-          message: `🛑 FRAUD ALERT: Pass ${orderData.ticket_code} was ALREADY REDEEMED by ${orderData.claimed_by || 'Staff'} at ${orderData.delivered_at || 'earlier shift'}! DO NOT SERVE!`,
+          message: `🛑 INVALID PASS: Code or phone "${query}" not found in orders or reservations.`,
+        });
+        return;
+      }
+
+      const reservation = data.reservation as MatchedReservation;
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const isPendingSms =
+        String(reservation.status || '').toLowerCase().includes('pending') ||
+        String(reservation.payment_status || '').toLowerCase().includes('manual till');
+
+      if (reservation.status === 'Checked-In') {
+        setScanAlert({
+          type: 'danger',
+          message: `🛑 ALREADY CHECKED-IN: ${reservation.ticket_code} (${reservation.customer_name}) was already admitted! Check wristband / UV stamp — DO NOT ADMIT TWICE!`,
+        });
+      } else if (reservation.date && reservation.date < todayStr) {
+        setScanAlert({
+          type: 'danger',
+          message: `🛑 EXPIRED PASS: ${reservation.ticket_code} (${reservation.customer_name}) was for ${reservation.date}.`,
+        });
+      } else if (isPendingSms) {
+        setMatchedRes(reservation);
+        setScanAlert({
+          type: 'warning',
+          message: `⚠️ PAYMENT CHECK REQUIRED: ${reservation.ticket_code} (${reservation.customer_name}) — Verify M-Pesa/Airtel SMS or collect cash before issuing wristband.`,
         });
       } else {
+        setMatchedRes(reservation);
         setScanAlert({
           type: 'success',
-          message: `✅ VALID UNUSED ORDER PASS: ${orderData.ticket_code} for ${orderData.customer_name} (${String(orderData.unit_booked || '').split('[')[0]})`,
+          message: `✅ VALID RESERVATION / ENTRY PASS: ${reservation.ticket_code} for ${reservation.customer_name} (${reservation.unit_booked}) • Ready for gate check-in.`,
         });
       }
-      return;
-    }
-
-    // 2. Check VIP / room / event reservations by exact ticket_code
-    const { data: resByCode } = await supabase
-      .from('reservations')
-      .select('*')
-      .ilike('ticket_code', query)
-      .maybeSingle();
-
-    // Only fall back to phone lookup if input actually has >= 9 digits (prevents '%%' wildcard bug)
-    const digitsOnly = query.replace(/\D/g, '');
-    let reservation = resByCode as MatchedReservation | null;
-
-    if (!reservation && digitsOnly.length >= 9) {
-      const { data: resByPhone } = await supabase
-        .from('reservations')
-        .select('*')
-        .ilike('phone', `%${digitsOnly.slice(-9)}%`)
-        .order('id', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      reservation = (resByPhone as MatchedReservation) || null;
-    }
-
-    if (!reservation) {
-      setScanAlert({
-        type: 'danger',
-        message: `🛑 INVALID PASS: Code or phone "${query}" not found in orders or reservations.`,
-      });
-      return;
-    }
-
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const isPendingSms =
-      String(reservation.status || '').toLowerCase().includes('pending') ||
-      String(reservation.payment_status || '').toLowerCase().includes('manual till');
-
-    if (reservation.status === 'Checked-In') {
-      setScanAlert({
-        type: 'danger',
-        message: `🛑 ALREADY CHECKED-IN: ${reservation.ticket_code} (${reservation.customer_name}) was already admitted! Check wristband / UV stamp — DO NOT ADMIT TWICE!`,
-      });
-    } else if (reservation.date && reservation.date < todayStr) {
-      setScanAlert({
-        type: 'danger',
-        message: `🛑 EXPIRED PASS: ${reservation.ticket_code} (${reservation.customer_name}) was for ${reservation.date}.`,
-      });
-    } else if (isPendingSms) {
-      setMatchedRes(reservation);
-      setScanAlert({
-        type: 'warning',
-        message: `⚠️ PAYMENT CHECK REQUIRED: ${reservation.ticket_code} (${reservation.customer_name}) — Verify M-Pesa/Airtel SMS or collect cash before issuing wristband.`,
-      });
-    } else {
-      setMatchedRes(reservation);
-      setScanAlert({
-        type: 'success',
-        message: `✅ VALID RESERVATION / ENTRY PASS: ${reservation.ticket_code} for ${reservation.customer_name} (${reservation.unit_booked}) • Ready for gate check-in.`,
-      });
+    } catch {
+      setScanAlert({ type: 'danger', message: 'Network error reaching server. Please retry.' });
     }
   };
 
@@ -142,45 +135,45 @@ export const PassVerifier: React.FC<PassVerifierProps> = ({ staffName }) => {
     if (!matchedRes) return;
     setUpdatingId(matchedRes.id);
 
-    const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const actor = staffName ? ` by ${staffName}` : '';
     const amount = Number(matchedRes.total_amount || 0).toLocaleString();
-
-    const nextPaymentStatus =
-      mode === 'cash_door'
-        ? `CASH PAID AT DOOR (KES ${amount})${actor} at ${timeStr}`
-        : mode === 'sms_verified'
-        ? `SMS/Airtel Verified${actor} at ${timeStr} — ${matchedRes.payment_status || 'Paid'}`
-        : `${matchedRes.payment_status || 'Confirmed'} (Checked-In${actor} at ${timeStr})`;
-
-    const { error } = await supabase
-      .from('reservations')
-      .update({
-        status: 'Checked-In',
-        payment_status: nextPaymentStatus,
-      })
-      .eq('id', matchedRes.id);
-
-    setUpdatingId(null);
-
-    if (error) {
-      setScanAlert({
-        type: 'danger',
-        message: `Could not update check-in status: ${error.message}`,
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/staff/reservations/${encodeURIComponent(matchedRes.id)}/checkin`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({ mode }),
       });
-      return;
-    }
+      setUpdatingId(null);
 
-    setScanAlert({
-      type: 'success',
-      message:
-        mode === 'cash_door'
-          ? `✅ CHECKED IN (CASH AT DOOR — KES ${amount}): ${matchedRes.ticket_code} (${matchedRes.customer_name}). Issue wristband now.`
-          : mode === 'sms_verified'
-          ? `✅ CHECKED IN (SMS/AIRTEL VERIFIED): ${matchedRes.ticket_code} (${matchedRes.customer_name}). Issue wristband now.`
-          : `✅ CHECKED IN: ${matchedRes.ticket_code} (${matchedRes.customer_name}). Issue wristband now.`,
-    });
-    setMatchedRes(null);
+      if (res.status === 401) {
+        onAuthExpired?.();
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setScanAlert({
+          type: 'danger',
+          message: data?.error || 'Could not update check-in status.',
+        });
+        return;
+      }
+
+      setScanAlert({
+        type: 'success',
+        message:
+          mode === 'cash_door'
+            ? `✅ CHECKED IN (CASH AT DOOR — KES ${amount}): ${matchedRes.ticket_code} (${matchedRes.customer_name}). Issue wristband now.`
+            : mode === 'sms_verified'
+            ? `✅ CHECKED IN (SMS/AIRTEL VERIFIED): ${matchedRes.ticket_code} (${matchedRes.customer_name}). Issue wristband now.`
+            : `✅ CHECKED IN: ${matchedRes.ticket_code} (${matchedRes.customer_name}). Issue wristband now.`,
+      });
+      setMatchedRes(null);
+    } catch {
+      setUpdatingId(null);
+      setScanAlert({ type: 'danger', message: 'Network error updating check-in status.' });
+    }
   };
 
   const handleVerifyCode = async (e: React.FormEvent) => {

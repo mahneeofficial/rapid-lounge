@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { supabase } from '../../supabaseClient';
+
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 
 interface GateReservation {
   id: number;
@@ -17,9 +18,11 @@ interface GateReservation {
 
 interface GateGuestListProps {
   staffName: string;
+  sessionToken: string;
+  onAuthExpired?: () => void;
 }
 
-export const GateGuestList: React.FC<GateGuestListProps> = ({ staffName }) => {
+export const GateGuestList: React.FC<GateGuestListProps> = ({ sessionToken, onAuthExpired }) => {
   const [rows, setRows] = useState<GateReservation[]>([]);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'pending' | 'checked' | 'all'>('pending');
@@ -29,51 +32,67 @@ export const GateGuestList: React.FC<GateGuestListProps> = ({ staffName }) => {
 
   const fetchList = useCallback(async () => {
     setLoading(true);
-    const { data } = await supabase
-      .from('reservations')
-      .select('id,ticket_code,customer_name,phone,date,time,guests,unit_booked,total_amount,payment_status,status')
-      .order('id', { ascending: false })
-      .limit(80);
-    if (data) setRows(data as GateReservation[]);
-    setLoading(false);
-  }, []);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/staff/reservations`, {
+        headers: { Authorization: `Bearer ${sessionToken}` },
+      });
+      if (res.status === 401) {
+        onAuthExpired?.();
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && Array.isArray(data?.data)) {
+        setRows(data.data as GateReservation[]);
+      }
+    } catch {
+      setNotice('Could not reach server to load guest list.');
+    } finally {
+      setLoading(false);
+    }
+  }, [sessionToken, onAuthExpired]);
 
   useEffect(() => {
     fetchList();
   }, [fetchList]);
 
-  const handleCheckIn = async (res: GateReservation, mode: 'checkin' | 'sms' | 'cash') => {
-    setBusyId(res.id);
+  const handleCheckIn = async (r: GateReservation, mode: 'checkin' | 'sms' | 'cash') => {
+    setBusyId(r.id);
     setNotice(null);
 
-    const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const amount = Number(res.total_amount || 0).toLocaleString();
-    const nextPaymentStatus =
-      mode === 'cash'
-        ? `CASH PAID AT DOOR (KES ${amount}) by ${staffName} at ${timeStr}`
-        : mode === 'sms'
-        ? `SMS/Airtel Verified by ${staffName} at ${timeStr} — ${res.payment_status || 'Paid'}`
-        : `${res.payment_status || 'Confirmed'} (Checked-In by ${staffName} at ${timeStr})`;
+    const apiMode = mode === 'sms' ? 'sms_verified' : mode === 'cash' ? 'cash_door' : 'checkin';
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/staff/reservations/${encodeURIComponent(r.id)}/checkin`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({ mode: apiMode }),
+      });
+      setBusyId(null);
 
-    const { error } = await supabase
-      .from('reservations')
-      .update({ status: 'Checked-In', payment_status: nextPaymentStatus })
-      .eq('id', res.id);
+      if (res.status === 401) {
+        onAuthExpired?.();
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setNotice(`Error checking in ${r.customer_name}: ${data?.error || 'Request failed.'}`);
+        return;
+      }
 
-    setBusyId(null);
-    if (error) {
-      setNotice(`Error checking in ${res.customer_name}: ${error.message}`);
-      return;
+      setNotice(`✅ Checked in ${r.customer_name} (${r.ticket_code}) — issue wristband.`);
+      setRows((prev) =>
+        prev.map((item) =>
+          item.id === r.id
+            ? { ...item, status: 'Checked-In', payment_status: data.payment_status || item.payment_status }
+            : item
+        )
+      );
+    } catch {
+      setBusyId(null);
+      setNotice(`Network error checking in ${r.customer_name}.`);
     }
-
-    setNotice(`✅ Checked in ${res.customer_name} (${res.ticket_code}) — issue wristband.`);
-    setRows((prev) =>
-      prev.map((item) =>
-        item.id === res.id
-          ? { ...item, status: 'Checked-In', payment_status: nextPaymentStatus }
-          : item
-      )
-    );
   };
 
   const q = search.trim().toLowerCase();

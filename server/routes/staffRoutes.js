@@ -8,6 +8,7 @@ import { sendPushNotifications } from './pushRoutes.js';
 
 const router = express.Router();
 const smallJson = express.json({ limit: '100kb' });
+const GATE_ROLES = new Set(['admin', 'bouncer', 'waiter', 'cashier']);
 
 function parseOrderItems(unitBooked = '') {
   const cleaned = String(unitBooked || '').replace(/\s*\[CASH:[^\]]+\]/gi, '').trim();
@@ -85,6 +86,126 @@ router.get('/api/staff/orders', requireStaffAuth, async (req, res) => {
     res.json({ data: data || [] });
   } catch {
     res.status(500).json({ error: 'Failed to load orders.' });
+  }
+});
+
+router.get('/api/staff/reservations', requireStaffAuth, async (req, res) => {
+  const role = String(req.staff?.role || '').toLowerCase();
+  if (!GATE_ROLES.has(role)) {
+    return res.status(403).json({ error: 'Only Gate, Waiter, Cashier, or Manager accounts can view the guest list.' });
+  }
+  try {
+    const { data } = await axios.get(
+      `${SUPABASE_URL}/rest/v1/reservations?select=id,ticket_code,customer_name,phone,date,time,guests,unit_booked,total_amount,payment_status,status&order=id.desc&limit=80`,
+      { headers: sbHeaders(), timeout: 10000 }
+    );
+    res.json({ data: Array.isArray(data) ? data : [] });
+  } catch {
+    res.status(500).json({ error: 'Failed to load guest list.' });
+  }
+});
+
+router.get('/api/staff/verify-pass', requireStaffAuth, async (req, res) => {
+  const role = String(req.staff?.role || '').toLowerCase();
+  if (!GATE_ROLES.has(role)) {
+    return res.status(403).json({ error: 'Only Gate, Waiter, Cashier, or Manager accounts can verify passes.' });
+  }
+  const query = String(req.query?.code || '').trim().toUpperCase().slice(0, 60);
+  if (!query) return res.status(400).json({ error: 'Pass code or phone number is required.' });
+
+  try {
+    const { data: orderRows } = await axios.get(
+      `${SUPABASE_URL}/rest/v1/orders?ticket_code=ilike.${encodeURIComponent(query)}&select=id,ticket_code,customer_name,unit_booked,status,is_redeemed,claimed_by,delivered_at&limit=1`,
+      { headers: sbHeaders(), timeout: 8000 }
+    );
+    const order = Array.isArray(orderRows) ? orderRows[0] : null;
+    if (order) return res.json({ kind: 'order', order });
+
+    const { data: resByCodeRows } = await axios.get(
+      `${SUPABASE_URL}/rest/v1/reservations?ticket_code=ilike.${encodeURIComponent(query)}&select=id,ticket_code,customer_name,phone,date,time,guests,unit_booked,total_amount,payment_status,status&limit=1`,
+      { headers: sbHeaders(), timeout: 8000 }
+    );
+    let reservation = Array.isArray(resByCodeRows) ? resByCodeRows[0] : null;
+
+    const digitsOnly = query.replace(/\D/g, '');
+    if (!reservation && digitsOnly.length >= 9) {
+      const { data: resByPhoneRows } = await axios.get(
+        `${SUPABASE_URL}/rest/v1/reservations?phone=ilike.*${encodeURIComponent(digitsOnly.slice(-9))}*&select=id,ticket_code,customer_name,phone,date,time,guests,unit_booked,total_amount,payment_status,status&order=id.desc&limit=1`,
+        { headers: sbHeaders(), timeout: 8000 }
+      );
+      reservation = Array.isArray(resByPhoneRows) ? resByPhoneRows[0] : null;
+    }
+
+    if (!reservation) return res.json({ kind: 'not_found' });
+    return res.json({ kind: 'reservation', reservation });
+  } catch {
+    res.status(500).json({ error: 'Could not verify pass right now.' });
+  }
+});
+
+router.post('/api/staff/reservations/:id/checkin', requireStaffAuth, smallJson, async (req, res) => {
+  const role = String(req.staff?.role || '').toLowerCase();
+  if (!GATE_ROLES.has(role)) {
+    return res.status(403).json({ error: 'Only Gate, Waiter, Cashier, or Manager accounts can check in guests.' });
+  }
+  const id = String(req.params.id || '').trim();
+  const mode = String(req.body?.mode || 'checkin').trim().toLowerCase();
+  if (!id || !['checkin', 'sms_verified', 'cash_door'].includes(mode)) {
+    return res.status(400).json({ error: 'Valid reservation id and check-in mode are required.' });
+  }
+
+  try {
+    const { data: rows } = await axios.get(
+      `${SUPABASE_URL}/rest/v1/reservations?id=eq.${encodeURIComponent(id)}&select=id,ticket_code,customer_name,total_amount,payment_status,status&limit=1`,
+      { headers: sbHeaders(), timeout: 8000 }
+    );
+    const existing = Array.isArray(rows) ? rows[0] : null;
+    if (!existing) return res.status(404).json({ error: 'Reservation not found.' });
+    if (existing.status === 'Checked-In') {
+      return res.status(409).json({
+        error: `ALREADY CHECKED-IN: ${existing.ticket_code} (${existing.customer_name}) was already admitted!`,
+      });
+    }
+
+    const timeStr = new Date().toLocaleTimeString('en-KE', {
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: 'Africa/Nairobi',
+    });
+    const actor = req.staff?.name ? ` by ${req.staff.name}` : '';
+    const amount = Number(existing.total_amount || 0).toLocaleString();
+
+    const nextPaymentStatus =
+      mode === 'cash_door'
+        ? `CASH PAID AT DOOR (KES ${amount})${actor} at ${timeStr}`
+        : mode === 'sms_verified'
+        ? `SMS/Airtel Verified${actor} at ${timeStr} — ${existing.payment_status || 'Paid'}`
+        : `${existing.payment_status || 'Confirmed'} (Checked-In${actor} at ${timeStr})`;
+
+    const { data: updatedRows } = await axios.patch(
+      `${SUPABASE_URL}/rest/v1/reservations?id=eq.${encodeURIComponent(id)}`,
+      { status: 'Checked-In', payment_status: nextPaymentStatus },
+      { headers: { ...sbHeaders(), Prefer: 'return=representation' }, timeout: 8000 }
+    );
+
+    pushAuditLog({
+      event: mode === 'cash_door' ? 'GATE_CHECKIN_CASH_DOOR' : 'GATE_CHECKIN',
+      name: req.staff?.name,
+      role,
+      reservationId: id,
+      ticketCode: existing.ticket_code,
+      mode,
+      amount: Number(existing.total_amount || 0),
+      timestamp: new Date().toISOString(),
+    });
+
+    res.json({
+      ok: true,
+      reservation: Array.isArray(updatedRows) ? updatedRows[0] : { ...existing, status: 'Checked-In', payment_status: nextPaymentStatus },
+      payment_status: nextPaymentStatus,
+    });
+  } catch {
+    res.status(500).json({ error: 'Could not update check-in status.' });
   }
 });
 
