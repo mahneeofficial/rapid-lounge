@@ -68,6 +68,7 @@ export const GroupSplitPay: React.FC<GroupSplitPayProps> = ({
   const pollRef = useRef<number | null>(null);
   const prevPaidCountRef = useRef(0);
   const attemptsRef = useRef(0);
+  const completedRef = useRef(false);
 
   const stopPolling = () => {
     if (pollRef.current !== null) {
@@ -120,6 +121,8 @@ export const GroupSplitPay: React.FC<GroupSplitPayProps> = ({
     const paidCount = data.contributors.filter((c) => c.status === 'paid').length;
     if (data.allPaid) {
       stopPolling();
+      if (completedRef.current) return;
+      completedRef.current = true;
       prevPaidCountRef.current = paidCount;
       emitCustomerNotification(
         'group_pay_complete',
@@ -206,6 +209,7 @@ export const GroupSplitPay: React.FC<GroupSplitPayProps> = ({
         return;
       }
       prevPaidCountRef.current = 0;
+      completedRef.current = false;
       setGroup(data);
       emitCustomerNotification(
         'mpesa_stk_sent',
@@ -248,6 +252,7 @@ export const GroupSplitPay: React.FC<GroupSplitPayProps> = ({
 
   const handleResetGroup = () => {
     stopPolling();
+    completedRef.current = false;
     setGroup(null);
     setPollPaused(false);
     setError('');

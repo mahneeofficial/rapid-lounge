@@ -34,6 +34,8 @@ const maskPhone = (raw?: string): string => {
   return `${digits.slice(0, 3)}***${digits.slice(-3)}`;
 };
 
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 export const SettleTabPanel: React.FC<SettleTabPanelProps> = ({
   defaultTableCode = '',
   defaultPhone = '',
@@ -99,6 +101,35 @@ export const SettleTabPanel: React.FC<SettleTabPanelProps> = ({
     } finally {
       setLoading(false);
     }
+  };
+
+  const settleOnServerWithRetry = async (tabId: number, checkoutRequestId: string) => {
+    let lastReceipt = '';
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const closeRes = await fetch(`${API_BASE_URL}/api/tabs/${tabId}/settle`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ checkoutRequestId }),
+        });
+        const closeData = await closeRes.json().catch(() => ({}));
+        if (closeRes.ok) {
+          return { ok: true, receiptNumber: String(closeData?.receiptNumber || '') };
+        }
+        if (closeRes.status === 409 && attempt < 3) {
+          await wait(2500);
+          continue;
+        }
+        return { ok: false, receiptNumber: lastReceipt };
+      } catch {
+        if (attempt < 3) {
+          await wait(2000);
+          continue;
+        }
+        return { ok: false, receiptNumber: lastReceipt };
+      }
+    }
+    return { ok: false, receiptNumber: lastReceipt };
   };
 
   const handleSettle = async () => {
@@ -181,31 +212,18 @@ export const SettleTabPanel: React.FC<SettleTabPanelProps> = ({
           stopPoll();
 
           if (code === '0') {
-            const receipt = qData.MpesaReceiptNumber || 'PAID';
-            let closedOnServer = false;
-            try {
-              const closeRes = await fetch(`${API_BASE_URL}/api/tabs/${tab.id}/settle`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  checkoutRequestId: cid,
-                  receiptNumber: receipt,
-                  phone: phone.trim(),
-                }),
-              });
-              closedOnServer = closeRes.ok;
-            } catch {
-              closedOnServer = false;
-            }
+            setStatusMsg({ type: 'info', text: 'Payment confirmed! Closing your table tab...' });
+            const settleResult = await settleOnServerWithRetry(tab.id, cid);
+            const receipt = settleResult.receiptNumber || qData.MpesaReceiptNumber || 'PAID';
 
             inFlightRef.current = false;
             setPaying(false);
 
-            const summary = closedOnServer
+            const summary = settleResult.ok
               ? `Tab ${tab.table_code} settled — KES ${Number(tab.subtotal).toLocaleString()} [${receipt}].`
               : `Payment received [${receipt}], KES ${Number(tab.subtotal).toLocaleString()}. Show this code to your waiter to close Tab ${tab.table_code}.`;
 
-            setStatusMsg({ type: closedOnServer ? 'ok' : 'info', text: summary });
+            setStatusMsg({ type: settleResult.ok ? 'ok' : 'info', text: summary });
             emitCustomerNotification('tab_settled', summary);
             setTab(null);
             onSettled?.(summary);
