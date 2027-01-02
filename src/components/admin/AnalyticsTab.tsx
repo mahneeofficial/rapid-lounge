@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { supabase } from '../../supabaseClient';
+import { adminFetchTable } from '../../utils/adminApi';
 
 type ChartMode = 'hours' | 'revenue' | 'units';
 
@@ -25,59 +25,63 @@ export const AnalyticsTab: React.FC = () => {
   const [totalOrders, setTotalOrders] = useState(0);
   const [totalRevenue, setTotalRevenue] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState('');
 
   const fetchAnalytics = useCallback(async () => {
     setLoading(true);
-    const [unitsRes, ordersRes, resvRes] = await Promise.all([
-      supabase.from('inventory_units').select('id, status, booked_seats, total_seats'),
-      supabase.from('orders').select('total_amount, created_at'),
-      supabase.from('reservations').select('total_amount, created_at'),
-    ]);
+    setErrorMsg('');
+    try {
+      const [unitsData, ordersData, resvData] = await Promise.all([
+        adminFetchTable<any>('inventory_units', { select: 'id,status,booked_seats,total_seats' }),
+        adminFetchTable<any>('orders', { select: 'total_amount,created_at', limit: 1000 }),
+        adminFetchTable<any>('reservations', { select: 'total_amount,created_at', limit: 1000 }),
+      ]);
 
-    if (unitsRes.data) {
-      setTotalUnits(unitsRes.data.length);
-      const booked = unitsRes.data.filter(
+      setTotalUnits(unitsData.length);
+      const booked = unitsData.filter(
         (u) => u.status === 'booked' || Number(u.booked_seats || 0) >= Number(u.total_seats || 1)
       ).length;
       setBookedUnits(booked);
+
+      const combined = [...ordersData, ...resvData];
+      setTotalOrders(combined.length);
+      setTotalRevenue(combined.reduce((sum, r) => sum + Number(r.total_amount || 0), 0));
+
+      const buckets: HourBucket[] = Array.from({ length: 24 }, (_, hour) => ({
+        hour,
+        label: to12Hour(hour),
+        orders: 0,
+        revenue: 0,
+      }));
+
+      const dayMap = new Map<string, { revenue: number; count: number }>();
+
+      for (const row of combined) {
+        if (!row.created_at) continue;
+        const d = new Date(row.created_at);
+        if (Number.isNaN(d.getTime())) continue;
+        const h = d.getHours();
+        const amt = Number(row.total_amount || 0);
+        buckets[h].orders += 1;
+        buckets[h].revenue += amt;
+
+        const dayKey = d.toISOString().slice(0, 10);
+        const prev = dayMap.get(dayKey) || { revenue: 0, count: 0 };
+        dayMap.set(dayKey, { revenue: prev.revenue + amt, count: prev.count + 1 });
+      }
+
+      setHourData(buckets);
+      setDailyData(
+        Array.from(dayMap.entries())
+          .sort(([a], [b]) => a.localeCompare(b))
+          .slice(-7)
+          .map(([day, val]) => ({ day: day.slice(5), ...val }))
+      );
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not load live analytics.');
+    } finally {
+      setLoading(false);
     }
-
-    const combined = [...(ordersRes.data || []), ...(resvRes.data || [])];
-    setTotalOrders(combined.length);
-    setTotalRevenue(combined.reduce((sum, r) => sum + Number(r.total_amount || 0), 0));
-
-    // Group into 12-hour clock buckets across all 24 hours
-    const buckets: HourBucket[] = Array.from({ length: 24 }, (_, hour) => ({
-      hour,
-      label: to12Hour(hour),
-      orders: 0,
-      revenue: 0,
-    }));
-
-    const dayMap = new Map<string, { revenue: number; count: number }>();
-
-    for (const row of combined) {
-      if (!row.created_at) continue;
-      const d = new Date(row.created_at);
-      if (Number.isNaN(d.getTime())) continue;
-      const h = d.getHours();
-      const amt = Number(row.total_amount || 0);
-      buckets[h].orders += 1;
-      buckets[h].revenue += amt;
-
-      const dayKey = d.toISOString().slice(0, 10);
-      const prev = dayMap.get(dayKey) || { revenue: 0, count: 0 };
-      dayMap.set(dayKey, { revenue: prev.revenue + amt, count: prev.count + 1 });
-    }
-
-    setHourData(buckets);
-    setDailyData(
-      Array.from(dayMap.entries())
-        .sort(([a], [b]) => a.localeCompare(b))
-        .slice(-7)
-        .map(([day, val]) => ({ day: day.slice(5), ...val }))
-    );
-    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -133,6 +137,12 @@ export const AnalyticsTab: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {errorMsg && (
+        <div className="bg-red-500/15 border border-red-500/40 text-red-300 text-xs font-bold px-4 py-3 rounded-xl">
+          Error: {errorMsg}
+        </div>
+      )}
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="bg-zinc-950 border border-zinc-800 p-4 rounded-2xl">

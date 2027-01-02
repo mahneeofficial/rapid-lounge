@@ -1,11 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { supabase } from '../../supabaseClient';
+import { adminFetchTable, adminInsert, adminUpdate, adminDelete } from '../../utils/adminApi';
 import { CustomModal } from '../ui/CustomModal';
 import { ROLE_LABELS, isEncryptedPin, type StaffRole, type Waiter } from './staff/staffTypes';
 import { StaffRow } from './staff/StaffRow';
 import { ResetPinModal } from './staff/ResetPinModal';
-
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 
 export const WaiterDispatchTab: React.FC = () => {
   const [waiters, setWaiters] = useState<Waiter[]>([]);
@@ -22,30 +20,19 @@ export const WaiterDispatchTab: React.FC = () => {
   const [newPin, setNewPin] = useState('');
   const [resetSaving, setResetSaving] = useState(false);
 
-  const flash = (type: 'ok' | 'err', text: string) => {
+  const flash = useCallback((type: 'ok' | 'err', text: string) => {
     setNotice({ type, text });
     setTimeout(() => setNotice(null), 4000);
-  };
-
-  const adminWaitersRequest = async (
-    method: 'POST' | 'PATCH' | 'DELETE',
-    body: Record<string, unknown>
-  ) => {
-    const res = await fetch(`${API_BASE_URL}/api/admin/table/waiters`, {
-      method,
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data?.error || 'Request failed. Please verify admin session.');
-    return data;
-  };
+  }, []);
 
   const fetchWaiters = useCallback(async () => {
-    const { data } = await supabase.from('waiters').select('*').order('id', { ascending: false });
-    if (data) setWaiters(data as Waiter[]);
-  }, []);
+    try {
+      const data = await adminFetchTable<Waiter>('waiters', { select: '*', order: 'id.desc' });
+      setWaiters(data);
+    } catch (err: any) {
+      flash('err', err?.message || 'Could not load staff roster.');
+    }
+  }, [flash]);
 
   useEffect(() => {
     fetchWaiters();
@@ -66,7 +53,7 @@ export const WaiterDispatchTab: React.FC = () => {
     e.preventDefault();
     if (!name.trim() || !pin.trim()) return;
     try {
-      await adminWaitersRequest('POST', {
+      await adminInsert('waiters', {
         name: name.trim(),
         badge: badge.trim() || `Badge #${Math.floor(10 + Math.random() * 90)}`,
         pin: pin.trim(),
@@ -88,7 +75,7 @@ export const WaiterDispatchTab: React.FC = () => {
 
   const handleRoleChange = async (id: number, newRole: StaffRole) => {
     try {
-      await adminWaitersRequest('PATCH', { id, updates: { role: newRole } });
+      await adminUpdate('waiters', id, { role: newRole });
       setWaiters((prev) => prev.map((w) => (w.id === id ? { ...w, role: newRole } : w)));
       flash('ok', 'Staff role updated.');
     } catch (err: any) {
@@ -99,7 +86,7 @@ export const WaiterDispatchTab: React.FC = () => {
   const handleForceLogout = async (id: number) => {
     try {
       const pastIso = new Date(Date.now() - 5 * 60 * 1000).toISOString();
-      await adminWaitersRequest('PATCH', { id, updates: { is_online: false, last_seen: pastIso } });
+      await adminUpdate('waiters', id, { is_online: false, last_seen: pastIso });
       setWaiters((prev) => prev.map((w) => (w.id === id ? { ...w, is_online: false, last_seen: pastIso } : w)));
       flash('ok', 'Staff session marked offline.');
     } catch (err: any) {
@@ -112,10 +99,7 @@ export const WaiterDispatchTab: React.FC = () => {
     if (!resetTarget || newPin.trim().length < 4) return;
     setResetSaving(true);
     try {
-      await adminWaitersRequest('PATCH', {
-        id: resetTarget.id,
-        updates: { pin: newPin.trim(), is_online: false },
-      });
+      await adminUpdate('waiters', resetTarget.id, { pin: newPin.trim(), is_online: false });
       flash('ok', `PIN reset & encrypted for ${resetTarget.name}. Active session invalidated.`);
       setResetTarget(null);
       setNewPin('');
@@ -129,9 +113,10 @@ export const WaiterDispatchTab: React.FC = () => {
 
   const handleCopyCredentials = async (waiter: Waiter) => {
     const label = ROLE_LABELS[(waiter.role || 'waiter') as StaffRole] || waiter.role || 'waiter';
-    const pinLine = isEncryptedPin(waiter.pin)
-      ? 'PIN: (Encrypted — ask manager to reset if forgotten)'
-      : `PIN: ${waiter.pin}`;
+    const pinLine =
+      !waiter.pin || isEncryptedPin(waiter.pin)
+        ? 'PIN: (Encrypted — ask manager to reset if forgotten)'
+        : `PIN: ${waiter.pin}`;
     const text = `Rapid Lounge Voi Staff Login\nURL: ${window.location.origin}/#rl-floor-ops-v901\nName: ${waiter.name}\nRole: ${label}\n${pinLine}`;
     try {
       await navigator.clipboard.writeText(text);
@@ -149,7 +134,7 @@ export const WaiterDispatchTab: React.FC = () => {
         status: !currentBlocked ? 'Blocked' : 'Active',
       };
       if (!currentBlocked) updates.is_online = false;
-      await adminWaitersRequest('PATCH', { id, updates });
+      await adminUpdate('waiters', id, updates);
       setActiveModal(null);
       flash('ok', !currentBlocked ? 'Staff blocked & logged out.' : 'Staff unblocked.');
       fetchWaiters();
@@ -161,7 +146,7 @@ export const WaiterDispatchTab: React.FC = () => {
 
   const deleteWaiter = async (id: number) => {
     try {
-      await adminWaitersRequest('DELETE', { id });
+      await adminDelete('waiters', id);
       setActiveModal(null);
       flash('ok', 'Staff account deleted.');
       fetchWaiters();
