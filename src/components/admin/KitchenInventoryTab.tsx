@@ -1,13 +1,15 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { supabase } from '../../supabaseClient';
-import { adminInsert, adminUpdate } from '../../utils/adminApi';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { KitchenTableRow, type KitchenEntry } from './kitchen/KitchenTableRow';
 import { KitchenSummaryHeader } from './kitchen/KitchenSummaryHeader';
 import { isTrackedKitchenBarItem, parseSoldQuantitiesFromOrders } from './kitchen/kitchenUtils';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 
-export const KitchenInventoryTab: React.FC = () => {
+interface KitchenInventoryTabProps {
+  staffSessionToken?: string;
+}
+
+export const KitchenInventoryTab: React.FC<KitchenInventoryTabProps> = ({ staffSessionToken }) => {
   const todayStr = new Date().toISOString().slice(0, 10);
   const [selectedDate, setSelectedDate] = useState(todayStr);
   const [entries, setEntries] = useState<KitchenEntry[]>([]);
@@ -19,56 +21,82 @@ export const KitchenInventoryTab: React.FC = () => {
   const [filterMode, setFilterMode] = useState<'all' | 'low' | 'waste'>('all');
   const [savedBanner, setSavedBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
+  const authHeaders = useCallback((): Record<string, string> => {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (staffSessionToken) headers.Authorization = `Bearer ${staffSessionToken}`;
+    return headers;
+  }, [staffSessionToken]);
+
+  const loadShiftData = useCallback(async () => {
+    setLoading(true);
+    setSavedBanner(null);
+    try {
+      const res = await fetch(
+        `${API_BASE}/api/staff/kitchen-data?date=${encodeURIComponent(selectedDate)}`,
+        {
+          method: 'GET',
+          credentials: 'include',
+          headers: authHeaders(),
+        }
+      );
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json?.error || 'Could not load kitchen & bar sheet.');
+      }
+
+      const menuData = Array.isArray(json.menu_items) ? json.menu_items : [];
+      const logData = Array.isArray(json.kitchen_logs) ? json.kitchen_logs : [];
+      const orderData = Array.isArray(json.orders) ? json.orders : [];
+
+      const soldMap = parseSoldQuantitiesFromOrders(orderData, selectedDate);
+      setSystemSoldMap(soldMap);
+
+      const savedMap: Record<number, any> = {};
+      const idMap: Record<number, number> = {};
+      logData.forEach((row: any) => {
+        savedMap[row.menu_item_id] = row;
+        if (row.id !== undefined) idMap[row.menu_item_id] = Number(row.id);
+      });
+      setExistingLogIds(idMap);
+
+      const trackedItems = menuData.filter((item: any) => isTrackedKitchenBarItem(item, savedMap));
+      const sourceList = trackedItems.length > 0 ? trackedItems : menuData;
+
+      setEntries(
+        sourceList.map((item: any) => {
+          const prev = savedMap[item.id] || {};
+          const sellPrice = Number(item.price || 0);
+          const sysSold = soldMap[String(item.name || '').trim().toLowerCase()] || 0;
+          return {
+            id: item.id,
+            name: item.name,
+            category: item.category || 'Kitchen / Bar',
+            unitCost: prev.unit_cost !== undefined ? Number(prev.unit_cost) : Math.round(sellPrice * 0.55),
+            sellingPrice: sellPrice,
+            opening: prev.opening !== undefined ? Number(prev.opening) : Number(item.stock_quantity ?? 20),
+            added: prev.added !== undefined ? Number(prev.added) : 0,
+            sold: prev.sold !== undefined ? Number(prev.sold) : sysSold,
+            wasted: prev.wasted !== undefined ? Number(prev.wasted) : 0,
+            parLevel: prev.par_level !== undefined ? Number(prev.par_level) : 5,
+            wasteReason: prev.waste_reason || '',
+            qcPassed: Boolean(prev.qc_passed),
+            qcNote: prev.qc_note || '',
+          };
+        })
+      );
+    } catch (err: any) {
+      setSavedBanner({
+        type: 'error',
+        text: err?.message || 'Could not load kitchen & bar sheet.',
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, [authHeaders, selectedDate]);
+
   useEffect(() => {
     loadShiftData();
-  }, [selectedDate]);
-
-  const loadShiftData = async () => {
-    setLoading(true);
-    const [{ data: menuData }, { data: logData }, { data: orderData }] = await Promise.all([
-      supabase.from('menu_items').select('*').order('name', { ascending: true }),
-      supabase.from('kitchen_logs').select('*').eq('log_date', selectedDate),
-      supabase.from('orders').select('unit_booked, status, created_at'),
-    ]);
-
-    const soldMap = parseSoldQuantitiesFromOrders(orderData || [], selectedDate);
-    setSystemSoldMap(soldMap);
-
-    const savedMap: Record<number, any> = {};
-    const idMap: Record<number, number> = {};
-    (logData || []).forEach((row: any) => {
-      savedMap[row.menu_item_id] = row;
-      if (row.id !== undefined) idMap[row.menu_item_id] = Number(row.id);
-    });
-    setExistingLogIds(idMap);
-
-    const trackedItems = (menuData || []).filter((item: any) => isTrackedKitchenBarItem(item, savedMap));
-    const sourceList = trackedItems.length > 0 ? trackedItems : menuData || [];
-
-    setEntries(
-      sourceList.map((item: any) => {
-        const prev = savedMap[item.id] || {};
-        const sellPrice = Number(item.price || 0);
-        const sysSold = soldMap[String(item.name || '').trim().toLowerCase()] || 0;
-        return {
-          id: item.id,
-          name: item.name,
-          category: item.category || 'Kitchen / Bar',
-          unitCost: prev.unit_cost !== undefined ? Number(prev.unit_cost) : Math.round(sellPrice * 0.55),
-          sellingPrice: sellPrice,
-          opening: prev.opening !== undefined ? Number(prev.opening) : Number(item.stock_quantity ?? 20),
-          added: prev.added !== undefined ? Number(prev.added) : 0,
-          sold: prev.sold !== undefined ? Number(prev.sold) : sysSold,
-          wasted: prev.wasted !== undefined ? Number(prev.wasted) : 0,
-          parLevel: prev.par_level !== undefined ? Number(prev.par_level) : 5,
-          wasteReason: prev.waste_reason || '',
-          qcPassed: Boolean(prev.qc_passed),
-          qcNote: prev.qc_note || '',
-        };
-      })
-    );
-    setLoading(false);
-  };
+  }, [loadShiftData]);
 
   const handleSyncSystemSold = () => {
     let updatedCount = 0;
@@ -102,41 +130,39 @@ export const KitchenInventoryTab: React.FC = () => {
     setSavedBanner(null);
 
     try {
-      const updatedIds: Record<number, number> = { ...existingLogIds };
-      const nowIso = new Date().toISOString();
+      const payloadEntries = entries.map((e) => ({
+        id: existingLogIds[e.id] || undefined,
+        log_date: selectedDate,
+        menu_item_id: e.id,
+        name: e.name,
+        category: e.category,
+        unit_cost: e.unitCost,
+        selling_price: e.sellingPrice,
+        opening: e.opening,
+        added: e.added,
+        sold: e.sold,
+        wasted: e.wasted,
+        par_level: e.parLevel,
+        waste_reason: e.wasteReason,
+        qc_passed: e.qcPassed,
+        qc_note: e.qcNote,
+      }));
 
-      await Promise.all(
-        entries.map(async (e) => {
-          const rowPayload = {
-            log_date: selectedDate,
-            menu_item_id: e.id,
-            name: e.name,
-            category: e.category,
-            unit_cost: e.unitCost,
-            selling_price: e.sellingPrice,
-            opening: e.opening,
-            added: e.added,
-            sold: e.sold,
-            wasted: e.wasted,
-            par_level: e.parLevel,
-            waste_reason: e.wasteReason,
-            qc_passed: e.qcPassed,
-            qc_note: e.qcNote,
-            updated_at: nowIso,
-          };
+      const res = await fetch(`${API_BASE}/api/staff/kitchen-logs`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: authHeaders(),
+        body: JSON.stringify({ entries: payloadEntries }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json?.error || 'Could not sync kitchen & bar log.');
+      }
 
-          const existingId = updatedIds[e.id];
-          if (existingId) await adminUpdate('kitchen_logs', existingId, rowPayload);
-          else {
-            const inserted = await adminInsert<any>('kitchen_logs', rowPayload);
-            const row = Array.isArray(inserted) ? inserted[0] : inserted;
-            if (row?.id !== undefined) updatedIds[e.id] = Number(row.id);
-          }
-        })
-      );
-
-      setExistingLogIds(updatedIds);
-      setSavedBanner({ type: 'success', text: `Synced kitchen & bar stock sheet for ${selectedDate} to Supabase!` });
+      if (json?.savedIds && typeof json.savedIds === 'object') {
+        setExistingLogIds((prev) => ({ ...prev, ...json.savedIds }));
+      }
+      setSavedBanner({ type: 'success', text: `Synced kitchen & bar stock sheet for ${selectedDate}!` });
       setTimeout(() => setSavedBanner(null), 3500);
     } catch (err: any) {
       setSavedBanner({ type: 'error', text: `Save failed: ${err?.message || 'Could not sync kitchen & bar log.'}` });
@@ -159,7 +185,7 @@ export const KitchenInventoryTab: React.FC = () => {
       const res = await fetch(`${API_BASE}/api/kitchen/send-digest`, {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders(),
         body: JSON.stringify({ date: selectedDate, lowStockItems, wastedItems, totalWasteLoss: totals.totalWasteLoss }),
       });
       const json = await res.json().catch(() => ({}));

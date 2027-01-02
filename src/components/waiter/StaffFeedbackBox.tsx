@@ -1,15 +1,22 @@
 import React, { useState } from 'react';
-import { supabase } from '../../supabaseClient';
+
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 
 interface StaffFeedbackBoxProps {
   username: string;
   badge: string;
   role: string;
+  sessionToken?: string;
 }
 
 const CATEGORIES = ['General', 'Equipment / Maintenance', 'Low Stock', 'Customer Issue', 'Payment Issue'];
 
-export const StaffFeedbackBox: React.FC<StaffFeedbackBoxProps> = ({ username, badge, role }) => {
+export const StaffFeedbackBox: React.FC<StaffFeedbackBoxProps> = ({
+  username,
+  badge,
+  role,
+  sessionToken,
+}) => {
   const [open, setOpen] = useState(false);
   const [category, setCategory] = useState(CATEGORIES[0]);
   const [message, setMessage] = useState('');
@@ -26,29 +33,40 @@ export const StaffFeedbackBox: React.FC<StaffFeedbackBoxProps> = ({ username, ba
 
     setSending(true);
     setFeedback(null);
-    const { error } = await supabase.from('staff_issues').insert([
-      {
-        staff_name: username,
-        staff_badge: badge,
-        staff_role: role,
-        category,
-        message: clean,
-        status: 'open',
-      },
-    ]);
-    setSending(false);
 
-    if (error) {
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (sessionToken) headers.Authorization = `Bearer ${sessionToken}`;
+
+      const res = await fetch(`${API_BASE}/api/staff/issues`, {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify({
+          category,
+          message: clean,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedback({
+          type: 'err',
+          text: data?.error || 'Could not send report. Please log in again and retry.',
+        });
+        return;
+      }
+
+      setMessage('');
+      setFeedback({ type: 'ok', text: `Sent directly to the Manager / Admin as ${username} (${badge || role}).` });
+      setTimeout(() => setFeedback(null), 4000);
+    } catch {
       setFeedback({
         type: 'err',
-        text: 'Could not send report. Ask admin to verify the staff_issues table in Supabase.',
+        text: 'Network error sending report. Please check your connection and try again.',
       });
-      return;
+    } finally {
+      setSending(false);
     }
-
-    setMessage('');
-    setFeedback({ type: 'ok', text: 'Sent directly to the Manager / Admin.' });
-    setTimeout(() => setFeedback(null), 4000);
   };
 
   return (

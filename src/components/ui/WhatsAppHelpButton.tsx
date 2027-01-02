@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { supabase } from '../../supabaseClient';
 import { useAppLanguage } from '../../utils/i18n';
+
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 
 interface WhatsAppHelpButtonProps {
   venuePhone?: string;
@@ -41,6 +42,7 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
   const [bugText, setBugText] = useState('');
   const [sendingBug, setSendingBug] = useState(false);
   const [bugSent, setBugSent] = useState(false);
+  const [bugError, setBugError] = useState<string | null>(null);
 
   const [posPct, setPosPct] = useState<{ xPct: number; yPct: number } | null>(() => {
     try {
@@ -151,28 +153,30 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
 
     try {
       localStorage.setItem(GUEST_TABLE_STORAGE_KEY, cleanTable);
-      const { error } = await supabase.from('staff_issues').insert([
-        {
-          staff_name: `Guest @ ${cleanTable}`,
+      const res = await fetch(`${API_BASE}/api/public/issues`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
           category: 'Call Waiter',
-          message: `Table/Room ${cleanTable} requested a waiter on the floor.`,
-          status: 'Open',
-        },
-      ]);
+          table: cleanTable,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
 
-      setCooldownSec(60);
-      if (error) {
+      if (!res.ok) {
         setCallStatus({
           type: 'err',
-          text: t('helpCallFailed', 'Could not reach floor team. Try WhatsApp below.'),
+          text: json?.error || t('helpCallFailed', 'Could not reach floor team. Try WhatsApp below.'),
         });
-      } else {
-        localStorage.setItem(CALL_COOLDOWN_KEY, String(Date.now()));
-        setCallStatus({
-          type: 'ok',
-          text: `${t('helpWaiterAlerted', 'Waiter alerted for')} ${cleanTable}!`,
-        });
+        return;
       }
+
+      localStorage.setItem(CALL_COOLDOWN_KEY, String(Date.now()));
+      setCooldownSec(60);
+      setCallStatus({
+        type: 'ok',
+        text: `${t('helpWaiterAlerted', 'Waiter alerted for')} ${cleanTable}!`,
+      });
     } catch {
       setCallStatus({
         type: 'err',
@@ -188,18 +192,28 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
     const note = bugText.trim();
     if (!note || sendingBug) return;
     setSendingBug(true);
-    const { error } = await supabase.from('staff_issues').insert([
-      {
-        staff_name: tableInput.trim() ? `Guest @ ${tableInput.trim()}` : 'Website Guest',
-        category: 'App Feedback',
-        message: `[APP FEEDBACK] ${note}`,
-        status: 'Open',
-      },
-    ]);
-    setSendingBug(false);
-    if (!error) {
+    setBugError(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/public/issues`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          category: 'App Feedback',
+          table: tableInput.trim(),
+          message: note,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setBugError(json?.error || 'Could not send feedback right now. Please try again.');
+        return;
+      }
       setBugSent(true);
       setBugText('');
+    } catch {
+      setBugError('Network error sending feedback. Please try again.');
+    } finally {
+      setSendingBug(false);
     }
   };
 
@@ -313,6 +327,7 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
               onClick={() => {
                 setShowBugForm((prev) => !prev);
                 setBugSent(false);
+                setBugError(null);
               }}
               className="w-full text-[10px] font-mono text-zinc-400 hover:text-amber-400 transition"
             >
@@ -337,6 +352,9 @@ export const WhatsAppHelpButton: React.FC<WhatsAppHelpButtonProps> = ({
                       onChange={(e) => setBugText(e.target.value)}
                       className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-[11px] text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500 resize-none"
                     />
+                    {bugError && (
+                      <p className="text-[10px] text-red-400 font-bold text-center">{bugError}</p>
+                    )}
                     <button
                       type="submit"
                       disabled={sendingBug || !bugText.trim()}

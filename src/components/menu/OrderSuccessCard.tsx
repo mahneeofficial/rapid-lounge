@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { supabase } from '../../supabaseClient';
 import { emitCustomerNotification } from '../notifications/notificationCatalog';
 import { openWhatsAppReceipt, printCustomerReceipt } from './receiptUtils';
+
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
 
 interface OrderSuccessCardProps {
   orderSubmitted: {
@@ -50,6 +51,7 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [disputing, setDisputing] = useState(false);
   const [disputeSent, setDisputeSent] = useState(false);
+  const [disputeError, setDisputeError] = useState<string | null>(null);
   const [notifiedFlag, setNotifiedFlag] = useState(false);
 
   useEffect(() => {
@@ -63,21 +65,26 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
     let active = true;
     const fetchStatus = async () => {
       if (document.hidden) return;
-      const { data } = await supabase
-        .from('orders')
-        .select('status, claimed_by, delivered_at, unit_booked, customer_name, created_at')
-        .eq('ticket_code', orderSubmitted.ticketCode)
-        .maybeSingle();
-      if (active && data) {
-        const nextLive = data as LiveOrderStatus;
-        setLive(nextLive);
-        if (isFlaggedNoShow(nextLive.status || '') && !notifiedFlag) {
-          setNotifiedFlag(true);
-          emitCustomerNotification(
-            'order_no_show_flagged',
-            `Order ${orderSubmitted.ticketCode} was flagged. If you already paid cash, tap Dispute immediately.`
-          );
+      try {
+        const res = await fetch(
+          `${API_BASE}/api/orders/status/${encodeURIComponent(orderSubmitted.ticketCode)}`
+        );
+        if (!res.ok) return;
+        const json = await res.json().catch(() => ({}));
+        const data = json?.data;
+        if (active && data) {
+          const nextLive = data as LiveOrderStatus;
+          setLive(nextLive);
+          if (isFlaggedNoShow(nextLive.status || '') && !notifiedFlag) {
+            setNotifiedFlag(true);
+            emitCustomerNotification(
+              'order_no_show_flagged',
+              `Order ${orderSubmitted.ticketCode} was flagged. If you already paid cash, tap Dispute immediately.`
+            );
+          }
         }
+      } catch {
+        // Keep last known live status on transient network hiccups
       }
     };
 
@@ -114,17 +121,28 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
   const handleDisputeOrder = async () => {
     if (disputing || disputeSent) return;
     setDisputing(true);
-    const waiterInfo = live?.claimed_by ? ` (Waiter: ${live.claimed_by})` : '';
-    const { error } = await supabase.from('staff_issues').insert([
-      {
-        staff_name: `Guest @ ${orderSubmitted.table}`,
-        category: 'No-Show Dispute',
-        message: `[URGENT DISPUTE] Guest disputes No-Show/Void on ${orderSubmitted.ticketCode}${waiterInfo} — KES ${orderSubmitted.total.toLocaleString()}. Status was: ${live?.status || 'Unknown'}`,
-        status: 'Open',
-      },
-    ]);
-    setDisputing(false);
-    if (!error) setDisputeSent(true);
+    setDisputeError(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/public/issues`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          category: 'No-Show Dispute',
+          table: orderSubmitted.table,
+          ticketCode: orderSubmitted.ticketCode,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDisputeError(json?.error || 'Could not send dispute right now. Please alert a waiter or use WhatsApp Help.');
+        return;
+      }
+      setDisputeSent(true);
+    } catch {
+      setDisputeError('Network error sending dispute. Please check your connection and try again.');
+    } finally {
+      setDisputing(false);
+    }
   };
 
   const handleSubmitFeedback = async (e: React.FormEvent) => {
@@ -132,23 +150,30 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
     if (rating === 0 || sendingFeedback) return;
     setSendingFeedback(true);
     setFeedbackError(null);
-    const note = comment.trim() || 'No extra comment.';
-    const waiterNote = live?.claimed_by ? ` (Waiter: ${live.claimed_by})` : '';
-    const { error } = await supabase.from('staff_issues').insert([
-      {
-        staff_name: `Guest @ ${orderSubmitted.table}`,
-        category: 'Guest Feedback',
-        message: `[GUEST RATING ${rating}/5] Order ${orderSubmitted.ticketCode}${waiterNote}: ${note}`,
-        status: 'Open',
-      },
-    ]);
-    setSendingFeedback(false);
-    if (error) {
-      setFeedbackError('Could not send feedback right now. Please try again.');
-      return;
+    try {
+      const res = await fetch(`${API_BASE}/api/public/issues`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          category: 'Guest Feedback',
+          table: orderSubmitted.table,
+          ticketCode: orderSubmitted.ticketCode,
+          rating,
+          message: comment.trim(),
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedbackError(json?.error || 'Could not send feedback right now. Please try again.');
+        return;
+      }
+      setFeedbackSent(true);
+      setComment('');
+    } catch {
+      setFeedbackError('Network error sending feedback. Please try again.');
+    } finally {
+      setSendingFeedback(false);
     }
-    setFeedbackSent(true);
-    setComment('');
   };
 
   return (
@@ -211,14 +236,19 @@ export const OrderSuccessCard: React.FC<OrderSuccessCardProps> = ({
               ✅ Urgent dispute sent to the Manager. Please stay at {orderSubmitted.table}.
             </p>
           ) : (
-            <button
-              type="button"
-              disabled={disputing}
-              onClick={handleDisputeOrder}
-              className="w-full bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white font-extrabold py-2 rounded-lg text-[11px] transition"
-            >
-              {disputing ? 'Alerting Manager...' : '🚨 I Paid / Dispute This'}
-            </button>
+            <>
+              {disputeError && (
+                <p className="text-[10px] font-bold text-red-300">{disputeError}</p>
+              )}
+              <button
+                type="button"
+                disabled={disputing}
+                onClick={handleDisputeOrder}
+                className="w-full bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white font-extrabold py-2 rounded-lg text-[11px] transition"
+              >
+                {disputing ? 'Alerting Manager...' : '🚨 I Paid / Dispute This'}
+              </button>
+            </>
           )}
         </div>
       )}
