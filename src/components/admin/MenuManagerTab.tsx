@@ -1,6 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { supabase } from '../../supabaseClient';
-import { adminInsert, adminUpdate, adminDelete } from '../../utils/adminApi';
+import React, { useState, useEffect, useCallback } from 'react';
+import { adminFetchTable, adminInsert, adminUpdate, adminDelete } from '../../utils/adminApi';
 import { CustomModal } from '../ui/CustomModal';
 import {
   PROMO_STORAGE_KEY,
@@ -96,41 +95,39 @@ export const MenuManagerTab: React.FC = () => {
     type: 'alert',
   });
 
-  useEffect(() => {
-    fetchMenuItems();
-    fetchActivePromo();
+  const fetchMenuItems = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await adminFetchTable<any>('menu_items', { order: 'id.desc' });
+      setItems(data);
+    } catch (err: any) {
+      setModalConfig({
+        isOpen: true,
+        title: 'Load Failed',
+        message: err?.message || 'Could not load menu items.',
+        type: 'alert',
+      });
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const handleCategoryChange = (nextCategory: string) => {
-    setCategory(nextCategory);
-    setStation(inferStationFromCategory(nextCategory));
-  };
-
-  const fetchMenuItems = async () => {
-    setLoading(true);
-    const { data } = await supabase
-      .from('menu_items')
-      .select('*')
-      .order('id', { ascending: false });
-    if (data) setItems(data);
-    setLoading(false);
-  };
-
-  const fetchActivePromo = async () => {
-    const { data } = await supabase
-      .from('lounge_settings')
-      .select('id, setting_value')
-      .eq('setting_key', PROMO_SETTING_KEY)
-      .maybeSingle();
-
-    if (!data) return;
-    if (data.id !== undefined && data.id !== null) setPromoSettingId(data.id);
-    if (!data.setting_value) {
-      setActivePromo(null);
-      localStorage.removeItem(PROMO_STORAGE_KEY);
-      return;
-    }
+  const fetchActivePromo = useCallback(async () => {
     try {
+      const rows = await adminFetchTable<{ id: number | string; setting_key: string; setting_value: string }>(
+        'lounge_settings',
+        { select: 'id,setting_key,setting_value' }
+      );
+      const data = rows.find((r) => r.setting_key === PROMO_SETTING_KEY);
+      if (!data) return;
+
+      if (data.id !== undefined && data.id !== null) setPromoSettingId(data.id);
+      if (!data.setting_value) {
+        setActivePromo(null);
+        localStorage.removeItem(PROMO_STORAGE_KEY);
+        return;
+      }
+
       const parsed = JSON.parse(String(data.setting_value)) as HappyHourPromo;
       if (parsed?.active) {
         setActivePromo(parsed);
@@ -140,8 +137,18 @@ export const MenuManagerTab: React.FC = () => {
         localStorage.removeItem(PROMO_STORAGE_KEY);
       }
     } catch {
-      // Ignore malformed JSON
+      // Keep cached promo on transient network errors or malformed JSON
     }
+  }, []);
+
+  useEffect(() => {
+    fetchMenuItems();
+    fetchActivePromo();
+  }, [fetchMenuItems, fetchActivePromo]);
+
+  const handleCategoryChange = (nextCategory: string) => {
+    setCategory(nextCategory);
+    setStation(inferStationFromCategory(nextCategory));
   };
 
   const syncPromoToSupabase = async (promoData: HappyHourPromo | null) => {
@@ -269,7 +276,7 @@ export const MenuManagerTab: React.FC = () => {
         type: 'alert',
       });
     } catch (err: any) {
-      setModalConfig({ isOpen: true, title: 'Promo Sync Failed', message: err?.message || 'Could not activate Happy Hour on Supabase.', type: 'alert' });
+      setModalConfig({ isOpen: true, title: 'Promo Sync Failed', message: err?.message || 'Could not activate Happy Hour on server.', type: 'alert' });
     }
   };
 
@@ -280,7 +287,7 @@ export const MenuManagerTab: React.FC = () => {
       setActivePromo(null);
       window.dispatchEvent(new CustomEvent('rl-promo-change', { detail: null }));
     } catch (err: any) {
-      setModalConfig({ isOpen: true, title: 'Stop Failed', message: err?.message || 'Could not stop Happy Hour on Supabase.', type: 'alert' });
+      setModalConfig({ isOpen: true, title: 'Stop Failed', message: err?.message || 'Could not stop Happy Hour on server.', type: 'alert' });
     }
   };
 

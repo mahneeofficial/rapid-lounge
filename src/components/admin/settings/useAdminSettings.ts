@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { supabase } from '../../../supabaseClient';
-import { adminInsert, adminUpdate } from '../../../utils/adminApi';
+import { adminFetchTable, adminInsert, adminUpdate } from '../../../utils/adminApi';
 import {
   generateBase32Secret,
   generateRecoveryCodes,
@@ -109,13 +108,12 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
       const data = await res.json().catch(() => null);
       if (!data) return;
       applyServerUser(data.user || data.admin || data);
-      if (showFeedback) flashMsg('success', 'Profile & 2FA synced from Supabase.');
+      if (showFeedback) flashMsg('success', 'Profile & 2FA synced from server.');
     } catch {
       if (showFeedback) flashMsg('error', 'Server offline. Could not refresh profile.');
     }
   }, [applyServerUser]);
 
-  // Keep local state in sync whenever userProfile prop updates
   useEffect(() => {
     if (!userProfile) return;
     applyServerUser(userProfile);
@@ -153,13 +151,15 @@ export const useAdminSettings = (userProfile: any, onProfileUpdate: () => void) 
 
     refreshProfileFromServer(false);
 
-    supabase
-      .from('lounge_status')
-      .select('status_text')
-      .eq('id', 1)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (active && data?.status_text) setVibeText(data.status_text);
+    adminFetchTable<{ id: number; status_text?: string }>('lounge_status', {
+      select: 'id,status_text',
+    })
+      .then((rows) => {
+        const row = rows.find((r) => Number(r.id) === 1);
+        if (active && row?.status_text) setVibeText(row.status_text);
+      })
+      .catch(() => {
+        // Keep local vibe text on transient error
       });
 
     return () => {

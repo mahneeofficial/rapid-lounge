@@ -1,10 +1,9 @@
-import { useState, useEffect, useMemo } from 'react';
-import { supabase } from '../../../supabaseClient';
-import { adminInsert, adminUpdate, adminDelete } from '../../../utils/adminApi';
+import { useState, useEffect, useMemo, useCallback } from 'react';
+import { adminFetchTable, adminInsert, adminUpdate, adminDelete } from '../../../utils/adminApi';
 import type { EventItem } from './types';
 
 const extractMissingColumn = (message: string): string | null => {
-  const singleQuote = message.match(/'([^']+)'\s+column/i);
+  const singleQuote = message.match(/([^']+)'\s+column/i);
   if (singleQuote?.[1]) return singleQuote[1];
   const doubleQuote = message.match(/column\s+"([^"]+)"/i);
   if (doubleQuote?.[1]) return doubleQuote[1];
@@ -45,26 +44,26 @@ export const useEventsManager = () => {
     action?: () => void;
   }>({ isOpen: false, title: '', message: '', type: 'alert' });
 
-  useEffect(() => {
-    fetchEvents();
-  }, []);
-
-  const showBanner = (type: 'success' | 'error', message: string) => {
+  const showBanner = useCallback((type: 'success' | 'error', message: string) => {
     setFeedbackBanner({ type, message });
     setTimeout(() => setFeedbackBanner(null), 4500);
-  };
+  }, []);
 
-  const fetchEvents = async () => {
+  const fetchEvents = useCallback(async () => {
     setLoading(true);
-    const { data, error } = await supabase
-      .from('events')
-      .select('*')
-      .order('id', { ascending: false });
+    try {
+      const data = await adminFetchTable<EventItem>('events', { order: 'id.desc' });
+      setEvents(data);
+    } catch (err: any) {
+      showBanner('error', `Failed to load events: ${err?.message || 'Server error.'}`);
+    } finally {
+      setLoading(false);
+    }
+  }, [showBanner]);
 
-    if (error) showBanner('error', `Failed to load events: ${error.message}`);
-    else if (data) setEvents(data as EventItem[]);
-    setLoading(false);
-  };
+  useEffect(() => {
+    fetchEvents();
+  }, [fetchEvents]);
 
   const resetForm = () => {
     setEditingId(null);
@@ -141,6 +140,7 @@ export const useEventsManager = () => {
       });
       return;
     }
+
     const reader = new FileReader();
     reader.onloadend = () => {
       setImagePreview(reader.result as string);
@@ -217,6 +217,7 @@ export const useEventsManager = () => {
     const current = Number(evt.tickets_sold || 0);
     const cap = Number(evt.ticket_cap || 0);
     if (cap > 0 && current >= cap) return;
+
     try {
       await adminUpdate('events', evt.id, { tickets_sold: current + 1 });
       fetchEvents();
