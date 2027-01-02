@@ -15,6 +15,8 @@ interface MenuCatalogProps {
   currencySymbol: Record<string, string>;
 }
 
+const LOW_STOCK_THRESHOLD = 5;
+
 export const MenuCatalog: React.FC<MenuCatalogProps> = ({
   menuItems,
   loading,
@@ -84,48 +86,75 @@ export const MenuCatalog: React.FC<MenuCatalogProps> = ({
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {sorted.map((item) => (
-            <div
-              key={item.id}
-              className="bg-zinc-900 border border-zinc-800 rounded-3xl overflow-hidden flex flex-col justify-between shadow-lg hover:border-amber-500/40 transition"
-            >
-              <div className="w-full h-72 sm:h-80 bg-zinc-950 relative overflow-hidden flex items-center justify-center border-b border-zinc-800/80">
-                {item.image_url ? (
-                  <img
-                    src={item.image_url}
-                    alt={item.name}
-                    loading="lazy"
-                    className="w-full h-full object-cover hover:scale-105 transition duration-500"
-                  />
-                ) : (
-                  <span className="text-6xl">🍹</span>
-                )}
-                <span className="absolute top-3 left-3 text-[10px] uppercase tracking-widest bg-black/75 border border-white/10 text-zinc-200 px-3 py-1 rounded-full font-mono font-bold backdrop-blur-sm">
-                  {item.category}
-                </span>
-              </div>
+          {sorted.map((item) => {
+            const hasStockCount = item.stock_quantity !== null && item.stock_quantity !== undefined;
+            const stockCount = hasStockCount ? Math.max(0, Number(item.stock_quantity) || 0) : null;
+            const isSoldOut = item.is_available === false || (stockCount !== null && stockCount === 0);
+            const isLowStock = !isSoldOut && stockCount !== null && stockCount <= LOW_STOCK_THRESHOLD;
 
-              <div className="p-5 sm:p-6 flex flex-col justify-between flex-1 space-y-4">
-                <div>
-                  <h4 className="text-lg font-bold text-white">{item.name}</h4>
-                  <p className="text-xs sm:text-sm text-zinc-400 mt-1.5 leading-relaxed">
-                    {item.description}
-                  </p>
-                </div>
-                <div className="flex justify-between items-center pt-4 border-t border-zinc-800">
-                  <span className="text-lg font-black text-amber-400 font-mono">
-                    {currencySymbol[currency]} {convertPrice(item.price).toLocaleString()}
+            return (
+              <div
+                key={item.id}
+                className={`bg-zinc-900 border border-zinc-800 rounded-3xl overflow-hidden flex flex-col justify-between shadow-lg transition ${
+                  isSoldOut ? 'opacity-65' : 'hover:border-amber-500/40'
+                }`}
+              >
+                <div className="w-full h-72 sm:h-80 bg-zinc-950 relative overflow-hidden flex items-center justify-center border-b border-zinc-800/80">
+                  {item.image_url ? (
+                    <img
+                      src={item.image_url}
+                      alt={item.name}
+                      loading="lazy"
+                      className={`w-full h-full object-cover transition duration-500 ${
+                        isSoldOut ? 'grayscale' : 'hover:scale-105'
+                      }`}
+                    />
+                  ) : (
+                    <span className="text-6xl">🍹</span>
+                  )}
+                  <span className="absolute top-3 left-3 text-[10px] uppercase tracking-widest bg-black/75 border border-white/10 text-zinc-200 px-3 py-1 rounded-full font-mono font-bold backdrop-blur-sm">
+                    {item.category}
                   </span>
-                  <button
-                    onClick={() => onAddToCart(item.name, item.price)}
-                    className="bg-amber-500 hover:bg-amber-600 text-black px-5 py-2.5 rounded-xl text-xs font-extrabold transition shadow-md"
-                  >
-                    {t('menuAddBtn', '+ Add')}
-                  </button>
+                  {isSoldOut && (
+                    <span className="absolute top-3 right-3 text-[10px] uppercase tracking-widest bg-red-600/90 border border-red-400/50 text-white px-3 py-1 rounded-full font-mono font-extrabold backdrop-blur-sm">
+                      Sold Out
+                    </span>
+                  )}
+                  {isLowStock && (
+                    <span className="absolute top-3 right-3 text-[10px] uppercase tracking-widest bg-amber-500/90 border border-amber-300/60 text-black px-3 py-1 rounded-full font-mono font-extrabold backdrop-blur-sm">
+                      Only {stockCount} left
+                    </span>
+                  )}
+                </div>
+
+                <div className="p-5 sm:p-6 flex flex-col justify-between flex-1 space-y-4">
+                  <div>
+                    <h4 className="text-lg font-bold text-white">{item.name}</h4>
+                    <p className="text-xs sm:text-sm text-zinc-400 mt-1.5 leading-relaxed">
+                      {item.description}
+                    </p>
+                  </div>
+                  <div className="flex justify-between items-center pt-4 border-t border-zinc-800">
+                    <span className="text-lg font-black text-amber-400 font-mono">
+                      {currencySymbol[currency]} {convertPrice(item.price).toLocaleString()}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isSoldOut}
+                      onClick={() => onAddToCart(item.name, item.price)}
+                      className={`px-5 py-2.5 rounded-xl text-xs font-extrabold transition shadow-md ${
+                        isSoldOut
+                          ? 'bg-zinc-800 text-zinc-500 cursor-not-allowed'
+                          : 'bg-amber-500 hover:bg-amber-600 text-black'
+                      }`}
+                    >
+                      {isSoldOut ? 'Sold Out' : t('menuAddBtn', '+ Add')}
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

@@ -236,38 +236,44 @@ export const useMenuCheckout = (cart: CartItem[]) => {
 
           if (resultCode === '0') {
             stopPolling();
-            const confirm = await confirmPaidOrder({
-              checkoutRequestId: checkoutReqId,
-              customerName: cleanName,
-              phone: cleanPhone,
-              tableNumber: cleanTable,
-              itemsDescription: baseItemsDescription,
-              ticketCode,
-            });
-            inFlightRef.current = false;
-            setSubmitting(false);
-            setStkStatusMsg(null);
-
-            if (confirm.ok) {
-              const finalTotal = confirm.data.total || expectedTotal;
-              const finalCode = confirm.data.ticketCode || ticketCode;
-              setOrderSubmitted({
-                ticketCode: finalCode,
-                method: 'mpesa',
-                total: finalTotal,
-                table: cleanTable,
+            try {
+              const confirm = await confirmPaidOrder({
+                checkoutRequestId: checkoutReqId,
+                customerName: cleanName,
+                phone: cleanPhone,
+                tableNumber: cleanTable,
+                itemsDescription: baseItemsDescription,
+                ticketCode,
               });
-              emitCustomerNotification(
-                'payment_verified',
-                `Payment received! Order ${finalCode} (KES ${Number(finalTotal).toLocaleString()}) sent to the bar for ${cleanTable}.`
+              inFlightRef.current = false;
+              setSubmitting(false);
+              setStkStatusMsg(null);
+
+              if (confirm.ok) {
+                const finalTotal = confirm.data.total || expectedTotal;
+                const finalCode = confirm.data.ticketCode || ticketCode;
+                setOrderSubmitted({
+                  ticketCode: finalCode,
+                  method: 'mpesa',
+                  total: finalTotal,
+                  table: cleanTable,
+                });
+                emitCustomerNotification(
+                  'payment_verified',
+                  `Payment received! Order ${finalCode} (KES ${Number(finalTotal).toLocaleString()}) sent to the bar for ${cleanTable}.`
+                );
+                emitStaffNotification(
+                  'admin',
+                  'admin_new_order',
+                  `${cleanTable} M-Pesa order ${finalCode} (KES ${Number(finalTotal).toLocaleString()})`
+                );
+              } else {
+                failCheckout(confirm.data?.error || 'Could not save verified order.');
+              }
+            } catch {
+              failCheckout(
+                `Payment succeeded on M-Pesa (Ref: ${checkoutReqId}), but the connection dropped while saving your order. Do NOT pay again—show your M-Pesa SMS to a waiter.`
               );
-              emitStaffNotification(
-                'admin',
-                'admin_new_order',
-                `${cleanTable} M-Pesa order ${finalCode} (KES ${Number(finalTotal).toLocaleString()})`
-              );
-            } else {
-              failCheckout(confirm.data?.error || 'Could not save verified order.');
             }
             return;
           }
