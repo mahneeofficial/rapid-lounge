@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { resolveTillForZone } from '../../utils/tillConfig';
 
@@ -57,11 +57,13 @@ export const EventTicketModal: React.FC<EventTicketModalProps> = ({
   const [confirmedCode, setConfirmedCode] = useState<string | null>(null);
   const [confirmedTotal, setConfirmedTotal] = useState<number>(unitPrice * qty);
   const [copied, setCopied] = useState(false);
+  const inFlightRef = useRef(false);
 
   const totalAmount = unitPrice * qty;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (inFlightRef.current) return;
     setError('');
 
     if (isSoldOut) {
@@ -82,6 +84,7 @@ export const EventTicketModal: React.FC<EventTicketModalProps> = ({
       return;
     }
 
+    inFlightRef.current = true;
     setSubmitting(true);
     try {
       localStorage.setItem(
@@ -108,7 +111,6 @@ export const EventTicketModal: React.FC<EventTicketModalProps> = ({
 
       if (!res.ok || !data?.ticketCode) {
         setError(data?.error || 'Could not save event ticket. Please try again.');
-        setSubmitting(false);
         return;
       }
 
@@ -118,6 +120,7 @@ export const EventTicketModal: React.FC<EventTicketModalProps> = ({
     } catch {
       setError('Network error while saving your ticket. Please try again.');
     } finally {
+      inFlightRef.current = false;
       setSubmitting(false);
     }
   };

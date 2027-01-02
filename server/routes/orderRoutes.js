@@ -163,6 +163,33 @@ async function markPaymentSaved(cid, payment, ticketCode) {
     .catch(() => {});
 }
 
+// Public privacy-safe reservation availability check (no PII returned)
+router.get('/api/reservations/availability', async (req, res) => {
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    return res.status(503).json({ error: 'Database service unavailable.' });
+  }
+  const rawDate = String(req.query?.date || '').trim();
+  const activeDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+    ? rawDate
+    : new Date().toISOString().slice(0, 10);
+
+  try {
+    const { data } = await axios.get(
+      `${SUPABASE_URL}/rest/v1/reservations?date=eq.${encodeURIComponent(activeDate)}&select=unit_booked,guests,status`,
+      { headers: sbHeaders(), timeout: 8000 }
+    );
+    const rows = (Array.isArray(data) ? data : []).map((r) => ({
+      unit_booked: r.unit_booked || '',
+      guests: r.guests || '',
+      status: r.status || '',
+    }));
+    res.json({ ok: true, data: rows });
+  } catch (error) {
+    console.error('Reservation Availability Error:', error.response?.data || error.message);
+    res.status(500).json({ error: 'Could not load availability.' });
+  }
+});
+
 router.post('/api/orders/cash', orderLimiter, smallJson, async (req, res) => {
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
     return res.status(503).json({ error: 'Database service unavailable.' });
