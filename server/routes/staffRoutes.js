@@ -11,6 +11,14 @@ const smallJson = express.json({ limit: '100kb' });
 const GATE_ROLES = new Set(['admin', 'bouncer', 'waiter', 'cashier']);
 const CASHIER_ROLES = new Set(['admin', 'cashier']);
 const KDS_MANAGE_ROLES = new Set(['admin', 'bartender']);
+const KITCHEN_ROLES = new Set(['admin', 'chef']);
+const ALLOWED_ISSUE_CATEGORIES = new Set([
+  'General',
+  'Equipment / Maintenance',
+  'Low Stock',
+  'Customer Issue',
+  'Payment Issue',
+]);
 
 function parseOrderItems(unitBooked = '') {
   const cleaned = String(unitBooked || '').replace(/\s*\[CASH:[^\]]+\]/gi, '').trim();
@@ -78,6 +86,149 @@ async function decrementStockForOrder(existingOrder, staffName) {
 }
 
 router.get('/api/staff/me', requireStaffAuth, (req, res) => res.json({ staff: req.staff }));
+
+// Verified staff issue / feedback submission (prevents spoofing staff_name/role)
+router.post('/api/staff/issues', requireStaffAuth, smallJson, async (req, res) => {
+  const message = String(req.body?.message || '').trim().slice(0, 600);
+  const rawCategory = String(req.body?.category || 'General').trim();
+  const category = ALLOWED_ISSUE_CATEGORIES.has(rawCategory) ? rawCategory : 'General';
+
+  if (!message) {
+    return res.status(400).json({ error: 'Please type a short message for the manager.' });
+  }
+
+  try {
+    const { data } = await axios.post(
+      `${SUPABASE_URL}/rest/v1/staff_issues`,
+      [
+        {
+          staff_name: String(req.staff?.name || 'Staff').slice(0, 80),
+          staff_badge: String(req.staff?.badge || '').slice(0, 60),
+          staff_role: String(req.staff?.role || 'waiter').slice(0, 30),
+          category,
+          message,
+          status: 'open',
+        },
+      ],
+      { headers: { ...sbHeaders(), Prefer: 'return=representation' }, timeout: 10000 }
+    );
+    pushAuditLog({
+      event: 'STAFF_ISSUE_SUBMITTED',
+      name: req.staff?.name,
+      role: req.staff?.role,
+      category,
+      timestamp: new Date().toISOString(),
+    });
+    res.json({ ok: true, data });
+  } catch (error) {
+    res.status(500).json({ error: error.response?.data?.message || 'Could not send report.' });
+  }
+});
+
+// Kitchen Manager console data (works with Chef Bearer token or Admin token under RLS)
+router.get('/api/staff/kitchen-data', requireStaffAuth, async (req, res) => {
+  const role = String(req.staff?.role || '').toLowerCase();
+  if (!KITCHEN_ROLES.has(role)) {
+    return res.status(403).json({ error: 'Only Kitchen Manager or Admin accounts can access Kitchen Inventory.' });
+  }
+  const rawDate = String(req.query?.date || '').trim();
+  const selectedDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+    ? rawDate
+    : new Date().toISOString().slice(0, 10);
+
+  try {
+    const [menuRes, logRes, ordersRes] = await Promise.all([
+      axios.get(`${SUPABASE_URL}/rest/v1/menu_items?select=*&order=name.asc`, {
+        headers: sbHeaders(),
+        timeout: 10000,
+      }),
+      axios.get(
+        `${SUPABASE_URL}/rest/v1/kitchen_logs?log_date=eq.${encodeURIComponent(selectedDate)}&select=*`,
+        { headers: sbHeaders(), timeout: 10000 }
+      ),
+      axios.get(
+        `${SUPABASE_URL}/rest/v1/orders?select=unit_booked,status,created_at&order=id.desc&limit=500`,
+        { headers: sbHeaders(), timeout: 10000 }
+      ),
+    ]);
+    res.json({
+      menu_items: Array.isArray(menuRes.data) ? menuRes.data : [],
+      kitchen_logs: Array.isArray(logRes.data) ? logRes.data : [],
+      orders: Array.isArray(ordersRes.data) ? ordersRes.data : [],
+    });
+  } catch {
+    res.status(500).json({ error: 'Failed to load kitchen & bar sheet.' });
+  }
+});
+
+router.post('/api/staff/kitchen-logs', requireStaffAuth, smallJson, async (req, res) => {
+  const role = String(req.staff?.role || '').toLowerCase();
+  if (!KITCHEN_ROLES.has(role)) {
+    return res.status(403).json({ error: 'Only Kitchen Manager or Admin accounts can save Kitchen Inventory.' });
+  }
+  const entries = Array.isArray(req.body?.entries) ? req.body.entries : [];
+  if (entries.length === 0) {
+    return res.status(400).json({ error: 'No kitchen log entries provided.' });
+  }
+
+  try {
+    const savedIds = {};
+    const nowIso = new Date().toISOString();
+    await Promise.all(
+      entries.map(async (item) => {
+        const menuItemId = Number(item?.menu_item_id);
+        const existingId = item?.id ? Number(item.id) : null;
+        if (!Number.isFinite(menuItemId) || menuItemId <= 0) return;
+
+        const payload = {
+          log_date: String(item.log_date || '').slice(0, 10),
+          menu_item_id: menuItemId,
+          name: String(item.name || '').slice(0, 120),
+          category: String(item.category || 'Kitchen / Bar').slice(0, 80),
+          unit_cost: Math.max(0, Number(item.unit_cost) || 0),
+          selling_price: Math.max(0, Number(item.selling_price) || 0),
+          opening: Math.max(0, Number(item.opening) || 0),
+          added: Math.max(0, Number(item.added) || 0),
+          sold: Math.max(0, Number(item.sold) || 0),
+          wasted: Math.max(0, Number(item.wasted) || 0),
+          par_level: Math.max(0, Number(item.par_level) || 0),
+          waste_reason: String(item.waste_reason || '').slice(0, 200),
+          qc_passed: Boolean(item.qc_passed),
+          qc_note: String(item.qc_note || '').slice(0, 200),
+          updated_at: nowIso,
+        };
+
+        if (existingId && Number.isFinite(existingId)) {
+          await axios.patch(
+            `${SUPABASE_URL}/rest/v1/kitchen_logs?id=eq.${encodeURIComponent(existingId)}`,
+            payload,
+            { headers: sbHeaders(), timeout: 10000 }
+          );
+          savedIds[menuItemId] = existingId;
+        } else {
+          const { data } = await axios.post(
+            `${SUPABASE_URL}/rest/v1/kitchen_logs`,
+            payload,
+            { headers: { ...sbHeaders(), Prefer: 'return=representation' }, timeout: 10000 }
+          );
+          const row = Array.isArray(data) ? data[0] : data;
+          if (row?.id !== undefined) savedIds[menuItemId] = Number(row.id);
+        }
+      })
+    );
+
+    pushAuditLog({
+      event: 'KITCHEN_LOG_SAVED',
+      name: req.staff?.name,
+      role,
+      count: Object.keys(savedIds).length,
+      timestamp: nowIso,
+    });
+    res.json({ ok: true, savedIds });
+  } catch (error) {
+    res.status(500).json({ error: error.response?.data?.message || 'Could not save kitchen & bar log.' });
+  }
+});
 
 router.get('/api/staff/orders', requireStaffAuth, async (req, res) => {
   try {
